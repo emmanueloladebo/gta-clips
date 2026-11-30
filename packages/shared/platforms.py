@@ -143,8 +143,64 @@ class TikTokAdapter:
     """
 
     async def check_live_status(self, channel_id_or_url: str) -> Dict[str, Any]:
-        url = channel_id_or_url if "tiktok.com" in (channel_id_or_url or "") else tiktok_live_url(channel_id_or_url)
-        return await check_streamlink_live(url)
+        username = normalize_tiktok_username(channel_id_or_url)
+        url = tiktok_live_url(username)
+        live_info = await check_streamlink_live(url)
+        if live_info.get("is_live"):
+            viewers = await _fetch_tiktok_viewer_count(username, url)
+            if viewers is not None:
+                live_info["viewers"] = viewers
+        return live_info
+
+
+async def _fetch_tiktok_viewer_count(username: str, live_url: str) -> Optional[int]:
+    """Read the public live-room audience count, when TikTok includes it."""
+    if not username:
+        return None
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": live_url,
+    }
+    cookie = settings.TIKTOK_COOKIE.strip()
+    if cookie:
+        headers["Cookie"] = cookie
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            response = await client.get(
+                "https://www.tiktok.com/api-live/user/room",
+                params={
+                    "aid": 1988,
+                    "sourceType": 54,
+                    "staleTime": 600000,
+                    "uniqueId": username.lower(),
+                },
+                headers=headers,
+            )
+            response.raise_for_status()
+            payload = response.json()
+    except Exception:
+        return None
+
+    data = payload.get("data", payload) if isinstance(payload, dict) else {}
+    room = data.get("liveRoom", {}) if isinstance(data, dict) else {}
+    stats = room.get("liveRoomStats") or room.get("stats") or {}
+    candidates = (
+        stats.get("userCount"),
+        stats.get("user_count"),
+        stats.get("viewerCount"),
+        stats.get("viewer_count"),
+        room.get("userCount"),
+        room.get("viewerCount"),
+    )
+    for value in candidates:
+        try:
+            if value is not None:
+                return max(0, int(str(value).replace(",", "")))
+        except (TypeError, ValueError):
+            continue
+    return None
 
 
 async def check_streamlink_live(channel_url: str) -> Dict[str, Any]:

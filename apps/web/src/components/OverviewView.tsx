@@ -148,7 +148,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     <span className="capitalize">{s.platform}</span>
                     <span className="flex items-center gap-1.5 font-medium text-slate-200">
                       <Eye className="w-3.5 h-3.5 text-vice-cyan" />
-                      {s.viewer_count.toLocaleString()} watching
+                      {s.platform === 'tiktok' && s.viewer_count === 0
+                        ? 'Viewers unavailable'
+                        : `${s.viewer_count.toLocaleString()} watching`}
                     </span>
                   </div>
                 </div>

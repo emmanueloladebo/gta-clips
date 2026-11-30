@@ -234,7 +234,10 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                 <div className="p-2.5 rounded-xl bg-vice-dark/60 border border-emerald-500/20 text-xs space-y-1">
                   <p className="font-medium text-slate-200 line-clamp-1">{s.stream_title || 'Live now'}</p>
                   <p className="text-[11px] text-emerald-400 font-semibold">
-                    {s.viewer_count.toLocaleString()} viewers &bull; Recording active
+                    {s.platform === 'tiktok' && s.viewer_count === 0
+                      ? 'Viewer count unavailable'
+                      : `${s.viewer_count.toLocaleString()} viewers`}
+                    {' '}&bull; Recording active
                   </p>
                 </div>
               )}
