@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.shared.config import settings
 from packages.shared.database import AsyncSessionLocal
 from packages.shared.models import Segment, Transcript, Candidate, Clip, UsageRecord, Streamer, StreamSession, SystemConfig
-from packages.shared.enums import SegmentStatus, CandidateStatus, MetricType
+from packages.shared.enums import SegmentStatus, CandidateStatus, MetricType, PlatformType
 from packages.shared.schemas import HighlightCandidateScoring, GroqScoringPayload
 
 logger = logging.getLogger(__name__)
@@ -75,6 +75,74 @@ def find_utterance_bounds(
         e = min(segment_duration, e + pad * 0.6)
 
     return round(s, 1), round(e, 1)
+
+
+def build_tiktok_fallback_highlight(
+    transcript_text: str,
+    utterances: List[Dict[str, Any]],
+    segment_duration: float,
+    streamer_name: str,
+) -> Optional[HighlightCandidateScoring]:
+    """Choose a real speech-dense window when the scorer returns no highlights."""
+    duration = max(0.0, float(segment_duration))
+    if duration < 10.0 or not transcript_text.strip():
+        return None
+
+    window = min(45.0, duration)
+    latest_start = max(0.0, duration - window)
+    valid_utterances: List[Tuple[float, float, str]] = []
+    for item in utterances:
+        if not isinstance(item, dict) or not str(item.get("text", "")).strip():
+            continue
+        try:
+            start = max(0.0, float(item.get("start", 0.0)))
+            end = min(duration, float(item.get("end", start)))
+        except (TypeError, ValueError):
+            continue
+        if end >= start:
+            valid_utterances.append((start, end, str(item["text"]).strip()))
+
+    starts = {0.0, latest_start}
+    starts.update(float(value) for value in range(0, int(latest_start) + 1, 15))
+    starts.update(
+        max(0.0, min(latest_start, start - 2.0))
+        for start, _, _ in valid_utterances
+    )
+    start_second = max(
+        starts,
+        key=lambda start: sum(
+            len(text.split())
+            for utterance_start, utterance_end, text in valid_utterances
+            if utterance_start < start + window and utterance_end >= start
+        ),
+    )
+    end_second = min(duration, start_second + window)
+    window_text = " ".join(
+        text
+        for utterance_start, utterance_end, text in valid_utterances
+        if utterance_start < end_second and utterance_end >= start_second
+    )
+    quote = re.sub(r"\s+", " ", window_text or transcript_text).strip()[:500]
+    if not quote:
+        return None
+
+    clean_name = streamer_name.strip() or "the hosts"
+    headline = f"A MOMENT FROM {clean_name.upper()}'S LIVE"
+    caption_quote = quote if len(quote) <= 180 else f"{quote[:177].rstrip()}..."
+    return HighlightCandidateScoring(
+        hook_summary="Automatically selected spoken moment",
+        headline=headline,
+        caption=f'"{caption_quote}"',
+        start_second=round(start_second, 1),
+        end_second=round(end_second, 1),
+        duration_seconds=round(end_second - start_second, 1),
+        score=0.0,
+        excitement_score=0.0,
+        clarity_score=0.0,
+        why_highlight="Fallback clip selected from the live transcript because no scored moment cleared the highlight threshold.",
+        evidence_quote=quote,
+        safety_flags=[],
+    )
 
 
 class GroqCandidateWorker:
@@ -436,7 +504,7 @@ Respond with valid JSON only."""
         async with AsyncSessionLocal() as db:
             # Fetch segment and streamer display name / content focus
             stmt = (
-                select(Segment, Streamer.display_name, Streamer.content_focus)
+                select(Segment, Streamer.display_name, Streamer.content_focus, Streamer.platform)
                 .join(StreamSession, Segment.session_id == StreamSession.id)
                 .join(Streamer, StreamSession.streamer_id == Streamer.id)
                 .where(Segment.id == segment_id)
@@ -449,8 +517,9 @@ Respond with valid JSON only."""
                     return []
                 streamer_name = "Host"
                 content_focus = ""
+                streamer_platform = ""
             else:
-                segment, streamer_display_name, streamer_focus = res
+                segment, streamer_display_name, streamer_focus, streamer_platform = res
                 streamer_name = (streamer_display_name or "Host").strip()
                 content_focus = (streamer_focus or "").strip()
 
@@ -492,8 +561,21 @@ Respond with valid JSON only."""
 
             # Strict Virality Gate: only moments meeting or exceeding the viral threshold are saved
             viral_highlights = [h for h in deduped if h.score >= settings.VIRAL_SCORE_THRESHOLD]
+            automatic_fallback = False
+            if not viral_highlights and streamer_platform == PlatformType.TIKTOK.value:
+                if deduped:
+                    viral_highlights = [deduped[0]]
+                else:
+                    fallback = build_tiktok_fallback_highlight(
+                        transcript_text=transcript.text,
+                        utterances=raw_utterances,
+                        segment_duration=float(segment.duration_seconds),
+                        streamer_name=streamer_name,
+                    )
+                    viral_highlights = [fallback] if fallback else []
+                automatic_fallback = bool(viral_highlights)
 
-            # If 0 viral moments scored, purge the raw video immediately to free up scratch disk
+            # Keep TikTok source footage until its automatic fallback has rendered.
             if not viral_highlights:
                 logger.info(f"Segment {segment.id} has 0 viral highlights (score >= {settings.VIRAL_SCORE_THRESHOLD}). Purging raw video to save scratch disk.")
                 raw_p = Path(segment.file_path)
@@ -555,10 +637,15 @@ Respond with valid JSON only."""
                         "flags": h.safety_flags if isinstance(h.safety_flags, list) else [],
                         "headline": hl,
                         "caption": cap,
+                        "automatic_fallback": automatic_fallback,
                     },
                     visual_score=h.visual_score if self.vision_enabled else None,
                     visual_description=h.visual_description if self.vision_enabled else None,
-                    status=CandidateStatus.DETECTED.value,
+                    status=(
+                        CandidateStatus.SHORTLISTED.value
+                        if automatic_fallback
+                        else CandidateStatus.DETECTED.value
+                    ),
                     dedupe_key=dedupe_hash
                 )
                 db.add(cand)

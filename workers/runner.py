@@ -7,7 +7,7 @@ import logging
 import signal
 import sys
 from typing import NoReturn
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from packages.shared.config import settings
 from packages.shared.database import init_db, AsyncSessionLocal
@@ -73,10 +73,15 @@ async def render_loop():
     while not _shutdown_event.is_set():
         try:
             async with AsyncSessionLocal() as db:
-                # Strictly render candidates that meet or exceed the viral threshold
+                # Render high-scoring candidates and explicit TikTok fallback picks.
                 stmt = select(Candidate).where(
-                    (Candidate.status == CandidateStatus.DETECTED.value) &
-                    (Candidate.score >= settings.VIRAL_SCORE_THRESHOLD)
+                    or_(
+                        (
+                            (Candidate.status == CandidateStatus.DETECTED.value) &
+                            (Candidate.score >= settings.VIRAL_SCORE_THRESHOLD)
+                        ),
+                        Candidate.status == CandidateStatus.SHORTLISTED.value,
+                    )
                 ).limit(2)
                 candidates = (await db.execute(stmt)).scalars().all()
 

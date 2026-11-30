@@ -1,5 +1,5 @@
 """
-Capture Worker: Streamlink livestream ingest and FFmpeg 10-minute segmentation.
+Capture Worker: Streamlink livestream ingest and FFmpeg segmentation.
 Includes restart safety, scratch disk quota enforcement, and offline detection.
 """
 import asyncio
@@ -44,6 +44,12 @@ class CaptureWorker:
         self.scratch_dir = Path(settings.SCRATCH_DIR) / "captures"
         self.scratch_dir.mkdir(parents=True, exist_ok=True)
         self.segment_duration = settings.SEGMENT_SECONDS
+
+    @staticmethod
+    def segment_duration_for_platform(platform: str) -> int:
+        if (platform or "").lower() == PlatformType.TIKTOK.value:
+            return settings.TIKTOK_SEGMENT_SECONDS
+        return settings.SEGMENT_SECONDS
 
     async def startup_reconciliation(self) -> None:
         """
@@ -130,14 +136,21 @@ class CaptureWorker:
         except Exception:
             return False
 
-    def _spawn_segmented_capture(self, channel_url: str, session_id: int, platform: str = "") -> Optional[subprocess.Popen]:
+    def _spawn_segmented_capture(
+        self,
+        channel_url: str,
+        session_id: int,
+        platform: str = "",
+        segment_duration: Optional[int] = None,
+    ) -> Optional[subprocess.Popen]:
         """
         Pipes Streamlink into FFmpeg to segment live video into clean chunks.
         Uses fragmented MP4 movflags so every chunk has instant metadata.
         """
         seg_pattern = str(self.scratch_dir / f"sess_{session_id}_seg_%03d.mp4")
         sl = build_streamlink_args(platform, channel_url, capture=True)
-        cmd = f"{sl} | ffmpeg -y -i pipe:0 -c copy -f segment -segment_time {self.segment_duration} -reset_timestamps 1 -segment_format_options movflags=frag_keyframe+empty_moov {seg_pattern}"
+        duration = segment_duration or self.segment_duration_for_platform(platform)
+        cmd = f"{sl} | ffmpeg -y -i pipe:0 -c copy -f segment -segment_time {duration} -reset_timestamps 1 -segment_format_options movflags=frag_keyframe+empty_moov {seg_pattern}"
         try:
             proc = subprocess.Popen(
                 cmd,
@@ -184,6 +197,10 @@ class CaptureWorker:
                             pass
                         continue
 
+                    platform_stmt = select(Streamer.platform).where(Streamer.id == sess.streamer_id)
+                    platform = (await db.execute(platform_stmt)).scalar_one_or_none() or ""
+                    segment_duration = self.segment_duration_for_platform(platform)
+
                     # Completion Check:
                     # 1. Next segment exists and has written data (> 50KB)
                     next_seg_file = self.scratch_dir / f"sess_{sess_id}_seg_{seg_num + 1:03d}.mp4"
@@ -202,7 +219,7 @@ class CaptureWorker:
 
                     existing = (await db.execute(select(Segment).where(Segment.file_path == file_str))).scalar_one_or_none()
                     if not existing:
-                        await self.register_recorded_segment(db, sess_id, file_str, float(self.segment_duration))
+                        await self.register_recorded_segment(db, sess_id, file_str, float(segment_duration))
             except Exception:
                 pass
 
@@ -226,7 +243,13 @@ class CaptureWorker:
             db.add(session)
             await db.flush()
 
-        proc = self._spawn_segmented_capture(streamer.channel_url, session.id, streamer.platform)
+        segment_duration = self.segment_duration_for_platform(streamer.platform)
+        proc = self._spawn_segmented_capture(
+            streamer.channel_url,
+            session.id,
+            streamer.platform,
+            segment_duration=segment_duration,
+        )
         if proc:
             self.active_processes[streamer.id] = proc
 

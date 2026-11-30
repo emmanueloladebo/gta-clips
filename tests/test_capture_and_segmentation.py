@@ -13,6 +13,21 @@ from packages.shared.enums import SegmentStatus, SessionStatus, PlatformType
 from workers.capture_worker import capture_worker
 
 
+def test_tiktok_capture_uses_five_minute_segments():
+    assert capture_worker.segment_duration_for_platform(PlatformType.TIKTOK.value) == 300
+    assert capture_worker.segment_duration_for_platform(PlatformType.TWITCH.value) == 600
+
+    with patch("workers.capture_worker.subprocess.Popen") as popen:
+        capture_worker._spawn_segmented_capture(
+            "https://www.tiktok.com/@test/live",
+            session_id=999,
+            platform=PlatformType.TIKTOK.value,
+        )
+
+    command = popen.call_args.args[0]
+    assert "-segment_time 300" in command
+
+
 @pytest.mark.asyncio
 async def test_segment_creation_and_10min_chunking(db_session: AsyncSession, tmp_path):
     # Setup streamer and session
