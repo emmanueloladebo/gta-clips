@@ -42,6 +42,26 @@ def test_tiktok_fallback_skips_empty_transcripts():
 
 
 @pytest.mark.asyncio
+async def test_unconfigured_scorer_does_not_return_mock_highlights(monkeypatch):
+    class _UnavailableDatabase:
+        async def __aenter__(self):
+            raise RuntimeError("database unavailable in this unit test")
+
+        async def __aexit__(self, *_):
+            pass
+
+    worker = GroqCandidateWorker()
+    worker.router_api_key = ""
+    worker.groq_api_key = ""
+    monkeypatch.setattr(
+        "workers.candidate_worker.AsyncSessionLocal",
+        lambda: _UnavailableDatabase(),
+    )
+
+    assert await worker.score_transcript("Actual words from the live.", 300) == []
+
+
+@pytest.mark.asyncio
 async def test_tiktok_segment_gets_reviewable_fallback_when_ai_returns_none(
     db_session,
     mock_session_factory,

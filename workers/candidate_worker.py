@@ -102,20 +102,23 @@ def build_tiktok_fallback_highlight(
         if end >= start:
             valid_utterances.append((start, end, str(item["text"]).strip()))
 
-    starts = {0.0, latest_start}
-    starts.update(float(value) for value in range(0, int(latest_start) + 1, 15))
-    starts.update(
-        max(0.0, min(latest_start, start - 2.0))
-        for start, _, _ in valid_utterances
-    )
-    start_second = max(
-        starts,
-        key=lambda start: sum(
-            len(text.split())
-            for utterance_start, utterance_end, text in valid_utterances
-            if utterance_start < start + window and utterance_end >= start
-        ),
-    )
+    if valid_utterances:
+        starts = {0.0, latest_start}
+        starts.update(float(value) for value in range(0, int(latest_start) + 1, 15))
+        starts.update(
+            max(0.0, min(latest_start, start - 2.0))
+            for start, _, _ in valid_utterances
+        )
+        start_second = max(
+            starts,
+            key=lambda start: sum(
+                len(text.split())
+                for utterance_start, utterance_end, text in valid_utterances
+                if utterance_start < start + window and utterance_end >= start
+            ),
+        )
+    else:
+        start_second = latest_start / 2.0
     end_second = min(duration, start_second + window)
     window_text = " ".join(
         text
@@ -429,10 +432,10 @@ Respond with valid JSON only."""
             if highlights:
                 return highlights
 
-        # If mock mode or keys missing
+        # Do not fabricate highlights for production footage when no scorer is available.
         if not self.router_api_key and not self.groq_api_key:
-            logger.warning("No LLM API keys configured. Generating mock highlights.")
-            return self._generate_mock_highlights(duration_seconds)
+            logger.warning("No LLM API keys configured. TikTok transcript fallback may still produce a clip.")
+            return []
 
         return []
 
@@ -576,7 +579,11 @@ Respond with valid JSON only."""
                 automatic_fallback = bool(viral_highlights)
 
             # Keep TikTok source footage until its automatic fallback has rendered.
-            if not viral_highlights:
+            if automatic_fallback:
+                logger.info(
+                    f"Segment {segment.id} queued one transcript-backed TikTok fallback clip."
+                )
+            elif not viral_highlights:
                 logger.info(f"Segment {segment.id} has 0 viral highlights (score >= {settings.VIRAL_SCORE_THRESHOLD}). Purging raw video to save scratch disk.")
                 raw_p = Path(segment.file_path)
                 if raw_p.exists():
