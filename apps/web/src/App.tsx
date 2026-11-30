@@ -128,6 +128,12 @@ export const App: React.FC = () => {
     await fetchData();
   };
 
+  const handleDeleteClips = async (ids: number[]) => {
+    const result = await api.deleteClips(ids);
+    await fetchData();
+    return result;
+  };
+
   const handleReRenderClip = async (id: number, headline: string, caption?: string, tags?: string) => {
     const updated = await api.reRenderClip(id, headline, caption, tags);
     await fetchData();
@@ -222,6 +228,7 @@ export const App: React.FC = () => {
               clips={clips}
               onReviewClip={handleReviewClip}
               onReRenderClip={handleReRenderClip}
+              onDeleteClips={handleDeleteClips}
             />
           )}
 

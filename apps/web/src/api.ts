@@ -80,6 +80,11 @@ export const api = {
   getCandidates: () => request<Candidate[]>('/candidates'),
   getClips: (status?: string) =>
     request<Clip[]>(`/clips${status ? `?approval_status=${status}` : ''}`),
+  deleteClips: (clipIds: number[]) =>
+    request<{ deleted_count: number; deleted_ids: number[]; not_found_ids: number[] }>('/clips/bulk', {
+      method: 'DELETE',
+      body: JSON.stringify({ clip_ids: clipIds }),
+    }),
   reviewClip: (id: number, action: 'approve' | 'reject', customMeta?: any) =>
     request<Clip>(`/clips/${id}/review`, {
       method: 'POST',

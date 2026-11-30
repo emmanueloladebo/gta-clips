@@ -1,21 +1,24 @@
 import React, { useState, useEffect } from 'react';
-import { Film, Check, X, Clock, Play, Tag, Flame, ShieldAlert, AlertCircle, RefreshCw } from 'lucide-react';
+import { Film, Check, X, Clock, Play, Tag, Flame, ShieldAlert, AlertCircle, RefreshCw, Trash2 } from 'lucide-react';
 import { Clip } from '../types';
 
 interface ReviewViewProps {
   clips: Clip[];
   onReviewClip: (id: number, action: 'approve' | 'reject', meta?: any) => Promise<void>;
   onReRenderClip?: (id: number, headline: string, caption?: string, tags?: string) => Promise<any>;
+  onDeleteClips: (ids: number[]) => Promise<{ deleted_count: number; deleted_ids: number[]; not_found_ids: number[] }>;
 }
 
-export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onReRenderClip }) => {
+export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onReRenderClip, onDeleteClips }) => {
   const [selectedClipId, setSelectedClipId] = useState<number | null>(clips[0]?.id || null);
+  const [selectedClipIds, setSelectedClipIds] = useState<number[]>([]);
   const [filter, setFilter] = useState<'pending_review' | 'approved' | 'published' | 'rejected' | 'all'>('pending_review');
   const [editTitle, setEditTitle] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editTags, setEditTags] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [isReRendering, setIsReRendering] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(Date.now());
 
   const filteredClips = clips.filter((c) => {
@@ -24,6 +27,13 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
   });
 
   const activeClip = clips.find((c) => c.id === selectedClipId) || filteredClips[0];
+  const visibleClipIds = filteredClips.map((clip) => clip.id);
+  const allVisibleSelected = visibleClipIds.length > 0 &&
+    visibleClipIds.every((id) => selectedClipIds.includes(id));
+
+  useEffect(() => {
+    setSelectedClipIds([]);
+  }, [filter]);
 
   useEffect(() => {
     if (activeClip) {
@@ -93,6 +103,43 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
     }
   };
 
+  const toggleSelectAll = () => {
+    setSelectedClipIds((current) => (
+      allVisibleSelected
+        ? current.filter((id) => !visibleClipIds.includes(id))
+        : [...new Set([...current, ...visibleClipIds])]
+    ));
+  };
+
+  const toggleClipSelection = (id: number) => {
+    setSelectedClipIds((current) => (
+      current.includes(id) ? current.filter((selectedId) => selectedId !== id) : [...current, id]
+    ));
+  };
+
+  const handleDeleteSelected = async () => {
+    if (selectedClipIds.length === 0) return;
+    const confirmed = window.confirm(
+      `Permanently delete ${selectedClipIds.length} selected clip${selectedClipIds.length === 1 ? '' : 's'} and their media?`
+    );
+    if (!confirmed) return;
+
+    setIsDeleting(true);
+    try {
+      const result = await onDeleteClips(selectedClipIds);
+      setSelectedClipIds([]);
+      if (result.not_found_ids.length > 0) {
+        alert(`${result.deleted_count} clips deleted. ${result.not_found_ids.length} were already unavailable.`);
+      } else {
+        alert(`${result.deleted_count} clips deleted.`);
+      }
+    } catch (err: any) {
+      alert(err.message || 'Failed to delete selected clips');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* View Header & Filter Tabs */}
@@ -137,6 +184,28 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Clips List (4 cols) */}
           <div className="lg:col-span-5 space-y-3 max-h-[720px] overflow-y-auto pr-1">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-3 p-3 rounded-xl bg-vice-card border border-vice-border">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={toggleSelectAll}
+                  disabled={isDeleting || filteredClips.length === 0}
+                  className="accent-fuchsia-500"
+                  aria-label="Select all visible clips"
+                />
+                Select all ({filteredClips.length})
+              </label>
+              <button
+                type="button"
+                onClick={handleDeleteSelected}
+                disabled={isDeleting || selectedClipIds.length === 0}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-bold hover:bg-rose-500/20 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {isDeleting ? 'Deleting...' : `Delete selected${selectedClipIds.length ? ` (${selectedClipIds.length})` : ''}`}
+              </button>
+            </div>
             {filteredClips.map((clip) => {
               const isSelected = activeClip?.id === clip.id;
               const isApproved = clip.approval_status === 'approved';
@@ -147,12 +216,21 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
                 <div
                   key={clip.id}
                   onClick={() => handleSelectClip(clip)}
-                  className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex gap-3.5 ${
+                  className={`relative p-3.5 rounded-2xl border transition-all cursor-pointer flex gap-3.5 ${
                     isSelected
                       ? 'bg-vice-hover border-vice-pink shadow-lg shadow-vice-pink/10'
                       : 'bg-vice-card border-vice-border hover:border-slate-700'
                   }`}
                 >
+                  <input
+                    type="checkbox"
+                    checked={selectedClipIds.includes(clip.id)}
+                    onClick={(event) => event.stopPropagation()}
+                    onChange={() => toggleClipSelection(clip.id)}
+                    disabled={isDeleting}
+                    aria-label={`Select clip: ${clip.title}`}
+                    className="absolute top-3 right-3 z-10 accent-fuchsia-500"
+                  />
                   {/* Thumbnail box */}
                   <div className="w-20 h-28 rounded-xl bg-vice-dark border border-slate-800 shrink-0 overflow-hidden relative flex items-center justify-center">
                     <img

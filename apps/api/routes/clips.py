@@ -3,11 +3,14 @@ Clip review, approval, and streaming endpoints.
 """
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
+import asyncio
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse, RedirectResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from packages.shared.config import settings
 from packages.shared.database import get_db
@@ -18,6 +21,10 @@ from packages.shared.storage import storage_manager
 from apps.api.auth import require_current_user
 
 router = APIRouter(prefix="/api/clips", tags=["clips"])
+
+
+class BulkClipDeleteRequest(BaseModel):
+    clip_ids: List[int] = Field(min_length=1, max_length=500)
 
 
 def enrich_clip_urls(clip: Clip) -> Clip:
@@ -51,6 +58,41 @@ async def list_clips(
     result = await db.execute(stmt)
     clips = result.scalars().all()
     return [enrich_clip_urls(c) for c in clips]
+
+
+@router.delete("/bulk")
+async def delete_clips(
+    payload: BulkClipDeleteRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+) -> Dict[str, Any]:
+    """Permanently delete selected clips and their local/R2 media."""
+    requested_ids = list(dict.fromkeys(payload.clip_ids))
+    stmt = select(Clip).options(selectinload(Clip.publish_jobs)).where(Clip.id.in_(requested_ids))
+    clips = (await db.execute(stmt)).scalars().all()
+    found_ids = {clip.id for clip in clips}
+    not_found_ids = [clip_id for clip_id in requested_ids if clip_id not in found_ids]
+
+    for clip in clips:
+        media_cleanup = await asyncio.to_thread(storage_manager.cleanup_clip_media, clip)
+        db.add(AuditEvent(
+            actor=user.username,
+            action="delete_clip",
+            target_type="clip",
+            target_id=str(clip.id),
+            details_json={
+                "title": clip.title,
+                "media_cleanup": media_cleanup,
+            },
+        ))
+        await db.delete(clip)
+
+    await db.commit()
+    return {
+        "deleted_count": len(clips),
+        "deleted_ids": [clip.id for clip in clips],
+        "not_found_ids": not_found_ids,
+    }
 
 
 @router.get("/{clip_id}", response_model=ClipResponse)
