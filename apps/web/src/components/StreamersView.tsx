@@ -31,10 +31,12 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
   const [capturingId, setCapturingId] = useState<number | null>(null);
 
   // Form states for adding streamer
-  const [platform, setPlatform] = useState<'twitch' | 'youtube'>('twitch');
+  const [platform, setPlatform] = useState<'twitch' | 'tiktok'>('tiktok');
   const [channelId, setChannelId] = useState('');
   const [channelUrl, setChannelUrl] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [clipLayout, setClipLayout] = useState<'square' | 'follow_speaker'>('square');
+  const [contentFocus, setContentFocus] = useState('');
   const [permissionStatus, setPermissionStatus] = useState<'granted' | 'pending'>('pending');
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -42,16 +44,23 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
   // Form states for editing streamer
   const [editDisplayName, setEditDisplayName] = useState('');
   const [editChannelId, setEditChannelId] = useState('');
-  const [editPlatform, setEditPlatform] = useState<'twitch' | 'youtube'>('twitch');
+  const [editPlatform, setEditPlatform] = useState<'twitch' | 'tiktok'>('twitch');
   const [editChannelUrl, setEditChannelUrl] = useState('');
+  const [editClipLayout, setEditClipLayout] = useState<'square' | 'follow_speaker'>('square');
+  const [editContentFocus, setEditContentFocus] = useState('');
   const [isUpdating, setIsUpdating] = useState(false);
+
+  const buildChannelUrl = (p: 'twitch' | 'tiktok', id: string) =>
+    p === 'tiktok' ? `https://www.tiktok.com/@${id}` : `https://twitch.tv/${id}`;
 
   const openEditModal = (s: Streamer) => {
     setEditingStreamer(s);
     setEditDisplayName(s.display_name);
     setEditChannelId(s.channel_id);
-    setEditPlatform((s.platform as 'twitch' | 'youtube') || 'twitch');
+    setEditPlatform((s.platform as 'twitch' | 'tiktok') || 'twitch');
     setEditChannelUrl(s.channel_url || '');
+    setEditClipLayout((s.clip_layout as 'square' | 'follow_speaker') || 'square');
+    setEditContentFocus(s.content_focus || '');
   };
 
   const handleEditSubmit = async (e: React.FormEvent) => {
@@ -60,12 +69,14 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
     if (!editDisplayName.trim() || !editChannelId.trim()) return;
     setIsUpdating(true);
     try {
-      const computedUrl = editChannelUrl.trim() || (editPlatform === 'twitch' ? `https://twitch.tv/${editChannelId.trim()}` : `https://youtube.com/@${editChannelId.trim()}`);
+      const computedUrl = editChannelUrl.trim() || buildChannelUrl(editPlatform, editChannelId.trim());
       await onUpdateStreamer(editingStreamer.id, {
         display_name: editDisplayName.trim(),
         channel_id: editChannelId.trim(),
         platform: editPlatform,
         channel_url: computedUrl,
+        clip_layout: editClipLayout,
+        content_focus: editContentFocus.trim(),
       });
       setEditingStreamer(null);
     } catch (err: any) {
@@ -80,12 +91,14 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
     if (!channelId || !displayName) return;
     setIsSubmitting(true);
     try {
-      const computedUrl = channelUrl || (platform === 'twitch' ? `https://twitch.tv/${channelId}` : `https://youtube.com/@${channelId}`);
+      const computedUrl = channelUrl || buildChannelUrl(platform, channelId);
       await onAddStreamer({
         platform,
         channel_id: channelId,
         channel_url: computedUrl,
         display_name: displayName,
+        clip_layout: clipLayout,
+        content_focus: contentFocus.trim(),
         is_monitored: true,
         permission: {
           permission_status: permissionStatus,
@@ -97,6 +110,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
       setChannelId('');
       setChannelUrl('');
       setDisplayName('');
+      setContentFocus('');
       setNotes('');
     } catch (err: any) {
       alert(err.message || 'Failed to add streamer');
@@ -145,7 +159,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
         <div>
           <h1 className="text-xl font-black text-white">Streamer Allowlist</h1>
           <p className="text-xs text-slate-400">
-            Monitor authorized Twitch and YouTube channels for live GTA 6 streams.
+            Monitor authorized TikTok and Twitch IRL channels for live talking streams.
           </p>
         </div>
         <button
@@ -168,7 +182,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
             </span>
           </div>
           <p className="text-slate-400">
-            Our AI continuously clips entertaining, funny, and chaotic GTA 6 moments — including Lucia and Jason relationship drama, nightclub dancing, military jet stunts, funny banter, unexpected fails, and streamer reactions.
+            Our AI continuously finds the best talking moments — funny banter, insightful takeaways, emotional beats, relatable conversations, and surprising reactions — and turns them into ready-to-post clips.
           </p>
         </div>
       </div>
@@ -218,7 +232,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
               {/* Live Info if live */}
               {isLive && (
                 <div className="p-2.5 rounded-xl bg-vice-dark/60 border border-emerald-500/20 text-xs space-y-1">
-                  <p className="font-medium text-slate-200 line-clamp-1">{s.stream_title || 'Live GTA 6'}</p>
+                  <p className="font-medium text-slate-200 line-clamp-1">{s.stream_title || 'Live now'}</p>
                   <p className="text-[11px] text-emerald-400 font-semibold">
                     {s.viewer_count.toLocaleString()} viewers &bull; Recording active
                   </p>
@@ -331,17 +345,19 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                   onChange={(e: any) => setPlatform(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white focus:outline-none focus:border-vice-pink"
                 >
-                  <option value="twitch">Twitch</option>
-                  <option value="youtube">YouTube</option>
+                  <option value="tiktok">TikTok</option>
+                  <option value="twitch">Twitch (IRL)</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-slate-300 font-semibold mb-1">Channel Username / ID</label>
+                <label className="block text-slate-300 font-semibold mb-1">
+                  {platform === 'tiktok' ? 'TikTok Username or Link' : 'Twitch Username'}
+                </label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. shroud or kai_cenat"
+                  placeholder={platform === 'tiktok' ? 'e.g. enzo or https://www.tiktok.com/@enzo/live' : 'e.g. enzo'}
                   value={channelId}
                   onChange={(e) => setChannelId(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white placeholder-slate-600 focus:outline-none focus:border-vice-pink"
@@ -353,11 +369,35 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Shroud"
+                  placeholder="e.g. Enzo"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white placeholder-slate-600 focus:outline-none focus:border-vice-pink"
                 />
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">Clip Layout</label>
+                <select
+                  value={clipLayout}
+                  onChange={(e: any) => setClipLayout(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white focus:outline-none focus:border-vice-pink"
+                >
+                  <option value="square">Square — full frame, all co-hosts visible (TikTok / desktop)</option>
+                  <option value="follow_speaker">Follow Speaker — portrait crop on whoever is talking (IRL)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">Content Focus (optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. love, relationships and dating advice"
+                  value={contentFocus}
+                  onChange={(e) => setContentFocus(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white placeholder-slate-600 focus:outline-none focus:border-vice-pink"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">Guides the AI on what this streamer talks about so it picks better moments.</p>
               </div>
 
               <div>
@@ -494,17 +534,19 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                   onChange={(e: any) => setEditPlatform(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white focus:outline-none focus:border-vice-pink"
                 >
-                  <option value="twitch">Twitch</option>
-                  <option value="youtube">YouTube</option>
+                  <option value="tiktok">TikTok</option>
+                  <option value="twitch">Twitch (IRL)</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-slate-300 font-semibold mb-1">Channel Username / ID</label>
+                <label className="block text-slate-300 font-semibold mb-1">
+                  {editPlatform === 'tiktok' ? 'TikTok Username' : 'Twitch Username'}
+                </label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. tgg_gta or ishowspeed"
+                  placeholder="e.g. enzo"
                   value={editChannelId}
                   onChange={(e) => setEditChannelId(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white placeholder-slate-600 focus:outline-none focus:border-vice-pink"
@@ -515,9 +557,32 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                 <label className="block text-slate-300 font-semibold mb-1">Channel URL</label>
                 <input
                   type="url"
-                  placeholder="e.g. https://twitch.tv/tgg_gta"
+                  placeholder="e.g. https://www.tiktok.com/@enzo"
                   value={editChannelUrl}
                   onChange={(e) => setEditChannelUrl(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white placeholder-slate-600 focus:outline-none focus:border-vice-pink"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">Clip Layout</label>
+                <select
+                  value={editClipLayout}
+                  onChange={(e: any) => setEditClipLayout(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white focus:outline-none focus:border-vice-pink"
+                >
+                  <option value="square">Square — full frame, all co-hosts visible (TikTok / desktop)</option>
+                  <option value="follow_speaker">Follow Speaker — portrait crop on whoever is talking (IRL)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">Content Focus (optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. love, relationships and dating advice"
+                  value={editContentFocus}
+                  onChange={(e) => setEditContentFocus(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white placeholder-slate-600 focus:outline-none focus:border-vice-pink"
                 />
               </div>

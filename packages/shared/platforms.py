@@ -1,12 +1,34 @@
 """
-Streamer Platform Adapters for Twitch, YouTube, and Streamlink fallback.
+Streamer Platform Adapters for TikTok and Twitch.
+Live status is resolved via official APIs where available and Streamlink as a
+universal capture-capability probe.
 """
+import asyncio
+import json
+import re
 from typing import Optional, Dict, Any
 from datetime import datetime, timezone
 import httpx
 import streamlink
 from packages.shared.config import settings
 from packages.shared.enums import StreamerStatus, PlatformType
+
+
+def normalize_tiktok_username(value: str) -> str:
+    """Extract a bare TikTok username from a username, @handle, or profile/live URL."""
+    raw = (value or "").strip()
+    if not raw:
+        return ""
+    match = re.search(r"tiktok\.com/@([^/?#]+)", raw, flags=re.IGNORECASE)
+    if match:
+        return match.group(1)
+    return raw.lstrip("@").split("/")[0].split("?")[0]
+
+
+def tiktok_live_url(value: str) -> str:
+    """Build the canonical TikTok live URL for a username or URL input."""
+    username = normalize_tiktok_username(value)
+    return f"https://www.tiktok.com/@{username}/live"
 
 
 class TwitchAdapter:
@@ -44,7 +66,7 @@ class TwitchAdapter:
     async def check_live_status(self, channel_login: str) -> Dict[str, Any]:
         """
         Check live status using Twitch Helix API (if app keys present)
-        or high-speed Twitch GQL metadata endpoint (real-time viewers, title, game without developer keys).
+        or the high-speed Twitch GQL metadata endpoint (real-time viewers, title without developer keys).
         """
         clean_login = channel_login.lower().strip().replace("https://twitch.tv/", "").replace("twitch.tv/", "").rstrip("/")
         token = await self._get_app_token()
@@ -98,8 +120,8 @@ class TwitchAdapter:
                         if stream:
                             return {
                                 "is_live": True,
-                                "title": stream.get("title") or "GTA 6 Livestream",
-                                "game": (stream.get("game") or {}).get("name") or "Grand Theft Auto VI",
+                                "title": stream.get("title") or "Live Stream",
+                                "game": (stream.get("game") or {}).get("name") or "",
                                 "viewers": stream.get("viewersCount", 0),
                                 "session_id": str(stream.get("id") or "")
                             }
@@ -110,67 +132,49 @@ class TwitchAdapter:
         return await check_streamlink_live(f"https://twitch.tv/{clean_login}")
 
 
-class YouTubeAdapter:
-    def __init__(self):
-        self.api_key = settings.YOUTUBE_API_KEY
+class TikTokAdapter:
+    """
+    TikTok live adapter.
+
+    TikTok exposes no public live-status API, so liveness is probed through the
+    Streamlink TikTok plugin, which only resolves playable streams while the
+    creator is live. An optional session cookie can be supplied for streams that
+    require an authenticated viewer.
+    """
 
     async def check_live_status(self, channel_id_or_url: str) -> Dict[str, Any]:
-        """Check live status using YouTube Data API or streamlink fallback."""
-        if not self.api_key:
-            return await check_streamlink_live(channel_id_or_url)
-
-        try:
-            # If channel ID, search for live event
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                res = await client.get(
-                    "https://www.googleapis.com/youtube/v3/search",
-                    params={
-                        "part": "snippet",
-                        "channelId": channel_id_or_url,
-                        "eventType": "live",
-                        "type": "video",
-                        "key": self.api_key
-                    }
-                )
-                if res.status_code == 200:
-                    data = res.json()
-                    items = data.get("items", [])
-                    if items:
-                        item = items[0]
-                        return {
-                            "is_live": True,
-                            "title": item["snippet"].get("title", ""),
-                            "game": "Grand Theft Auto VI",
-                            "viewers": 0,
-                            "session_id": item["id"].get("videoId")
-                        }
-                    return {"is_live": False, "title": None, "game": None, "viewers": 0, "session_id": None}
-        except Exception:
-            pass
-
-        return await check_streamlink_live(channel_id_or_url)
+        url = channel_id_or_url if "tiktok.com" in (channel_id_or_url or "") else tiktok_live_url(channel_id_or_url)
+        return await check_streamlink_live(url)
 
 
 async def check_streamlink_live(channel_url: str) -> Dict[str, Any]:
     """
-    Fallback probe using streamlink CLI.
-    Checks whether live streams are discoverable without requiring platform API keys.
+    Probe liveness using the streamlink CLI. Returns live metadata when a
+    playable stream resolves, otherwise an offline result.
     """
+    if not channel_url:
+        return {"is_live": False, "title": None, "game": None, "viewers": 0, "session_id": None}
+
     try:
+        cmd = ["streamlink", "--json"]
+        cookie = settings.TIKTOK_COOKIE.strip()
+        if cookie and "tiktok.com" in channel_url:
+            cmd += ["--http-header", f"Cookie={cookie}"]
+        cmd.append(channel_url)
+
         proc = await asyncio.create_subprocess_exec(
-            "streamlink", "--json", channel_url,
+            *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=12.0)
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=15.0)
         if proc.returncode == 0 and stdout:
-            import json
             data = json.loads(stdout.decode())
             meta = data.get("metadata", {})
             return {
                 "is_live": True,
                 "title": meta.get("title") or "Live Stream",
-                "game": meta.get("category") or "Grand Theft Auto VI",
+                "game": meta.get("category") or "",
                 "viewers": 0,
                 "session_id": str(meta.get("id") or f"sl_{int(datetime.now(timezone.utc).timestamp())}")
             }
@@ -187,13 +191,13 @@ async def check_streamlink_live(channel_url: str) -> Dict[str, Any]:
 
 
 twitch_adapter = TwitchAdapter()
-youtube_adapter = YouTubeAdapter()
+tiktok_adapter = TikTokAdapter()
 
 
 async def check_streamer_live(platform: str, channel_id: str, channel_url: str) -> Dict[str, Any]:
-    if platform.lower() == PlatformType.TWITCH.value:
+    platform_key = (platform or "").lower()
+    if platform_key == PlatformType.TIKTOK.value:
+        return await tiktok_adapter.check_live_status(channel_id or channel_url)
+    if platform_key == PlatformType.TWITCH.value:
         return await twitch_adapter.check_live_status(channel_id)
-    elif platform.lower() == PlatformType.YOUTUBE.value:
-        return await youtube_adapter.check_live_status(channel_id or channel_url)
-    else:
-        return await check_streamlink_live(channel_url)
+    return await check_streamlink_live(channel_url)

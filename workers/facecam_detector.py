@@ -1,33 +1,55 @@
 """
-Smart Streamer Facecam Detector:
-Identifies streamer webcam rectangles in gaming streams (GTA 6).
-Streamer webcam overlays are typically situated along perimeter rectangular zones:
-- top-left
-- middle-left
-- bottom-left
-- top-right
-- middle-right
-- bottom-right
-- top-center
+Follow-Speaker Face Tracker:
+Builds a non-close-up portrait (9:16) crop that follows the active on-screen
+person as they move. Used for IRL / talking streams where the clip should focus
+on whoever is on camera without zooming in tightly.
 
-It isolates streamer faces from in-game characters by filtering out center gameplay faces
-and detecting stationary webcam regions. It dynamically calculates the optimal FFmpeg crop
-parameters (width, height, x, y) matching the 1080x760 top vertical video slot (aspect ratio ~1.421).
+The tracker samples frames across the clip window, locates the most prominent
+face on each frame, smooths the path, and emits a time-varying FFmpeg `crop`
+filter so the portrait window glides toward the speaker instead of jumping.
 """
 import os
-import subprocess
+import math
+import time
+import shutil
 import logging
-from typing import Optional, Tuple, Dict, Any
+import subprocess
+from pathlib import Path
+from typing import Optional, Tuple, List
+
+from packages.shared.config import settings
 
 logger = logging.getLogger("facecam_detector")
 
 try:
     import cv2
-    import numpy as np
     CV2_AVAILABLE = True
 except ImportError:
     CV2_AVAILABLE = False
-    logger.warning("OpenCV not available. Falling back to quadrant-based facecam crops.")
+    logger.warning("OpenCV not available. Follow-speaker tracking will fall back to a fixed portrait crop.")
+
+
+def build_time_crop_expr(times: List[float], values: List[int]) -> str:
+    """
+    Build a piecewise-linear FFmpeg expression approximating values over time.
+    Used as a time-varying crop x/y so the framing glides with the speaker.
+    """
+    n = len(values)
+    if n == 0:
+        return "0"
+    if n == 1:
+        return str(int(values[0]))
+
+    expr = str(int(values[-1]))
+    for i in range(n - 2, -1, -1):
+        t0, t1 = times[i], times[i + 1]
+        v0, v1 = int(values[i]), int(values[i + 1])
+        dt = t1 - t0
+        if dt <= 0.0:
+            dt = 0.5
+        seg = f"({v0}+({v1}-{v0})*(t-{t0:.2f})/{dt:.2f})"
+        expr = f"if(lt(t,{t1:.2f}),{seg},{expr})"
+    return expr
 
 
 class FacecamDetector:
@@ -40,168 +62,160 @@ class FacecamDetector:
             except Exception as e:
                 logger.error(f"Failed to load OpenCV Haar Cascade: {e}")
 
-    def extract_sample_frame(self, video_path: str, second: float = 3.0, out_path: str = "/tmp/sample_frame.jpg") -> bool:
-        """Extract a single JPEG frame from video at the given second mark."""
+    def probe_dimensions(self, video_path: str) -> Tuple[int, int]:
+        """Return (width, height) of the first video stream, or (0, 0)."""
         cmd = [
-            "ffmpeg", "-y",
-            "-ss", str(second),
-            "-i", video_path,
-            "-vframes", "1",
-            "-q:v", "2",
-            out_path
+            "ffprobe", "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", "stream=width,height",
+            "-of", "csv=s=x:p=0",
+            video_path
         ]
         try:
-            res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-            return res.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 0
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15)
+            if res.returncode == 0 and res.stdout:
+                line = res.stdout.decode().strip().splitlines()[0]
+                w_str, h_str = line.lower().split("x")[:2]
+                return int(w_str), int(h_str)
         except Exception as e:
-            logger.error(f"Failed to extract frame at {second}s: {e}")
-            return False
+            logger.debug(f"ffprobe dimension lookup failed for {video_path}: {e}")
+        return 0, 0
 
-    def detect_streamer_facecam(
+    def _extract_interval_frames(self, video_path: str, start_sec: float, duration_sec: float, fps: float = 1.0):
+        """Extract evenly-spaced sample frames across the clip window in one ffmpeg pass."""
+        tmp_dir = Path(settings.SCRATCH_DIR) / "faceframes" / f"track_{os.getpid()}_{int(time.time() * 1000)}"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        pattern = str(tmp_dir / "f_%05d.jpg")
+        cmd = [
+            "ffmpeg", "-y",
+            "-ss", str(max(0.0, start_sec)),
+            "-t", str(max(1.0, duration_sec)),
+            "-i", video_path,
+            "-vf", f"fps={fps}",
+            "-q:v", "4",
+            pattern
+        ]
+        try:
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        except Exception as e:
+            logger.debug(f"Sample frame extraction failed: {e}")
+        return tmp_dir, sorted(tmp_dir.glob("f_*.jpg"))
+
+    def _sample_speaker_centers(
+        self, video_path: str, start_sec: float, duration_sec: float, sample_fps: float = 1.0
+    ) -> List[Tuple[float, float, float]]:
+        """
+        Returns a list of (t_seconds, center_x_fraction, center_y_fraction) samples,
+        carrying the last known position forward when a frame has no detectable face.
+        """
+        if not CV2_AVAILABLE or not self.cascade:
+            return []
+
+        tmp_dir, frames = self._extract_interval_frames(video_path, start_sec, duration_sec, sample_fps)
+        samples: List[Tuple[float, float, float]] = []
+        try:
+            prev: Optional[Tuple[float, float]] = None
+            for idx, frame_file in enumerate(frames):
+                t = idx / sample_fps
+                cx_frac = cy_frac = None
+                img = cv2.imread(str(frame_file))
+                if img is not None:
+                    h, w = img.shape[:2]
+                    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+                    faces = self.cascade.detectMultiScale(
+                        gray, scaleFactor=1.1, minNeighbors=5,
+                        minSize=(int(w * 0.04), int(h * 0.04))
+                    )
+                    if len(faces) > 0:
+                        # The most prominent face is treated as the active speaker.
+                        fx, fy, fw, fh = max(faces, key=lambda f: int(f[2]) * int(f[3]))
+                        cx_frac = (fx + fw / 2.0) / w
+                        cy_frac = (fy + fh / 2.0) / h
+
+                if cx_frac is None or cy_frac is None:
+                    cx_frac, cy_frac = prev if prev is not None else (0.5, 0.42)
+                prev = (cx_frac, cy_frac)
+                samples.append((t, cx_frac, cy_frac))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        return samples
+
+    def build_follow_speaker_crop(
         self,
         video_path: str,
-        preferred_position: Optional[str] = None
-    ) -> Tuple[str, str]:
+        start_sec: float = 0.0,
+        duration_sec: float = 30.0,
+        sample_fps: float = 1.0,
+        portrait_bias: float = 0.45,
+        max_control_points: int = 18,
+        smooth_window: int = 3,
+    ) -> Tuple[Optional[str], str]:
         """
-        Detects streamer facecam in the video.
-        Returns:
-            (crop_filter_str, detected_region_name)
-            e.g. ("crop=600:422:1320:0", "top_right")
+        Build a time-varying portrait crop that follows the on-screen speaker.
+
+        Returns (crop_filter_or_None, description). The crop keeps the full source
+        height (never a tight close-up) and only pans horizontally (or vertically
+        for tall sources) toward the tracked face.
         """
-        # If cv2 or cascade not ready, return standard position-based crop
-        if not CV2_AVAILABLE or not self.cascade or not os.path.exists(video_path):
-            return self._fallback_crop(preferred_position or "top_right")
+        if not os.path.exists(video_path):
+            return None, "unavailable"
 
-        sample_frames = [
-            f"/tmp/face_sample_{i}.jpg" for i in range(6)
-        ]
-        sample_times = [2.0, 6.0, 12.0, 20.0, 35.0, 60.0]
+        W, H = self.probe_dimensions(video_path)
+        if W <= 0 or H <= 0:
+            return None, "no_dimensions"
 
-        all_detections = []
-        for st, frame_file in zip(sample_times, sample_frames):
-            if self.extract_sample_frame(video_path, second=st, out_path=frame_file):
-                try:
-                    img = cv2.imread(frame_file)
-                    if img is None:
-                        continue
-                    H, W = img.shape[:2]
-                    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-                    # Detect frontal faces
-                    faces = self.cascade.detectMultiScale(
-                        gray,
-                        scaleFactor=1.1,
-                        minNeighbors=4,
-                        minSize=(int(W * 0.04), int(H * 0.06)),
-                        maxSize=(int(W * 0.35), int(H * 0.50))
-                    )
-                    for (x, y, w, h) in faces:
-                        cx = x + w / 2.0
-                        cy = y + h / 2.0
-
-                        # Rule 1: Eliminate dead center gameplay (in-game GTA characters Jason/Lucia/NPCs)
-                        # Center gameplay is x in [0.35*W, 0.65*W] and y in [0.30*H, 0.75*H]
-                        is_center_gameplay = (0.35 * W <= cx <= 0.65 * W) and (0.30 * H <= cy <= 0.75 * H)
-                        if is_center_gameplay:
-                            continue
-
-                        # Classify streamer webcam region
-                        region = "unknown"
-                        if cx <= 0.45 * W:
-                            if cy <= 0.42 * H:
-                                region = "top_left"
-                            elif cy <= 0.72 * H:
-                                region = "middle_left"
-                            else:
-                                region = "bottom_left"
-                        elif cx >= 0.55 * W:
-                            if cy <= 0.42 * H:
-                                region = "top_right"
-                            elif cy <= 0.72 * H:
-                                region = "middle_right"
-                            else:
-                                region = "bottom_right"
-                        elif cy <= 0.38 * H:
-                            region = "top_center"
-
-                        all_detections.append((x, y, w, h, W, H, region))
-                except Exception as err:
-                    logger.error(f"Facecam analysis error on {frame_file}: {err}")
-                finally:
-                    if os.path.exists(frame_file):
-                        try:
-                            os.remove(frame_file)
-                        except Exception:
-                            pass
-
-        if not all_detections:
-            logger.info("No streamer facecam detected with OpenCV. Using preferred/fallback quadrant.")
-            return self._fallback_crop(preferred_position or "top_right")
-
-        # Prioritize region matching preferred_position if provided, else take the most frequent region
-        region_counts: Dict[str, int] = {}
-        for det in all_detections:
-            reg = det[6]
-            region_counts[reg] = region_counts.get(reg, 0) + 1
-
-        best_region = max(region_counts.items(), key=lambda item: item[1])[0]
-        # Get face coordinates belonging to best_region
-        matching_faces = [d for d in all_detections if d[6] == best_region]
-        if not matching_faces:
-            matching_faces = all_detections
-
-        # Take average or median bounding box for stability
-        avg_x = sum(d[0] for d in matching_faces) / len(matching_faces)
-        avg_y = sum(d[1] for d in matching_faces) / len(matching_faces)
-        avg_w = sum(d[2] for d in matching_faces) / len(matching_faces)
-        avg_h = sum(d[3] for d in matching_faces) / len(matching_faces)
-        W, H = matching_faces[0][4], matching_faces[0][5]
-
-        # Calculate crop box for 1080:740 aspect ratio (1.45946:1)
-        # Tight zoom: Streamer webcam overlays typically occupy ~20% of the stream width.
-        # We size the crop box to tightly cover the streamer's reaction box so that it fills
-        # the entire 1080x740 slot edge-to-edge as a cover portrait with zero peripheral gameplay.
-        target_aspect = 1080.0 / 740.0
-        ideal_w = int(W * 0.205)
-        face_based_w = int(avg_w * 4.2)
-        crop_w = max(ideal_w, min(int(W * 0.23), face_based_w))
-        crop_h = int(crop_w / target_aspect)
-
-        if crop_h > H:
+        target = 9.0 / 16.0
+        if (W / float(H)) > target:
+            crop_w = min(W, int(round(H * target)))
             crop_h = H
-            crop_w = int(crop_h * target_aspect)
+            axis = "x"
+        else:
+            crop_w = W
+            crop_h = min(H, int(round(W / target)))
+            axis = "y"
 
-        # Center around face with upward bias (so face is nicely framed and chin/shoulders are visible)
-        center_x = avg_x + avg_w / 2.0
-        center_y = avg_y + avg_h / 2.0
+        if (axis == "x" and crop_w >= W) or (axis == "y" and crop_h >= H):
+            return None, "already_portrait"
 
-        crop_x = int(center_x - crop_w / 2.0)
-        crop_y = int(center_y - crop_h * 0.45)
+        samples = self._sample_speaker_centers(video_path, start_sec, duration_sec, sample_fps)
+        if not samples:
+            return None, "no_tracking"
 
-        # Clamp inside frame boundaries
-        crop_x = max(0, min(W - crop_w, crop_x))
-        crop_y = max(0, min(H - crop_h, crop_y))
+        # Smooth the path so the framing glides instead of jittering.
+        half = max(1, smooth_window // 2)
+        smoothed: List[Tuple[float, float, float]] = []
+        for i in range(len(samples)):
+            lo = max(0, i - half)
+            hi = min(len(samples), i + half + 1)
+            window = samples[lo:hi]
+            cx = sum(s[1] for s in window) / len(window)
+            cy = sum(s[2] for s in window) / len(window)
+            smoothed.append((samples[i][0], cx, cy))
 
-        crop_filter = f"crop={crop_w}:{crop_h}:{crop_x}:{crop_y}"
-        logger.info(f"Detected streamer facecam at region '{best_region}'. Crop: {crop_filter}")
-        return crop_filter, best_region
+        # Downsample control points to keep the FFmpeg expression compact.
+        if len(smoothed) > max_control_points:
+            step = int(math.ceil(len(smoothed) / max_control_points))
+            reduced = smoothed[::step]
+            if reduced[-1] != smoothed[-1]:
+                reduced.append(smoothed[-1])
+        else:
+            reduced = smoothed
 
-    def _fallback_crop(self, position: str) -> Tuple[str, str]:
-        """Quadrant-based crop when no face is found or OpenCV is absent. Matches 1080:740 (1.45946)."""
-        pos = (position or "top_right").lower()
-        if pos == "top_left":
-            return "crop=w=iw*0.205:h=ih*0.250:x=0:y=0", "top_left"
-        elif pos == "middle_left":
-            return "crop=w=iw*0.205:h=ih*0.250:x=0:y=ih*0.38", "middle_left"
-        elif pos == "bottom_left":
-            return "crop=w=iw*0.205:h=ih*0.250:x=0:y=ih*0.75", "bottom_left"
-        elif pos == "middle_right":
-            return "crop=w=iw*0.205:h=ih*0.250:x=iw*0.795:y=ih*0.38", "middle_right"
-        elif pos == "bottom_right":
-            return "crop=w=iw*0.205:h=ih*0.250:x=iw*0.795:y=ih*0.75", "bottom_right"
-        elif pos == "top_center":
-            return "crop=w=iw*0.205:h=ih*0.250:x=iw*0.3975:y=0", "top_center"
-        else:  # top_right default
-            return "crop=w=iw*0.205:h=ih*0.250:x=iw*0.795:y=0", "top_right"
+        times = [round(s[0], 2) for s in reduced]
+
+        if axis == "x":
+            max_off = max(0, W - crop_w)
+            values = [max(0, min(max_off, int(s[1] * W - crop_w / 2.0))) for s in reduced]
+            expr = build_time_crop_expr(times, values)
+            crop_filter = f"crop=w={crop_w}:h={crop_h}:x='{expr}':y=0"
+        else:
+            max_off = max(0, H - crop_h)
+            values = [max(0, min(max_off, int(s[2] * H - crop_h * portrait_bias))) for s in reduced]
+            expr = build_time_crop_expr(times, values)
+            crop_filter = f"crop=w={crop_w}:h={crop_h}:x=0:y='{expr}'"
+
+        logger.info(f"Follow-speaker crop ({axis}-pan, {len(times)} control points): {crop_filter[:160]}...")
+        return crop_filter, f"follow_{axis}"
 
 
 facecam_detector = FacecamDetector()

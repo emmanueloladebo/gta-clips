@@ -6,15 +6,15 @@ import {
 const API_BASE = '/api';
 
 export function getAuthToken(): string | null {
-  return localStorage.getItem('gta6_auth_token');
+  return localStorage.getItem('liveclips_auth_token');
 }
 
 export function setAuthToken(token: string): void {
-  localStorage.setItem('gta6_auth_token', token);
+  localStorage.setItem('liveclips_auth_token', token);
 }
 
 export function removeAuthToken(): void {
-  localStorage.removeItem('gta6_auth_token');
+  localStorage.removeItem('liveclips_auth_token');
 }
 
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {

@@ -126,7 +126,7 @@ class ZernioAdapter:
             media_items.append({"url": media_url, "type": "video"})
 
         payload = {
-            "title": title or "GTA 6 Highlight",
+            "title": title or "Live Stream Highlight",
             "content": caption,
             "platforms": platform_targets,
             "mediaItems": media_items,

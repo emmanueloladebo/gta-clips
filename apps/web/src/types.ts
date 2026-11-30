@@ -1,10 +1,12 @@
 export interface Streamer {
   id: number;
-  platform: 'twitch' | 'youtube' | 'kick';
+  platform: 'twitch' | 'tiktok';
   channel_id: string;
   channel_url: string;
   display_name: string;
   avatar_url?: string;
+  clip_layout: 'square' | 'follow_speaker';
+  content_focus?: string;
   is_monitored: boolean;
   live_status: 'offline' | 'live' | 'unknown';
   stream_title?: string;

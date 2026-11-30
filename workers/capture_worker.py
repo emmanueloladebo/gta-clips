@@ -14,9 +14,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.shared.config import settings
 from packages.shared.database import AsyncSessionLocal
 from packages.shared.models import Streamer, StreamSession, Segment, UsageRecord, AuditEvent
-from packages.shared.enums import StreamerStatus, SessionStatus, SegmentStatus, MetricType
+from packages.shared.enums import StreamerStatus, SessionStatus, SegmentStatus, MetricType, PlatformType
 from packages.shared.platforms import check_streamer_live
 from packages.shared.storage import storage_manager
+
+
+def build_streamlink_args(platform: str, channel_url: str, capture: bool = True) -> str:
+    """
+    Build the streamlink portion of a capture pipeline command.
+    TikTok exposes a single adaptive stream, Twitch offers named qualities.
+    """
+    quality = "best" if (platform or "").lower() == PlatformType.TIKTOK.value else "720p60,720p,best"
+    parts = ["streamlink"]
+    if capture:
+        parts.append("--stdout")
+    else:
+        parts.append("--json")
+    cookie = settings.TIKTOK_COOKIE.strip()
+    if cookie and (platform or "").lower() == PlatformType.TIKTOK.value:
+        parts += ["--http-header", f'"Cookie={cookie}"']
+    parts.append(quality)
+    parts.append(channel_url)
+    return " ".join(parts)
 
 
 class CaptureWorker:
@@ -111,13 +130,14 @@ class CaptureWorker:
         except Exception:
             return False
 
-    def _spawn_segmented_capture(self, channel_url: str, session_id: int) -> Optional[subprocess.Popen]:
+    def _spawn_segmented_capture(self, channel_url: str, session_id: int, platform: str = "") -> Optional[subprocess.Popen]:
         """
         Pipes Streamlink into FFmpeg to segment live video into clean chunks.
         Uses fragmented MP4 movflags so every chunk has instant metadata.
         """
         seg_pattern = str(self.scratch_dir / f"sess_{session_id}_seg_%03d.mp4")
-        cmd = f"streamlink --stdout {channel_url} 720p60,720p,best | ffmpeg -y -i pipe:0 -c copy -f segment -segment_time {self.segment_duration} -reset_timestamps 1 -segment_format_options movflags=frag_keyframe+empty_moov {seg_pattern}"
+        sl = build_streamlink_args(platform, channel_url, capture=True)
+        cmd = f"{sl} | ffmpeg -y -i pipe:0 -c copy -f segment -segment_time {self.segment_duration} -reset_timestamps 1 -segment_format_options movflags=frag_keyframe+empty_moov {seg_pattern}"
         try:
             proc = subprocess.Popen(
                 cmd,
@@ -199,14 +219,14 @@ class CaptureWorker:
             session = StreamSession(
                 streamer_id=streamer.id,
                 platform_session_id=f"sess_{int(datetime.now(timezone.utc).timestamp())}",
-                title=streamer.stream_title or "GTA 6 Livestream",
+                title=streamer.stream_title or "Live Stream",
                 started_at=datetime.now(timezone.utc),
                 status=SessionStatus.ACTIVE.value,
             )
             db.add(session)
             await db.flush()
 
-        proc = self._spawn_segmented_capture(streamer.channel_url, session.id)
+        proc = self._spawn_segmented_capture(streamer.channel_url, session.id, streamer.platform)
         if proc:
             self.active_processes[streamer.id] = proc
 
@@ -317,7 +337,8 @@ class CaptureWorker:
             session = await self.start_capture_session(db, streamer)
 
         seg_file = str(self.scratch_dir / f"sess_{session.id}_seg_{int(datetime.now(timezone.utc).timestamp())}.mp4")
-        cmd = f"streamlink --stdout {streamer.channel_url} 720p,best | ffmpeg -y -i pipe:0 -t {duration_seconds} -c copy {seg_file}"
+        sl = build_streamlink_args(streamer.platform, streamer.channel_url, capture=True)
+        cmd = f"{sl} | ffmpeg -y -i pipe:0 -t {duration_seconds} -c copy {seg_file}"
         try:
             proc = await asyncio.create_subprocess_shell(
                 cmd,

@@ -15,31 +15,19 @@ from workers.render_worker import FFmpegRenderWorker
 
 def test_ffmpeg_filter_construction():
     worker = FFmpegRenderWorker()
-    streamer_name = "SpeedDemon"
-    quote = "No way the car flipped twice!"
-    headline = "INSANE DOUBLE FLIP"
 
-    filter_str = worker.build_ffmpeg_filter(streamer_name, quote, headline_text=headline)
+    # Square layout: whole stream frame fitted as a square over a blurred bg
+    square = worker._square_filter(badge_y=100)
+    assert "scale=1080:1080" in square
+    assert "gblur" in square
+    assert "overlay=(W-w)/2:(H-h)/2" in square
+    assert "[final_v]" in square
 
-    # 1. Top facecam crop and scale
-    assert "scale=1080:760" in filter_str
-
-    # 2. Bottom gameplay crop and scale
-    assert "scale=2062:1160" in filter_str
-
-    # 3. Vertical stack
-    assert "vstack=inputs=2" in filter_str
-
-    # 4. Middle headline banner
-    assert "drawbox=y=715:w=1080:h=90" in filter_str
-    assert "INSANE DOUBLE FLIP" in filter_str
-
-    # 5. Streamer attribution watermark
-    assert "@SpeedDemon" in filter_str
-    assert "GTA 6" in filter_str
-
-    # 6. Burned subtitle
-    assert "No way the car flipped twice!" in filter_str
+    # Follow-speaker layout: portrait crop with a moving x expression
+    follow = worker._follow_speaker_filter("crop=w=606:h=1080:x='0':y=0", badge_y=100)
+    assert "crop=w=606:h=1080" in follow
+    assert "scale=1080:1920" in follow
+    assert "[final_v]" in follow
 
 
 @pytest.mark.asyncio
@@ -63,6 +51,19 @@ async def test_render_candidate_to_clip_and_24h_ttl(db_session: AsyncSession, tm
 
     dummy_seg_file = tmp_path / "raw_seg.mp4"
     dummy_seg_file.write_bytes(b"\x00" * 50000)
+
+    # The dummy segment is not a real decodable video, so stub the ffmpeg encode
+    # step; this test verifies clip bookkeeping (record fields + 24h TTL), not
+    # the actual encoder output.
+    def fake_run_ffmpeg(input_file, start_sec, duration_sec, output_file, filter_str, badge_file, timeout=300):
+        with open(output_file, "wb") as fh:
+            fh.write(b"\x00" * 60000)
+        return True
+
+    def fake_generate_thumbnail(video_file, output_thumb, at_second=1.0):
+        with open(output_thumb, "wb") as fh:
+            fh.write(b"\x00" * 2000)
+        return True
 
     segment = Segment(
         session_id=session.id,
@@ -91,7 +92,9 @@ async def test_render_candidate_to_clip_and_24h_ttl(db_session: AsyncSession, tm
     await db_session.commit()
 
     from unittest.mock import patch
-    with patch("workers.render_worker.AsyncSessionLocal", return_value=db_session):
+    with patch("workers.render_worker.AsyncSessionLocal", return_value=db_session), \
+         patch.object(worker, "_run_ffmpeg", side_effect=fake_run_ffmpeg), \
+         patch.object(worker, "generate_thumbnail", side_effect=fake_generate_thumbnail):
         clip = await worker.render_candidate_to_clip(cand.id)
 
     assert clip is not None

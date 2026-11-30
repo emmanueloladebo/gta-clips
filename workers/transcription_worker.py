@@ -50,7 +50,7 @@ class DeepgramTranscriptionWorker:
         Uses Nova-3 model with keyterm domain boosting and speaker diarization.
         """
         if self.mock_mode:
-            # Generate realistic timestamp-aligned transcript for GTA 6
+            # Generate realistic timestamp-aligned transcript for talk / IRL streams
             return self._generate_mock_transcript(duration_seconds)
 
         headers = {
@@ -64,18 +64,6 @@ class DeepgramTranscriptionWorker:
             ("diarize", "true"),
             ("utterances", "true"),
             ("filler_words", "true"),
-            ("keyterm", "Lucia"),
-            ("keyterm", "Jason"),
-            ("keyterm", "Vice City"),
-            ("keyterm", "GTA 6"),
-            ("keyterm", "Leonida"),
-            ("keyterm", "military base"),
-            ("keyterm", "five star"),
-            ("keyterm", "heist"),
-            ("keyterm", "cops"),
-            ("keyterm", "opps"),
-            ("keyterm", "busted"),
-            ("keyterm", "wasted"),
         ]
 
         audio_bytes = Path(audio_path).read_bytes()
@@ -160,14 +148,14 @@ class DeepgramTranscriptionWorker:
         }
 
     def _generate_mock_transcript(self, duration_seconds: float) -> Dict[str, Any]:
-        """Realistic mock transcript with gaming action cues and word timestamps."""
+        """Realistic mock transcript for talk / IRL / desktop livestreams."""
         phrases = [
-            (5.0, 15.0, "Yo look at that Vice City skyline, the graphics are unreal! We're grabbing that sports car right now."),
-            (25.0, 38.0, "Wait wait wait, five-star police chase already?! No way the helicopter just flew under the bridge!"),
-            (60.0, 75.0, "Lucia, shoot the tires! Oh my god, the car flipped twice and landed on the roof! Did you see that?!"),
-            (120.0, 135.0, "Bro that was the craziest heist escape I have ever seen in Grand Theft Auto!"),
-            (200.0, 215.0, "Chat, is this mission impossible or what? Let's go!"),
-            (350.0, 370.0, "Speeding down the highway at 180 mph, avoiding every roadblock, clean getaway baby!")
+            (5.0, 15.0, "Honestly the biggest mistake people make in relationships is they stop listening to each other."),
+            (25.0, 38.0, "Wait, so you're telling me you flew all the way there just to say sorry? That's actually so sweet."),
+            (60.0, 75.0, "No no no, hold on, that story is wild. Run that back, I need to hear the whole thing again!"),
+            (120.0, 135.0, "Okay chat, real talk, how do you actually know when someone is the right person for you?"),
+            (200.0, 215.0, "This is the part nobody tells you about long distance, it gets hard before it gets easier."),
+            (350.0, 370.0, "I'm telling you, if you love somebody, you show up, even on the days you don't feel like it."),
         ]
 
         all_words = []
@@ -186,14 +174,14 @@ class DeepgramTranscriptionWorker:
                     })
 
         sound_events = [
-            {"event": "explosion", "start": 32.5, "end": 34.0, "confidence": 0.95},
-            {"event": "car_screech", "start": 62.0, "end": 64.0, "confidence": 0.92},
-            {"event": "cheering", "start": 122.0, "end": 125.0, "confidence": 0.89}
+            {"event": "laughter", "start": 32.5, "end": 34.0, "confidence": 0.95},
+            {"event": "applause", "start": 122.0, "end": 125.0, "confidence": 0.89}
         ]
 
+        # Alternate speakers between two co-hosts to exercise diarization
         mock_utterances = [
-            {"start": start, "end": end, "speaker": 0, "text": phrase}
-            for start, end, phrase in phrases
+            {"start": start, "end": end, "speaker": idx % 2, "text": phrase}
+            for idx, (start, end, phrase) in enumerate(phrases)
             if start < duration_seconds
         ]
 

@@ -36,9 +36,30 @@ AsyncSessionLocal = async_sessionmaker(
 
 
 async def init_db() -> None:
-    """Initialize database tables."""
+    """Initialize database tables and apply lightweight column upgrades."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        if "sqlite" in database_url:
+            await conn.run_sync(_ensure_sqlite_streamer_columns)
+        else:
+            await conn.run_sync(_ensure_postgres_streamer_columns)
+
+
+def _ensure_sqlite_streamer_columns(conn) -> None:
+    """Add Streamer columns introduced after the initial schema to existing SQLite DBs."""
+    existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(streamers)").fetchall()}
+    if not existing:
+        return
+    if "clip_layout" not in existing:
+        conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN clip_layout VARCHAR(32) DEFAULT 'square'")
+    if "content_focus" not in existing:
+        conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN content_focus VARCHAR(255)")
+
+
+def _ensure_postgres_streamer_columns(conn) -> None:
+    """Add Streamer columns introduced after the initial schema to an existing PostgreSQL DB."""
+    conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN IF NOT EXISTS clip_layout VARCHAR(32) DEFAULT 'square'")
+    conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN IF NOT EXISTS content_focus VARCHAR(255)")
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

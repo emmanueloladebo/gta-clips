@@ -1,5 +1,5 @@
 """
-SQLAlchemy Async database models for the GTA 6 clipping platform.
+SQLAlchemy Async database models for the livestream clipping platform.
 """
 from datetime import datetime, timezone
 from typing import List, Optional, Any
@@ -9,7 +9,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from packages.shared.enums import (
-    PlatformType, StreamerStatus, PermissionStatus, SessionStatus,
+    PlatformType, ClipLayout, StreamerStatus, PermissionStatus, SessionStatus,
     SegmentStatus, CandidateStatus, ApprovalStatus, PublishStatus,
     PublishPlatform, StorageType, StorageCategory, MetricType
 )
@@ -44,6 +44,8 @@ class Streamer(Base):
     channel_url: Mapped[str] = mapped_column(String(512), nullable=False)
     display_name: Mapped[str] = mapped_column(String(128), nullable=False)
     avatar_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    clip_layout: Mapped[str] = mapped_column(String(32), default=ClipLayout.SQUARE.value, index=True)
+    content_focus: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     is_monitored: Mapped[bool] = mapped_column(Boolean, default=True)
     live_status: Mapped[str] = mapped_column(String(32), default=StreamerStatus.OFFLINE.value, index=True)
     stream_title: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)

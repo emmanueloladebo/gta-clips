@@ -33,7 +33,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin }) => {
             VI
           </div>
           <h2 className="text-xl font-bold text-white tracking-tight">Studio Sign In</h2>
-          <p className="text-xs text-slate-400">GTA 6 Cloud Highlight Platform</p>
+          <p className="text-xs text-slate-400">Live Stream Highlight Studio</p>
         </div>
 
         {error && (

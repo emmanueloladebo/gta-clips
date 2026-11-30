@@ -29,7 +29,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
     if (activeClip) {
       setEditTitle(activeClip.title);
       setEditDescription(activeClip.description || '');
-      setEditTags(activeClip.tags || '#gta6 #gtavi #gaming #vicecity #gta6gameplay');
+      setEditTags(activeClip.tags || '');
     }
   }, [activeClip?.id, activeClip?.title]);
 
@@ -37,7 +37,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
     setSelectedClipId(clip.id);
     setEditTitle(clip.title);
     setEditDescription(clip.description || '');
-    setEditTags(clip.tags || '#gta6 #gtavi #gaming #vicecity #gta6gameplay');
+    setEditTags(clip.tags || '');
   };
 
   const handleReRender = async () => {
@@ -258,7 +258,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
                       type="text"
                       value={editTitle}
                       onChange={(e) => setEditTitle(e.target.value)}
-                      placeholder="e.g. STEALING A JET IN GTA 6 IS A DEATH SENTENCE 💀✈️"
+                      placeholder="e.g. THE MOMENT SHE SAID YES 💍"
                       className="w-full mt-1.5 px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white text-xs font-semibold focus:outline-none focus:border-vice-pink"
                     />
                     <p className="mt-1 text-[10px] text-slate-400">
@@ -281,13 +281,13 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
 
                   <div>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Trending Hashtags (Max 5, lowercase)
+                      Hashtags (Optional — add your own)
                     </span>
                     <input
                       type="text"
-                      value={editTags || activeClip.tags || '#gta #gta6 #gaming #gtaclips #viral'}
+                      value={editTags || activeClip.tags || ''}
                       onChange={(e) => setEditTags(e.target.value)}
-                      placeholder="#gta #gta6 #gaming #gtaclips #viral"
+                      placeholder="#yourhashtags"
                       className="w-full mt-1 px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white text-xs focus:outline-none focus:border-vice-pink font-mono"
                     />
                   </div>
@@ -296,7 +296,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
                   <div className="p-3.5 rounded-xl bg-vice-dark border border-vice-border space-y-2">
                     <div className="flex items-center justify-between text-slate-300">
                       <span>Video Layout:</span>
-                      <span className="font-semibold text-vice-cyan">Facecam Top + Gameplay Bottom</span>
+                      <span className="font-semibold text-vice-cyan">Square Frame + Headline</span>
                     </div>
                     <div className="flex items-center justify-between text-slate-300">
                       <span>Aspect Ratio:</span>

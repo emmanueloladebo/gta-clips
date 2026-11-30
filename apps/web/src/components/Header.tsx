@@ -25,12 +25,12 @@ export const Header: React.FC<HeaderProps> = ({ storage, health, onLogout }) => 
         </div>
         <div>
           <div className="flex items-center gap-2">
-            <span className="font-extrabold text-base tracking-tight text-white">VICE CLIPS</span>
+            <span className="font-extrabold text-base tracking-tight text-white">LIVE CLIPS</span>
             <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-vice-cyan/10 text-vice-cyan border border-vice-cyan/30">
               Cloud Studio
             </span>
           </div>
-          <p className="text-xs text-slate-400">Automated GTA 6 Stream Clipping</p>
+          <p className="text-xs text-slate-400">Automated Livestream Highlight Clipping</p>
         </div>
       </div>
 

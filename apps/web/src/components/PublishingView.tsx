@@ -105,7 +105,7 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
         <div>
           <h1 className="text-xl font-black text-white">Publishing Hub</h1>
           <p className="text-xs text-slate-400">
-            Schedule and publish approved GTA 6 vertical clips through Zernio.
+            Schedule and publish approved vertical clips through Zernio.
           </p>
         </div>
 
@@ -291,7 +291,7 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
                 <input
                   type="text"
                   required
-                  placeholder="e.g. @GTA6DailyClips"
+                  placeholder="e.g. @LiveClipsDaily"
                   value={accountName}
                   onChange={(e) => setAccountName(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white focus:outline-none focus:border-vice-pink"

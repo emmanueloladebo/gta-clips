@@ -15,7 +15,7 @@ class Settings(BaseSettings):
         extra="ignore"
     )
 
-    APP_NAME: str = "GTA 6 Cloud Clipping Platform"
+    APP_NAME: str = "Live Stream Clipping Platform"
     APP_ENV: str = "production"
     DEBUG: bool = False
     PUBLIC_BASE_URL: str = "http://localhost:8000"
@@ -29,7 +29,9 @@ class Settings(BaseSettings):
     # Streamer Platforms
     TWITCH_CLIENT_ID: str = ""
     TWITCH_CLIENT_SECRET: str = ""
-    YOUTUBE_API_KEY: str = ""
+    # Optional TikTok session cookie (name=value; name2=value2) for streams that
+    # require an authenticated viewer. Leave blank to fetch public streams.
+    TIKTOK_COOKIE: str = ""
 
     # Audio Transcription (Deepgram)
     DEEPGRAM_API_KEY: str = ""
@@ -71,10 +73,10 @@ class Settings(BaseSettings):
 
     # Retention & Capture Rules
     MEDIA_TTL_HOURS: int = 24  # Hard 24h retention policy
-    SEGMENT_SECONDS: int = 600  # 10 minutes per segment (ensures full story arcs, races, chases, and punchlines resolve)
+    SEGMENT_SECONDS: int = 600  # 10 minutes per segment
     MAX_CONCURRENT_STREAMS: int = 3
     AUTO_POST_ENABLED: bool = False  # Review-before-post default
-    VIRAL_SCORE_THRESHOLD: float = 75.0  # Quality threshold: only genuinely funny, intense, or shocking moments are saved (0-100)
+    VIRAL_SCORE_THRESHOLD: float = 75.0  # Quality threshold: only genuinely funny, insightful, or emotional moments are saved (0-100)
 
     # Social Publishing (Zernio)
     ZERNIO_API_KEY: str = ""
@@ -82,7 +84,7 @@ class Settings(BaseSettings):
     ZERNIO_ACCOUNT_IDS: str = ""
 
     # Video Rendering Options
-    WATERMARK_TEXT: str = "GTA 6 CLIPS"
+    WATERMARK_TEXT: str = ""
     DEFAULT_FONT: str = "Arial"
     RENDER_FPS: int = 30
     RENDER_BITRATE: str = "4500k"

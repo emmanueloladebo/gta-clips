@@ -1,13 +1,18 @@
 """
-Shared enums for GTA 6 cloud clipping platform.
+Shared enums for the livestream clipping platform.
 """
 from enum import Enum
 
 
 class PlatformType(str, Enum):
     TWITCH = "twitch"
-    YOUTUBE = "youtube"
-    KICK = "kick"
+    TIKTOK = "tiktok"
+
+
+class ClipLayout(str, Enum):
+    """How a finished clip frames the source stream."""
+    SQUARE = "square"                  # TikTok / desktop: whole frame as a square with headline on top
+    FOLLOW_SPEAKER = "follow_speaker"  # IRL: portrait crop that follows whoever is speaking
 
 
 class StreamerStatus(str, Enum):

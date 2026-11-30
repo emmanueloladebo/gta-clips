@@ -99,9 +99,10 @@ class GroqCandidateWorker:
         transcript_text: str,
         duration_seconds: float,
         recent_headlines: Optional[List[str]] = None,
-        streamer_name: str = "Player"
+        streamer_name: str = "Host",
+        content_focus: str = ""
     ) -> str:
-        """Construct prompt requesting high-converting viral hooks matching Vice City Snips quality."""
+        """Construct a genre-neutral prompt for talk / IRL / desktop livestream moments."""
         banned_section = ""
         if recent_headlines:
             formatted_recent = "\n".join(f"- {h}" for h in recent_headlines[:15])
@@ -112,62 +113,62 @@ Do NOT use or closely imitate any of these existing headlines:
 Every new headline must be 100% fresh, creative, and strictly specific to what happened in THIS clip.
 """
 
-        clean_name = streamer_name.strip() or "Player"
+        clean_name = streamer_name.strip() or "Host"
         clean_upper = clean_name.upper()
 
-        return f"""You are a top viral TikTok/Shorts content curator specialized in Grand Theft Auto VI (GTA 6).
-Analyze this transcript from a {duration_seconds:.0f}-second livestream segment.
+        focus_section = ""
+        if content_focus and content_focus.strip():
+            focus_section = f"""
+CONTENT FOCUS (this creator's usual subject matter):
+- {content_focus.strip()}
+- Prioritise moments that land within this theme, but only clip a moment if it genuinely stands out on its own.
+"""
 
-STREAMER NAME RULE (MANDATORY):
-- The streamer's display name is "{clean_name}".
-- NEVER use the generic word "Streamer" in any headline or caption! (e.g. NEVER write "STREAMER GETS RILED UP" or "STREAMER'S RESET RANT" or "STREAMER CONFUSED").
-- ALWAYS use the streamer's actual display name "{clean_name}" or "{clean_upper}" (or in-game character names Jason/Lucia/NPCs).
-- Examples for {clean_name}:
-  * "{clean_upper} GETS RILED UP IN GTA 6 😡💥"
-  * "{clean_upper} CONFUSED ABOUT PS5 😂"
-  * "{clean_upper}'S HILARIOUS RESET RANT 😂"
-  * "{clean_name} thought this was GTA 5 😭💀 The military wasn't playing!"
+        return f"""You are a top short-form content curator for TikTok, Reels and Shorts.
+You are analysing a {duration_seconds:.0f}-second transcript from a live "talking" broadcast:
+a casual talking stream, a co-hosted chat, a podcast-style conversation, or an IRL stream.
+There is NO video game here. The value is in what the people SAY and how they say it.
 
+SPEAKER NAME RULE (MANDATORY):
+- The main host's display name is "{clean_name}".
+- NEVER write the generic word "streamer" in a headline or caption.
+- When you need a name, use "{clean_name}" (or "{clean_upper}") exactly as given.
+{focus_section}
 YOUR OBJECTIVE:
-Find the top 1 to 3 distinct, non-overlapping captivating, intense, shocking, or hilarious moments in this segment.
-Deeply analyze dialogue, {clean_name}'s reactions, scenario, and gameplay context:
-- Missions & base break-ins (stealing a fighter jet from the military base, plane crashes in swamps, boat escapes).
-- Unhinged NPCs & dialogue (talking parrots that roast people, almost getting banned by weird NPCs, pedestrians, random crimes).
-- Game mechanics & discoveries (new gym systems, building muscle, comparing police AI to GTA 5, weird weapons like tennis balls).
-- {clean_name} panic, chaos, roasts, laughing, scream reactions, unexpected fails.
+Find the top 1 to 3 distinct, non-overlapping moments that would stop someone scrolling. Look for:
+- FUNNY moments: jokes, roasts, unexpected punchlines, chaotic banter, contagious laughter.
+- INSIGHTFUL moments: a genuinely useful lesson, advice, an "aha" explanation, a strong opinion.
+- EMOTIONAL / WHOLESOME moments: vulnerability, a heartfelt admission, a touching story, real chemistry.
+- RELATABLE moments: truths the audience will feel seen by, arguments, hot takes, debate.
+- SURPRISING moments: a wild story, a shocking reveal, a strong reaction.
+
+WHAT MAKES A GREAT MOMENT:
+- It stands on its own without extra context.
+- It has a clear setup, a peak, and a natural resolution.
+- The spoken words carry the moment; the emotion is real, not manufactured.
 
 HEADLINE ON-SCREEN RULES:
-- Must be a punchy, curiosity-inducing hook (4 to 9 words in UPPERCASE) with 1-2 relevant emojis at the end.
-- It must accurately describe the exact scenario/dialogue in the video!
-- NEVER use the word "STREAMER" or generic titles like "HEAD CLIPPERS FAIL".
-- Perfect headline examples:
-  * "STEALING A JET IN GTA 6 IS A DEATH SENTENCE 💀✈️"
-  * "GTA 6 HAS A TALKING PARROT THAT ROASTS YOU 😭🦜"
-  * "{clean_upper} ALMOST GOT BANNED BY THIS NPC 💀"
-  * "I FOUND A CRASHED PLANE IN GTA 6… BIG MISTAKE 💀"
-  * "TRYING TO SNEAK ONTO A CRUISE SHIP IN GTA 6 💀"
-  * "GTA 6 COPS ARE WAY SMARTER THAN GTA 5 COPS"
-  * "BRO REALLY USED A TENNIS BALL AS A WEAPON 😭"
-  * "YOU CAN ACTUALLY BUILD MUSCLE IN GTA 6?!"
-  * "{clean_upper} GETS AMBUSHED IN THE SWAMP 💀"
-{banned_section}
+- A punchy, curiosity-inducing hook of 4 to 9 words in UPPERCASE, with 1-2 fitting emojis at the end.
+- It must accurately describe the exact moment in the clip. Never invent anything that was not said.
+- NEVER use the word "STREAMER" or vague filler titles.
+- Good examples:
+  * "NOBODY LISTENS IN RELATIONSHIPS 😭💔"
+  * "THIS IS WHY SHE LEFT HIM 💀"
+  * "THE TRUTH ABOUT LONG DISTANCE ❤️"
+  * "{clean_upper} TELLS THE WILDEST STORY 😭"
+  * "STOP CHASING PEOPLE WHO DON'T CHOOSE YOU"
+  * "SHE SAID WHAT?! 😳"
+
 CAPTION RULES:
-- Write a short, natural social caption (1 sentence, everyday words - no big english):
-  * "{clean_name} thought this was GTA 5 😭💀 The military wasn't playing!"
-  * "This parrot has absolutely NO FILTER 😭🦜💀"
-  * "I thought stealing a police boat would SAVE me 💀"
-
-HASHTAGS:
-- Must be: ["#gta6", "#gtavi", "#gaming", "#vicecity", "#gta6gameplay"]
-
+- Write one short, natural, everyday-language caption (one sentence) that fits a TikTok post.
+- No hashtags. No "Post 1:" prefixes. Just the line.
+{banned_section}
 CRITICAL TIMING & STORY RESOLUTION RULES (MANDATORY):
-- DO NOT artificially force a short cutoff! A clip MUST cover the entire scenario until it naturally concludes.
-- The clip should be as long as necessary to complete the story arc—typically 35 to 80 seconds (up to 95 seconds if needed for full resolution).
-- COMPLETE RESOLUTION REQUIREMENT:
-  * NEVER end a clip in the middle of an action, chase, race, argument, or sentence!
-  * Ensure the clip extends until the scenario reaches its payoff, punchline, or outcome (e.g. they reach the station, beat the train, crash, get caught, finish laughing, or the mission resolves).
-  * Always capture the full setup/buildup + the climax + the complete aftermath/outcome.
-- "start_second" and "end_second": provide the exact timestamp matching the transcript timestamps where the situation starts and where the situation fully resolves.
+- A clip must cover the entire moment until it naturally concludes.
+- Typically 25 to 75 seconds (up to 90 seconds if the full story needs it).
+- NEVER end in the middle of a sentence, a thought, or a reaction.
+- Always capture the full setup + the peak + the payoff / punchline / outcome.
+- "start_second" and "end_second" must match the transcript timestamps.
 - "duration_seconds" must equal end_second - start_second.
 - Assign an entertainment score between 75.0 and 99.0.
 
@@ -175,19 +176,17 @@ JSON SCHEMA:
 {{
   "highlights": [
     {{
-      "hook_summary": "Catchy 4-7 word title using {clean_name}",
-      "headline": "{clean_upper} INFILTRATES THE MILITARY BASE 💀✈️",
-      "caption": "{clean_name} thought this was GTA 5 😭💀 The military wasn't playing!",
-      "hashtags": ["#gta6", "#gtavi", "#gaming", "#vicecity", "#gta6gameplay"],
-      "facecam_position": "top_right",
+      "hook_summary": "Catchy 4-7 word internal note",
+      "headline": "THE TRUTH ABOUT LONG DISTANCE ❤️",
+      "caption": "{clean_name} really said what everyone was thinking there.",
       "start_second": 185.0,
       "end_second": 225.0,
       "duration_seconds": 40.0,
       "score": 92.0,
-      "excitement_score": 94.0,
-      "clarity_score": 90.0,
-      "why_highlight": "{clean_name} infiltrates the military base and gets surrounded by tanks.",
-      "evidence_quote": "Exact spoken words from transcript",
+      "excitement_score": 90.0,
+      "clarity_score": 93.0,
+      "why_highlight": "Short explanation of why this moment stands out.",
+      "evidence_quote": "Exact spoken words from the transcript",
       "safety_flags": []
     }}
   ]
@@ -269,7 +268,8 @@ Respond with valid JSON only."""
         transcript_text: str,
         duration_seconds: float,
         recent_headlines: Optional[List[str]] = None,
-        streamer_name: str = "Player"
+        streamer_name: str = "Host",
+        content_focus: str = ""
     ) -> List[HighlightCandidateScoring]:
         """
         Extract viral highlight moments.
@@ -284,7 +284,8 @@ Respond with valid JSON only."""
             transcript_text,
             duration_seconds,
             recent_headlines=recent_headlines,
-            streamer_name=streamer_name
+            streamer_name=streamer_name,
+            content_focus=content_focus
         )
 
         # Query dynamic AI engine settings from system configuration
@@ -371,37 +372,33 @@ Respond with valid JSON only."""
         """Realistic mock candidates matching the JSON schema."""
         return [
             HighlightCandidateScoring(
-                hook_summary="Car flips twice and lands on the roof",
-                headline="INSANE DOUBLE FLIP ESCAPE 🚗💨",
-                caption="I cannot believe this car flip actually worked during the escape!",
-                hashtags=["#gta", "#gta6", "#gaming", "#gtaclips", "#viral"],
-                facecam_position="top_right",
+                hook_summary="Hard truth about relationships",
+                headline="NOBODY LISTENS IN RELATIONSHIPS 😭💔",
+                caption="Honestly this is the reason most relationships fall apart.",
                 start_second=20.0,
                 end_second=48.0,
                 duration_seconds=28.0,
                 score=94.5,
-                excitement_score=96.0,
-                clarity_score=91.0,
-                why_highlight="High speed police escape leads into an insane double flip that lands clean on the roof.",
-                evidence_quote="Lucia, shoot the tires! Oh my god, the car flipped twice and landed on the roof! Did you see that?!",
+                excitement_score=90.0,
+                clarity_score=95.0,
+                why_highlight="A blunt, instantly relatable truth about why couples stop connecting.",
+                evidence_quote="Honestly the biggest mistake people make in relationships is they stop listening to each other.",
                 safety_flags=[],
                 visual_score=None,
                 visual_description=None
             ),
             HighlightCandidateScoring(
-                hook_summary="Helicopter flies under the Vice City bridge",
-                headline="FIVE STAR HELICOPTER STUNT 🚁🔥",
-                caption="Bro really pulled off this bridge flight under 5 stars!",
-                hashtags=["#gta", "#gta6", "#gaming", "#gtavice", "#viral"],
-                facecam_position="top_right",
+                hook_summary="Wild long distance story",
+                headline="THE TRUTH ABOUT LONG DISTANCE ❤️",
+                caption="She really flew all that way just to say sorry, that is love.",
                 start_second=25.0,
-                end_second=42.0,
-                duration_seconds=17.0,
-                score=82.0,
-                excitement_score=85.0,
-                clarity_score=88.0,
-                why_highlight="Five-star pursuit with an aerial stunt under the bridge.",
-                evidence_quote="Wait wait wait, five-star police chase already?! No way the helicopter just flew under the bridge!",
+                end_second=55.0,
+                duration_seconds=30.0,
+                score=86.0,
+                excitement_score=84.0,
+                clarity_score=90.0,
+                why_highlight="A heartfelt long-distance story that lands with a satisfying payoff.",
+                evidence_quote="Wait, so you're telling me you flew all the way there just to say sorry? That's actually so sweet.",
                 safety_flags=[],
                 visual_score=None,
                 visual_description=None
@@ -437,9 +434,9 @@ Respond with valid JSON only."""
     async def process_segment_candidates(self, segment_id: int) -> List[Candidate]:
         """Extract and persist highlight candidates for a segment."""
         async with AsyncSessionLocal() as db:
-            # Fetch segment and streamer display name
+            # Fetch segment and streamer display name / content focus
             stmt = (
-                select(Segment, Streamer.display_name)
+                select(Segment, Streamer.display_name, Streamer.content_focus)
                 .join(StreamSession, Segment.session_id == StreamSession.id)
                 .join(Streamer, StreamSession.streamer_id == Streamer.id)
                 .where(Segment.id == segment_id)
@@ -450,10 +447,12 @@ Respond with valid JSON only."""
                 segment = (await db.execute(seg_stmt)).scalar_one_or_none()
                 if not segment:
                     return []
-                streamer_name = "Player"
+                streamer_name = "Host"
+                content_focus = ""
             else:
-                segment, streamer_display_name = res
-                streamer_name = (streamer_display_name or "Player").strip()
+                segment, streamer_display_name, streamer_focus = res
+                streamer_name = (streamer_display_name or "Host").strip()
+                content_focus = (streamer_focus or "").strip()
 
             # Fetch transcript
             trans_stmt = select(Transcript).where(Transcript.segment_id == segment_id)
@@ -486,7 +485,8 @@ Respond with valid JSON only."""
                 scoring_text,
                 segment.duration_seconds,
                 recent_headlines=all_recent,
-                streamer_name=streamer_name
+                streamer_name=streamer_name,
+                content_focus=content_focus
             )
             deduped = self.deduplicate_candidates(raw_highlights)
 
@@ -520,8 +520,8 @@ Respond with valid JSON only."""
 
                 precise_duration = round(precise_end - precise_start, 1)
 
-                # Ensure streamer name is used instead of generic "STREAMER"
-                hl = (h.headline or h.hook_summary or f"{clean_upper} IN GTA 6").strip()
+                # Ensure the host name is used instead of a generic "STREAMER"
+                hl = (h.headline or h.hook_summary or clean_upper).strip()
                 hl = re.sub(r'\bSTREAMER\b', clean_upper, hl, flags=re.IGNORECASE)
                 hl = re.sub(r'\bStreamer\b', clean_name, hl)
                 hl = re.sub(r'\bstreamer\b', clean_name, hl)
@@ -555,8 +555,6 @@ Respond with valid JSON only."""
                         "flags": h.safety_flags if isinstance(h.safety_flags, list) else [],
                         "headline": hl,
                         "caption": cap,
-                        "hashtags": h.hashtags or ["#gta", "#gta6", "#gaming", "#gtaclips", "#viral"],
-                        "facecam_position": h.facecam_position or "top_right",
                     },
                     visual_score=h.visual_score if self.vision_enabled else None,
                     visual_description=h.visual_description if self.vision_enabled else None,

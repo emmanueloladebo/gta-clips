@@ -19,8 +19,6 @@ def get_credentials_blockers() -> List[str]:
     blockers = []
     if not (settings.TWITCH_CLIENT_ID and settings.TWITCH_CLIENT_SECRET):
         blockers.append("Twitch Helix API: TWITCH_CLIENT_ID or TWITCH_CLIENT_SECRET missing (fallback Streamlink probe active)")
-    if not settings.YOUTUBE_API_KEY:
-        blockers.append("YouTube Data API: YOUTUBE_API_KEY missing (fallback Streamlink probe active)")
     if not settings.DEEPGRAM_API_KEY:
         blockers.append("Deepgram Speech-to-Text: DEEPGRAM_API_KEY missing (mock audio intelligence active)")
     if not settings.GROQ_API_KEY:

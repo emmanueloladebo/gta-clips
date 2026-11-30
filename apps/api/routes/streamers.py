@@ -50,6 +50,8 @@ async def create_streamer(
         channel_url=payload.channel_url,
         display_name=payload.display_name,
         avatar_url=payload.avatar_url,
+        clip_layout=payload.clip_layout.value,
+        content_focus=payload.content_focus,
         is_monitored=payload.is_monitored,
         live_status=StreamerStatus.OFFLINE.value,
     )
@@ -130,6 +132,10 @@ async def update_streamer(
         streamer.platform = payload.platform.strip()
     if payload.avatar_url is not None:
         streamer.avatar_url = payload.avatar_url.strip() if payload.avatar_url else None
+    if payload.clip_layout is not None:
+        streamer.clip_layout = payload.clip_layout.strip()
+    if payload.content_focus is not None:
+        streamer.content_focus = payload.content_focus.strip() or None
     if payload.is_monitored is not None:
         streamer.is_monitored = payload.is_monitored
 

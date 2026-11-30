@@ -1,5 +1,5 @@
 """
-Main FastAPI Application for GTA 6 Automated Clipping Platform.
+Main FastAPI Application for the Live Stream Clipping Platform.
 """
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
@@ -29,7 +29,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=settings.APP_NAME,
-    description="Automated GTA 6 livestream capture, AI highlights, vertical video editing, and publishing.",
+    description="Automated livestream capture (TikTok / Twitch IRL), AI highlight detection, vertical video editing, and publishing.",
     version="1.0.0",
     lifespan=lifespan
 )

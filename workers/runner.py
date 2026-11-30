@@ -112,7 +112,7 @@ async def cleanup_loop():
 
 
 async def main():
-    logger.info("Starting GTA 6 Cloud Processing Workers...")
+    logger.info("Starting Live Stream Clipping Platform Workers...")
     await init_db()
 
     # Startup reconciliation: check stuck segments and run initial cleanup

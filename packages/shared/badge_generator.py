@@ -66,7 +66,7 @@ def format_balanced_headline_lines(headline: str, max_chars_per_line: int = 24) 
 
     words = clean.split()
     if not words:
-        return ["GTA 6 HIGHLIGHT"]
+        return ["HIGHLIGHT"]
 
     lines = []
     curr = []

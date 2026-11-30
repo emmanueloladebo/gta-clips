@@ -102,7 +102,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       <div className="pt-4 border-t border-vice-border/60 text-[11px] text-slate-400 space-y-1">
-        <p className="font-semibold text-slate-300">GTA 6 Clipping Platform</p>
+        <p className="font-semibold text-slate-300">Live Clipping Platform</p>
         <p>Production Cloud Edition</p>
       </div>
     </aside>

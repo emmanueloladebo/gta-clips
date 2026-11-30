@@ -18,6 +18,10 @@ data/
 .env.local
 infra/*.py
 
+# Private keys (never commit)
+*.pem
+*.key
+
 # OS files
 .DS_Store
 Thumbs.db

@@ -1,3 +1,3 @@
 """
-GTA 6 Cloud Livestream Clipping Platform - Shared Package
+Live Stream Clipping Platform - Shared Package
 """
