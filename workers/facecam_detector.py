@@ -275,15 +275,17 @@ class FacecamDetector:
         max_control_points: int = 20,
     ) -> Tuple[Optional[str], str]:
         """
-        Build a HARD-CUTTING portrait crop for two-person IRL scenes.
+        Build a HARD-CUTTING crop that follows the active speaker(s).
 
-        Every frame is scanned for all faces. The 9:16 window then:
-          - frames BOTH speakers together while they are close enough to fit in
-            one portrait window, and
-          - cuts to the dominant (largest) speaker when they are spread apart,
-        holding the previous framing when a face is temporarily lost (hysteresis)
-        so the cut does not flicker. Falls back to (None, reason) when there is
-        nothing useful to do (already-portrait or no faces detected).
+        Landscape sources (Twitch / desktop / landscape IRL): a 9:16 window is
+        cut out of the wide frame and hard-cuts between speakers.
+
+        Portrait sources (TikTok-style vertical streams) are already 9:16, so a
+        modest zoom window is cut instead and switches between speakers, still
+        framing both when they are close enough to share one window.
+
+        Returns (crop_filter_or_None, reason). Falls back to (None, reason) when
+        nothing useful can be done (no faces, or no room on the source).
         """
         if not os.path.exists(video_path):
             return None, "unavailable"
@@ -293,12 +295,21 @@ class FacecamDetector:
             return None, "no_dimensions"
 
         target = 9.0 / 16.0
-        if (W / float(H)) <= target:
-            # Source is already portrait/tall: there is no horizontal room to cut.
-            return None, "already_portrait"
+        landscape = (W / float(H)) > target
+        if landscape:
+            crop_h = H
+            crop_w = min(W, int(round(H * target)))
+            pan_y = False
+        else:
+            # Portrait source: zoom to a slightly tighter 9:16 window so there
+            # is room to cut between speakers.
+            crop_w = max(2, int(round(W * 0.82)))
+            crop_h = int(round(crop_w / target))
+            if crop_h > H:
+                crop_h = H
+                crop_w = int(round(crop_h * target))
+            pan_y = True
 
-        crop_w = min(W, int(round(H * target)))
-        crop_h = H
         if crop_w >= W:
             return None, "already_portrait"
 
@@ -306,46 +317,64 @@ class FacecamDetector:
         if not raw or not any(faces for _, faces in raw):
             return None, "no_faces"
 
-        # Fraction of the window width that a jump must exceed to trigger a cut.
+        # Fraction of the window that a jump must exceed to trigger a cut.
         hold_frac = 0.28
 
         xs: List[int] = []
+        ys: List[int] = []
         times: List[float] = []
         prev_x: Optional[int] = None
+        prev_y: Optional[int] = None
 
         for t, faces in raw:
             if not faces:
                 x = prev_x if prev_x is not None else max(0, (W - crop_w) // 2)
+                y = prev_y if prev_y is not None else max(0, int(H * 0.40 - crop_h / 2.0))
             else:
                 faces = sorted(faces, key=lambda f: f[2], reverse=True)
                 center_frac = faces[0][0]
+                center_y_frac = faces[0][1]
                 if len(faces) >= 2 and faces[1][2] >= 0.30 * faces[0][2]:
                     pair = [f for f in faces if f[2] >= 0.30 * faces[0][2]][:2]
                     span = (max(f[0] for f in pair) - min(f[0] for f in pair)) * W
                     if span <= crop_w * 0.72:
-                        # Both speakers fit in a single portrait window -> frame both.
+                        # Both speakers fit in a single window -> frame both.
                         center_frac = sum(f[0] for f in pair) / len(pair)
+                        center_y_frac = sum(f[1] for f in pair) / len(pair)
                 x = int(center_frac * W - crop_w / 2.0)
+                y = int(center_y_frac * H - crop_h / 2.0)
+
             x = max(0, min(W - crop_w, x))
+            y = max(0, min(H - crop_h, y)) if pan_y else 0
 
             # Hysteresis: ignore small drifts so the switch is a clean cut, not a wobble.
             if prev_x is not None and abs(x - prev_x) < hold_frac * crop_w:
                 x = prev_x
             prev_x = x
+            if pan_y:
+                if prev_y is not None and abs(y - prev_y) < hold_frac * crop_h:
+                    y = prev_y
+                prev_y = y
 
             times.append(t)
             xs.append(x)
+            ys.append(y)
 
         # Downsample control points to keep the FFmpeg expression compact.
         if len(xs) > max_control_points:
             step = int(math.ceil(len(xs) / max_control_points))
             times = times[::step]
             xs = xs[::step]
+            ys = ys[::step]
 
         times = [round(t, 2) for t in times]
-        expr = build_time_step_expr(times, xs)
-        crop_filter = f"crop=w={crop_w}:h={crop_h}:x='{expr}':y=0"
-        logger.info(f"Auto-speaker crop (x-cuts, {len(times)} control points): {crop_filter[:160]}...")
+        x_expr = build_time_step_expr(times, xs)
+        if pan_y:
+            y_expr = build_time_step_expr(times, ys)
+            crop_filter = f"crop=w={crop_w}:h={crop_h}:x='{x_expr}':y='{y_expr}'"
+        else:
+            crop_filter = f"crop=w={crop_w}:h={crop_h}:x='{x_expr}':y=0"
+        logger.info(f"Auto-speaker hard-cut crop ({len(times)} control points): {crop_filter[:160]}...")
         return crop_filter, "auto_x"
 
 
