@@ -136,25 +136,48 @@ class TikTokAdapter:
     """
     TikTok live adapter.
 
-    TikTok exposes no public live-status API, so liveness is probed through the
-    Streamlink TikTok plugin, which only resolves playable streams while the
-    creator is live. An optional session cookie can be supplied for streams that
-    require an authenticated viewer.
+    Liveness is read from TikTok's public live-room endpoint, where
+    `user.status == 2` means the creator is streaming right now. This is
+    independent of streamlink, so detection still works when a capture session
+    is unavailable. Streamlink remains the capture backend and requires an
+    authenticated cookie.
     """
 
     async def check_live_status(self, channel_id_or_url: str) -> Dict[str, Any]:
         username = normalize_tiktok_username(channel_id_or_url)
         url = tiktok_live_url(username)
-        live_info = await check_streamlink_live(url)
-        if live_info.get("is_live"):
-            viewers = await _fetch_tiktok_viewer_count(username, url)
-            if viewers is not None:
-                live_info["viewers"] = viewers
-        return live_info
+
+        room = await _fetch_tiktok_room(username, url)
+        if room is not None:
+            if _tiktok_status_is_live(room.get("status")):
+                return {
+                    "is_live": True,
+                    "title": room.get("title") or "Live Stream",
+                    "game": "",
+                    "viewers": room.get("viewers") or 0,
+                    "session_id": str(room.get("room_id") or f"tt_{username}"),
+                }
+            return {"is_live": False, "title": None, "game": None, "viewers": 0, "session_id": None}
+
+        # Room metadata unavailable (network/blocked): fall back to streamlink.
+        return await check_streamlink_live(url)
 
 
-async def _fetch_tiktok_viewer_count(username: str, live_url: str) -> Optional[int]:
-    """Read the public live-room audience count, when TikTok includes it."""
+def _tiktok_status_is_live(status: Any) -> bool:
+    """TikTok reports a live room as status 2; every other value is offline."""
+    try:
+        return int(status) == 2
+    except (TypeError, ValueError):
+        return False
+
+
+async def _fetch_tiktok_room(username: str, live_url: str) -> Optional[Dict[str, Any]]:
+    """
+    Read TikTok's public live-room metadata for a username.
+
+    Returns the creator's live status, current viewer count, room id and title,
+    or None when the endpoint could not be reached.
+    """
     if not username:
         return None
 
@@ -162,10 +185,6 @@ async def _fetch_tiktok_viewer_count(username: str, live_url: str) -> Optional[i
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
         "Referer": live_url,
     }
-    cookie = settings.TIKTOK_COOKIE.strip()
-    if cookie:
-        headers["Cookie"] = cookie
-
     try:
         async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
             response = await client.get(
@@ -184,26 +203,32 @@ async def _fetch_tiktok_viewer_count(username: str, live_url: str) -> Optional[i
         return None
 
     data = payload.get("data", payload) if isinstance(payload, dict) else {}
-    room = data.get("liveRoom", {}) if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return None
+
+    user = data.get("user") or {}
+    room = data.get("liveRoom") or {}
     stats = room.get("liveRoomStats") or room.get("stats") or {}
-    candidates = (
-        stats.get("userCount"),
-        stats.get("user_count"),
-        stats.get("viewerCount"),
-        stats.get("viewer_count"),
-        room.get("userCount"),
-        room.get("viewerCount"),
-    )
-    for value in candidates:
+
+    viewers = None
+    for key in ("userCount", "user_count", "viewerCount", "viewer_count"):
+        value = stats.get(key)
         try:
             if value is not None:
-                return max(0, int(str(value).replace(",", "")))
+                viewers = max(0, int(str(value).replace(",", "")))
+                break
         except (TypeError, ValueError):
             continue
-    return None
+
+    return {
+        "status": user.get("status", room.get("status")),
+        "viewers": viewers,
+        "room_id": user.get("roomId") or room.get("streamId"),
+        "title": room.get("title") or "",
+    }
 
 
-async def check_streamlink_live(channel_url: str) -> Dict[str, Any]:
+async def check_streamlink_live(channel_url: str, cookie: Optional[str] = None) -> Dict[str, Any]:
     """
     Probe liveness using the streamlink CLI. Returns live metadata when a
     playable stream resolves, otherwise an offline result.
@@ -213,9 +238,9 @@ async def check_streamlink_live(channel_url: str) -> Dict[str, Any]:
 
     try:
         cmd = ["streamlink", "--json"]
-        cookie = settings.TIKTOK_COOKIE.strip()
-        if cookie and "tiktok.com" in channel_url:
-            cmd += ["--http-header", f"Cookie={cookie}"]
+        session_cookie = (cookie if cookie is not None else settings.TIKTOK_COOKIE).strip()
+        if session_cookie and "tiktok.com" in channel_url:
+            cmd += ["--http-header", f"Cookie={session_cookie}"]
         cmd.append(channel_url)
 
         proc = await asyncio.create_subprocess_exec(

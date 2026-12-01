@@ -29,9 +29,14 @@ class Settings(BaseSettings):
     # Streamer Platforms
     TWITCH_CLIENT_ID: str = ""
     TWITCH_CLIENT_SECRET: str = ""
-    # Optional TikTok session cookie (name=value; name2=value2) for streams that
-    # require an authenticated viewer. Leave blank to fetch public streams.
+    # TikTok session cookies (name=value; name2=value2). TikTok only serves
+    # playable stream URLs to an authenticated session, and one account cannot
+    # reliably drive more than one concurrent capture, so provide one cookie per
+    # concurrent capture. TIKTOK_COOKIE is kept as a single-account fallback.
     TIKTOK_COOKIE: str = ""
+    TIKTOK_COOKIE_1: str = ""
+    TIKTOK_COOKIE_2: str = ""
+    TIKTOK_COOKIE_3: str = ""
 
     # Audio Transcription (Deepgram)
     DEEPGRAM_API_KEY: str = ""
@@ -92,6 +97,12 @@ class Settings(BaseSettings):
 
     # Security
     CORS_ORIGINS: List[str] = ["*"]
+
+    @property
+    def tiktok_cookie_pool(self) -> List[str]:
+        """Configured TikTok session cookies, one per concurrent capture slot."""
+        raw = [self.TIKTOK_COOKIE_1, self.TIKTOK_COOKIE_2, self.TIKTOK_COOKIE_3, self.TIKTOK_COOKIE]
+        return [c.strip() for c in raw if c and c.strip()]
 
 
 settings = Settings()

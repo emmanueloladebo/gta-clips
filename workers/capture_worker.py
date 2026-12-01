@@ -19,10 +19,17 @@ from packages.shared.platforms import check_streamer_live
 from packages.shared.storage import storage_manager
 
 
-def build_streamlink_args(platform: str, channel_url: str, capture: bool = True) -> str:
+def build_streamlink_args(
+    platform: str,
+    channel_url: str,
+    capture: bool = True,
+    cookie: Optional[str] = None,
+) -> str:
     """
     Build the streamlink portion of a capture pipeline command.
     TikTok exposes a single adaptive stream, Twitch offers named qualities.
+    A per-capture session cookie can be supplied for TikTok so each concurrent
+    capture uses a distinct account; falls back to TIKTOK_COOKIE when omitted.
     """
     quality = "best" if (platform or "").lower() == PlatformType.TIKTOK.value else "720p60,720p,best"
     parts = ["streamlink"]
@@ -30,9 +37,10 @@ def build_streamlink_args(platform: str, channel_url: str, capture: bool = True)
         parts.append("--stdout")
     else:
         parts.append("--json")
-    cookie = settings.TIKTOK_COOKIE.strip()
-    if cookie and (platform or "").lower() == PlatformType.TIKTOK.value:
-        parts += ["--http-header", f'"Cookie={cookie}"']
+    session_cookie = (cookie if cookie is not None else settings.TIKTOK_COOKIE) or ""
+    session_cookie = session_cookie.strip()
+    if session_cookie and (platform or "").lower() == PlatformType.TIKTOK.value:
+        parts += ["--http-header", f'"Cookie={session_cookie}"']
     parts.append(quality)
     parts.append(channel_url)
     return " ".join(parts)
@@ -41,6 +49,8 @@ def build_streamlink_args(platform: str, channel_url: str, capture: bool = True)
 class CaptureWorker:
     def __init__(self):
         self.active_processes: Dict[int, subprocess.Popen] = {}
+        # Maps a streamer id to the TikTok session cookie reserved for its capture.
+        self.active_cookies: Dict[int, str] = {}
         self.scratch_dir = Path(settings.SCRATCH_DIR) / "captures"
         self.scratch_dir.mkdir(parents=True, exist_ok=True)
         self.segment_duration = settings.SEGMENT_SECONDS
@@ -50,6 +60,30 @@ class CaptureWorker:
         if (platform or "").lower() == PlatformType.TIKTOK.value:
             return settings.TIKTOK_SEGMENT_SECONDS
         return settings.SEGMENT_SECONDS
+
+    def _next_cookie(self, platform: str) -> Optional[str]:
+        """
+        Reserve a free TikTok session cookie for a new capture.
+
+        TikTok only serves playable streams to an authenticated session and a
+        single account cannot drive more than one concurrent capture, so each
+        active capture needs a distinct cookie. Returns:
+          - "" when no cookie is required (non-TikTok) or none are configured,
+          - a cookie string when a free account slot is reserved,
+          - None when every configured account is already in use (caller should
+            queue this streamer and retry on the next poll).
+        """
+        if (platform or "").lower() != PlatformType.TIKTOK.value:
+            return ""
+        pool = settings.tiktok_cookie_pool
+        if not pool:
+            # Nothing configured: attempt unauthenticated rather than block all.
+            return ""
+        in_use = {c for c in self.active_cookies.values() if c}
+        for cookie in pool:
+            if cookie not in in_use:
+                return cookie
+        return None
 
     async def startup_reconciliation(self) -> None:
         """
@@ -80,6 +114,7 @@ class CaptureWorker:
         dead_ids = [sid for sid, proc in self.active_processes.items() if proc.poll() is not None]
         for sid in dead_ids:
             del self.active_processes[sid]
+            self.active_cookies.pop(sid, None)
 
         # Check scratch disk backpressure
         scratch_used, scratch_limit = storage_manager.get_scratch_usage()
@@ -109,8 +144,14 @@ class CaptureWorker:
 
                     if is_now_live:
                         if streamer.id not in self.active_processes:
-                            if len(self.active_processes) < settings.MAX_CONCURRENT_STREAMS:
-                                await self.start_capture_session(db, streamer)
+                            if len(self.active_processes) >= settings.MAX_CONCURRENT_STREAMS:
+                                continue
+                            cookie = self._next_cookie(streamer.platform)
+                            if cookie is None:
+                                # All capture accounts are busy: queue this
+                                # streamer and retry on the next poll.
+                                continue
+                            await self.start_capture_session(db, streamer, cookie=cookie)
                     elif not is_now_live and (was_live or streamer.id in self.active_processes):
                         await self.stop_capture_session(db, streamer)
 
@@ -142,13 +183,14 @@ class CaptureWorker:
         session_id: int,
         platform: str = "",
         segment_duration: Optional[int] = None,
+        cookie: Optional[str] = None,
     ) -> Optional[subprocess.Popen]:
         """
         Pipes Streamlink into FFmpeg to segment live video into clean chunks.
         Uses fragmented MP4 movflags so every chunk has instant metadata.
         """
         seg_pattern = str(self.scratch_dir / f"sess_{session_id}_seg_%03d.mp4")
-        sl = build_streamlink_args(platform, channel_url, capture=True)
+        sl = build_streamlink_args(platform, channel_url, capture=True, cookie=cookie)
         duration = segment_duration or self.segment_duration_for_platform(platform)
         cmd = f"{sl} | ffmpeg -y -i pipe:0 -c copy -f segment -segment_time {duration} -reset_timestamps 1 -segment_format_options movflags=frag_keyframe+empty_moov {seg_pattern}"
         try:
@@ -223,7 +265,7 @@ class CaptureWorker:
             except Exception:
                 pass
 
-    async def start_capture_session(self, db: AsyncSession, streamer: Streamer) -> StreamSession:
+    async def start_capture_session(self, db: AsyncSession, streamer: Streamer, cookie: Optional[str] = None) -> StreamSession:
         """Create new stream session and initiate capture."""
         # Check if active session already exists
         stmt = select(StreamSession).where(
@@ -249,9 +291,12 @@ class CaptureWorker:
             session.id,
             streamer.platform,
             segment_duration=segment_duration,
+            cookie=cookie,
         )
         if proc:
             self.active_processes[streamer.id] = proc
+            if cookie:
+                self.active_cookies[streamer.id] = cookie
 
         db.add(AuditEvent(
             actor="capture_worker",
@@ -285,6 +330,8 @@ class CaptureWorker:
                     proc.kill()
                 except Exception:
                     pass
+        # Release the capture account so it can serve another streamer.
+        self.active_cookies.pop(streamer.id, None)
 
         db.add(AuditEvent(
             actor="capture_worker",
@@ -351,16 +398,23 @@ class CaptureWorker:
         """
         Captures an immediate test slice (default 60s) of a live stream.
         """
+        cookie = self._next_cookie(streamer.platform)
+        if cookie is None:
+            # Every account is busy; reuse the first configured cookie as a
+            # best-effort for this manual one-off capture.
+            pool = settings.tiktok_cookie_pool
+            cookie = pool[0] if pool else ""
+
         stmt = select(StreamSession).where(
             (StreamSession.streamer_id == streamer.id) &
             (StreamSession.status == SessionStatus.ACTIVE.value)
         ).order_by(StreamSession.id.desc())
         session = (await db.execute(stmt)).scalars().first()
         if not session:
-            session = await self.start_capture_session(db, streamer)
+            session = await self.start_capture_session(db, streamer, cookie=cookie)
 
         seg_file = str(self.scratch_dir / f"sess_{session.id}_seg_{int(datetime.now(timezone.utc).timestamp())}.mp4")
-        sl = build_streamlink_args(streamer.platform, streamer.channel_url, capture=True)
+        sl = build_streamlink_args(streamer.platform, streamer.channel_url, capture=True, cookie=cookie)
         cmd = f"{sl} | ffmpeg -y -i pipe:0 -t {duration_seconds} -c copy {seg_file}"
         try:
             proc = await asyncio.create_subprocess_shell(

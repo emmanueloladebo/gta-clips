@@ -2,6 +2,8 @@ import pytest
 from unittest.mock import AsyncMock
 
 from packages.shared import platforms
+from packages.shared.config import settings
+from workers.capture_worker import build_streamlink_args, capture_worker
 
 
 class _Response:
@@ -31,59 +33,145 @@ class _Client:
         return self.response
 
 
-@pytest.mark.asyncio
-async def test_fetch_tiktok_viewer_count_reads_live_room_stats(monkeypatch):
-    client = _Client(_Response({
+def _room_payload(status=2, viewers=1234, room_id="room-1", title="Live now"):
+    return {
         "statusCode": 0,
-        "data": {"liveRoom": {"liveRoomStats": {"userCount": 1234}}},
-    }))
+        "data": {
+            "user": {"status": status, "roomId": room_id},
+            "liveRoom": {
+                "title": title,
+                "liveRoomStats": {"userCount": viewers},
+            },
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_fetch_tiktok_room_reads_status_viewers_and_room_id(monkeypatch):
+    client = _Client(_Response(_room_payload()))
     monkeypatch.setattr(platforms.httpx, "AsyncClient", lambda **_: client)
 
-    count = await platforms._fetch_tiktok_viewer_count(
+    room = await platforms._fetch_tiktok_room(
         "rynenz0",
         "https://www.tiktok.com/@rynenz0/live",
     )
 
-    assert count == 1234
+    assert room["status"] == 2
+    assert room["viewers"] == 1234
+    assert room["room_id"] == "room-1"
+    assert room["title"] == "Live now"
     assert client.request[1]["params"]["uniqueId"] == "rynenz0"
 
 
 @pytest.mark.asyncio
-async def test_fetch_tiktok_viewer_count_returns_none_when_stats_missing(monkeypatch):
-    client = _Client(_Response({"statusCode": 0, "data": {"liveRoom": {}}}))
-    monkeypatch.setattr(platforms.httpx, "AsyncClient", lambda **_: client)
+async def test_fetch_tiktok_room_returns_none_when_unreachable(monkeypatch):
+    class _BrokenClient:
+        async def __aenter__(self):
+            raise RuntimeError("network down")
 
-    count = await platforms._fetch_tiktok_viewer_count(
-        "rynenz0",
-        "https://www.tiktok.com/@rynenz0/live",
-    )
+        async def __aexit__(self, *_):
+            pass
 
-    assert count is None
+    monkeypatch.setattr(platforms.httpx, "AsyncClient", lambda **_: _BrokenClient())
+
+    assert await platforms._fetch_tiktok_room("rynenz0", "https://www.tiktok.com/@rynenz0/live") is None
+
+
+def test_tiktok_status_is_live_only_when_status_is_two():
+    assert platforms._tiktok_status_is_live(2) is True
+    assert platforms._tiktok_status_is_live("2") is True
+    for offline in (4, 0, None, "ended", 3):
+        assert platforms._tiktok_status_is_live(offline) is False
 
 
 @pytest.mark.asyncio
-async def test_tiktok_adapter_merges_viewer_count_into_live_probe(monkeypatch):
+async def test_tiktok_adapter_reports_live_from_room_api(monkeypatch):
     monkeypatch.setattr(
         platforms,
-        "check_streamlink_live",
-        AsyncMock(return_value={
-            "is_live": True,
-            "title": "Live now",
-            "game": "",
-            "viewers": 0,
-            "session_id": "room-1",
-        }),
-    )
-    monkeypatch.setattr(
-        platforms,
-        "_fetch_tiktok_viewer_count",
-        AsyncMock(return_value=87),
+        "_fetch_tiktok_room",
+        AsyncMock(return_value={"status": 2, "viewers": 87, "room_id": "room-1", "title": "Live now"}),
     )
 
-    result = await platforms.TikTokAdapter().check_live_status(
-        "https://www.tiktok.com/@rynenz0/live",
-    )
+    result = await platforms.TikTokAdapter().check_live_status("https://www.tiktok.com/@rynenz0/live")
 
     assert result["is_live"] is True
     assert result["viewers"] == 87
     assert result["session_id"] == "room-1"
+
+
+@pytest.mark.asyncio
+async def test_tiktok_adapter_reports_offline_when_status_not_two(monkeypatch):
+    monkeypatch.setattr(
+        platforms,
+        "_fetch_tiktok_room",
+        AsyncMock(return_value={"status": 4, "viewers": 0, "room_id": None, "title": ""}),
+    )
+
+    result = await platforms.TikTokAdapter().check_live_status("rynenz0")
+
+    assert result["is_live"] is False
+
+
+@pytest.mark.asyncio
+async def test_tiktok_adapter_falls_back_to_streamlink_when_room_unavailable(monkeypatch):
+    monkeypatch.setattr(platforms, "_fetch_tiktok_room", AsyncMock(return_value=None))
+    fallback = AsyncMock(return_value={
+        "is_live": True,
+        "title": "From streamlink",
+        "game": "",
+        "viewers": 0,
+        "session_id": "sl-1",
+    })
+    monkeypatch.setattr(platforms, "check_streamlink_live", fallback)
+
+    result = await platforms.TikTokAdapter().check_live_status("rynenz0")
+
+    assert result["session_id"] == "sl-1"
+    fallback.assert_awaited_once()
+
+
+def test_tiktok_cookie_pool_lists_configured_accounts(monkeypatch):
+    monkeypatch.setattr(settings, "TIKTOK_COOKIE", "")
+    monkeypatch.setattr(settings, "TIKTOK_COOKIE_1", "account-one")
+    monkeypatch.setattr(settings, "TIKTOK_COOKIE_2", "account-two")
+    monkeypatch.setattr(settings, "TIKTOK_COOKIE_3", "  ")
+
+    assert settings.tiktok_cookie_pool == ["account-one", "account-two"]
+
+
+def test_build_streamlink_args_adds_cookie_only_for_tiktok():
+    tiktok_cmd = build_streamlink_args(
+        "tiktok", "https://www.tiktok.com/@x/live", cookie="session-abc"
+    )
+    assert 'Cookie=session-abc' in tiktok_cmd
+    assert "--stdout" in tiktok_cmd
+
+    twitch_cmd = build_streamlink_args("twitch", "https://twitch.tv/x", cookie="session-abc")
+    assert "Cookie=" not in twitch_cmd
+
+
+def test_cookie_pool_assigns_a_distinct_account_per_capture(monkeypatch):
+    monkeypatch.setattr(settings, "TIKTOK_COOKIE", "")
+    monkeypatch.setattr(settings, "TIKTOK_COOKIE_1", "account-one")
+    monkeypatch.setattr(settings, "TIKTOK_COOKIE_2", "account-two")
+    monkeypatch.setattr(settings, "TIKTOK_COOKIE_3", "")
+
+    original = dict(capture_worker.active_cookies)
+    capture_worker.active_cookies.clear()
+    try:
+        # Twitch never needs a cookie.
+        assert capture_worker._next_cookie("twitch") == ""
+
+        first = capture_worker._next_cookie("tiktok")
+        assert first == "account-one"
+        capture_worker.active_cookies[1] = first
+
+        second = capture_worker._next_cookie("tiktok")
+        assert second == "account-two"
+        capture_worker.active_cookies[2] = second
+
+        # Pool exhausted: caller must queue and retry later.
+        assert capture_worker._next_cookie("tiktok") is None
+    finally:
+        capture_worker.active_cookies.clear()
+        capture_worker.active_cookies.update(original)
