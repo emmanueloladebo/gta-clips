@@ -31,7 +31,11 @@ def build_streamlink_args(
     A per-capture session cookie can be supplied for TikTok so each concurrent
     capture uses a distinct account; falls back to TIKTOK_COOKIE when omitted.
     """
-    quality = "best" if (platform or "").lower() == PlatformType.TIKTOK.value else "720p60,720p,best"
+    # TikTok's "best" resolves to h265_origin (HEVC inside FLV). FFmpeg cannot
+    # demux HEVC-in-FLV ("Video codec (c) is not implemented"), so a capture
+    # that selects it produces zero segments. Prefer TikTok's H.264 renditions,
+    # which remux cleanly; streamlink skips any name that is not offered.
+    quality = "h264_origin,h264_hd,h264_sd,best" if (platform or "").lower() == PlatformType.TIKTOK.value else "720p60,720p,best"
     parts = ["streamlink"]
     if capture:
         parts.append("--stdout")
