@@ -203,21 +203,23 @@ class CaptureWorker:
         start_number: int = 0,
     ) -> Optional[subprocess.Popen]:
         """
-        Pipes Streamlink into FFmpeg to segment live video into clean chunks.
-        Uses fragmented MP4 movflags so every chunk has instant metadata.
+        Pipes Streamlink into FFmpeg to segment live video into clean MPEG-TS chunks.
+        MPEG-TS carries in-band SPS/PPS on every keyframe so mid-stream resolution
+        or codec-parameter changes on TikTok/Twitch never corrupt decoding.
 
         `start_number` continues the segment numbering after a capture restart.
-        Without it ffmpeg would reuse sess_<id>_seg_000.mp4, overwriting files
+        Without it ffmpeg would reuse sess_<id>_seg_000.ts, overwriting files
         whose DB rows already exist, so the newly recorded content was never
         ingested and clip generation silently stalled.
         """
-        seg_pattern = str(self.scratch_dir / f"sess_{session_id}_seg_%03d.mp4")
+        seg_pattern = str(self.scratch_dir / f"sess_{session_id}_seg_%03d.ts")
         sl = build_streamlink_args(platform, channel_url, capture=True, cookie=cookie)
         duration = segment_duration or self.segment_duration_for_platform(platform)
         cmd = (
-            f"{sl} | ffmpeg -y -i pipe:0 -c copy -f segment "
+            f"{sl} | ffmpeg -y -fflags +discardcorrupt+genpts -err_detect ignore_err "
+            f"-i pipe:0 -c copy -f segment "
             f"-segment_time {duration} -segment_start_number {max(0, int(start_number))} "
-            f"-reset_timestamps 1 -segment_format_options movflags=frag_keyframe+empty_moov {seg_pattern}"
+            f"-reset_timestamps 1 -avoid_negative_ts make_zero {seg_pattern}"
         )
         try:
             proc = subprocess.Popen(
@@ -261,7 +263,9 @@ class CaptureWorker:
         even after old capture files have been swept from scratch disk.
         """
         highest = -1
-        for f in self.scratch_dir.glob(f"sess_{session_id}_seg_*.mp4"):
+        for f in self.scratch_dir.glob(f"sess_{session_id}_seg_*.*"):
+            if f.suffix.lower() not in (".ts", ".mp4"):
+                continue
             try:
                 highest = max(highest, int(f.stem.rsplit("_", 1)[1]))
             except (ValueError, IndexError):
@@ -287,7 +291,10 @@ class CaptureWorker:
         if not self.scratch_dir.exists():
             return
 
-        files = sorted(list(self.scratch_dir.glob("sess_*_seg_*.mp4")))
+        files = sorted(
+            f for f in self.scratch_dir.glob("sess_*_seg_*.*")
+            if f.suffix.lower() in (".ts", ".mp4")
+        )
         for f in files:
             file_str = str(f)
             try:
@@ -317,8 +324,11 @@ class CaptureWorker:
 
                     # Completion Check:
                     # 1. Next segment exists and has written data (> 50KB)
-                    next_seg_file = self.scratch_dir / f"sess_{sess_id}_seg_{seg_num + 1:03d}.mp4"
-                    has_next = next_seg_file.exists() and next_seg_file.stat().st_size > 50 * 1024
+                    next_candidates = [
+                        self.scratch_dir / f"sess_{sess_id}_seg_{seg_num + 1:03d}.ts",
+                        self.scratch_dir / f"sess_{sess_id}_seg_{seg_num + 1:03d}.mp4",
+                    ]
+                    has_next = any(p.exists() and p.stat().st_size > 50 * 1024 for p in next_candidates)
 
                     # 2. Or the stream session is ended or streamer not currently recording
                     is_ended = (sess.status != SessionStatus.ACTIVE.value) or (sess.streamer_id not in self.active_processes)

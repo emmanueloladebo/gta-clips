@@ -212,6 +212,7 @@ class FFmpegRenderWorker:
         """Execute an FFmpeg render to a 1080x1920 H.264/AAC MP4 with normalized audio."""
         cmd = [
             "ffmpeg", "-y",
+            "-fflags", "+discardcorrupt",
             "-ss", str(start_sec),
             "-t", str(duration_sec),
             "-i", input_file,
@@ -761,6 +762,7 @@ class FFmpegRenderWorker:
         """Render a low-res preview — a single JPEG frame or a short silent MP4."""
         base = [
             "ffmpeg", "-y",
+            "-fflags", "+discardcorrupt",
             "-ss", str(start_sec),
             "-t", str(duration_sec),
             "-i", input_file,
