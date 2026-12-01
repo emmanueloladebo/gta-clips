@@ -24,6 +24,8 @@ class DeepgramTranscriptionWorker:
         self.api_key = settings.DEEPGRAM_API_KEY
         self.base_url = settings.DEEPGRAM_BASE_URL.rstrip("/")
         self.model = settings.DEEPGRAM_MODEL
+        self.language = settings.DEEPGRAM_LANGUAGE or "en"
+        self.keyterms = settings.deepgram_keyterms
         self.mock_mode = not bool(self.api_key)
         self.max_retries = 3
         self.scratch_audio_dir = Path(settings.SCRATCH_DIR) / "audio"
@@ -59,12 +61,15 @@ class DeepgramTranscriptionWorker:
         }
         params = [
             ("model", self.model or "nova-3"),
+            ("language", self.language),
             ("smart_format", "true"),
             ("punctuate", "true"),
             ("diarize", "true"),
             ("utterances", "true"),
             ("filler_words", "true"),
         ]
+        # Boost Yoruba/Pidgin slang and streamer names (repeated keyterm params).
+        params += [("keyterm", term) for term in self.keyterms]
 
         audio_bytes = Path(audio_path).read_bytes()
         delay = 1.0

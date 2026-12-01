@@ -8,6 +8,10 @@ TWITCH_CLIENT_ID=
 TWITCH_CLIENT_SECRET=
 YOUTUBE_API_KEY=
 DEEPGRAM_API_KEY=
+# Base STT language (en captures Nigerian Pidgin best; no Pidgin model exists).
+DEEPGRAM_LANGUAGE=en
+# Comma-separated terms to boost, e.g. Yoruba/Pidgin slang and streamer names.
+DEEPGRAM_KEYTERMS=
 GROQ_API_KEY=
 GROQ_MODEL_ID=CONFIGURE_VERIFIED_MODEL
 FALLBACK_LLM_PROVIDER=disabled

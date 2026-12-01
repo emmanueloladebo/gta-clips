@@ -42,6 +42,14 @@ class Settings(BaseSettings):
     DEEPGRAM_API_KEY: str = ""
     DEEPGRAM_MODEL: str = "nova-3"
     DEEPGRAM_BASE_URL: str = "https://api.deepgram.com/v1"
+    # Base transcription language. Nigerian Pidgin is English-lexified, so "en"
+    # transcribes it best. Deepgram has no Pidgin model and Yoruba ("yo") is only
+    # a separate monolingual model (excluded from the "multi" code-switching set),
+    # so Yoruba/Pidgin vocabulary is boosted via DEEPGRAM_KEYTERMS instead.
+    DEEPGRAM_LANGUAGE: str = "en"
+    # Comma-separated terms to boost (Yoruba/Pidgin slang, streamer names). Maps
+    # to repeated Deepgram `keyterm` params (Nova-3; max 100 terms / 500 tokens).
+    DEEPGRAM_KEYTERMS: str = ""
 
     # Primary AI Highlight Scorer (9router AI Gateway)
     ROUTER_API_KEY: str = ""
@@ -103,6 +111,12 @@ class Settings(BaseSettings):
         """Configured TikTok session cookies, one per concurrent capture slot."""
         raw = [self.TIKTOK_COOKIE_1, self.TIKTOK_COOKIE_2, self.TIKTOK_COOKIE_3, self.TIKTOK_COOKIE]
         return [c.strip() for c in raw if c and c.strip()]
+
+    @property
+    def deepgram_keyterms(self) -> List[str]:
+        """Individual Deepgram `keyterm` values (capped at the 100-term limit)."""
+        terms = [t.strip() for t in self.DEEPGRAM_KEYTERMS.split(",") if t.strip()]
+        return terms[:100]
 
 
 settings = Settings()

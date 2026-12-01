@@ -85,3 +85,35 @@ async def test_deepgram_retries_on_429_rate_limit(tmp_path):
     assert call_count == 2
     assert result["text"] == "Testing 429 backoff retry logic"
     assert len(result["words"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_deepgram_request_includes_language_and_keyterms(tmp_path):
+    worker = DeepgramTranscriptionWorker()
+    worker.mock_mode = False
+    worker.api_key = "test_deepgram_key"
+    worker.language = "en"
+    worker.keyterms = ["wahala", "japa", "Olamide"]
+
+    dummy_audio = tmp_path / "seg.wav"
+    dummy_audio.write_bytes(b"RIFFdummywav")
+
+    captured = {}
+    req = Request("POST", "https://api.deepgram.com/v1/listen")
+    resp_200 = Response(
+        status_code=200,
+        request=req,
+        json={"results": {"channels": [{"alternatives": [{"transcript": "ok", "words": []}]}]}},
+    )
+
+    async def mock_post(*args, **kwargs):
+        captured["params"] = kwargs.get("params")
+        return resp_200
+
+    with patch("httpx.AsyncClient.post", side_effect=mock_post):
+        await worker.transcribe_audio_file(str(dummy_audio), duration_seconds=10.0)
+
+    params = captured["params"]
+    assert ("language", "en") in params
+    keyterms = [value for key, value in params if key == "keyterm"]
+    assert keyterms == ["wahala", "japa", "Olamide"]
