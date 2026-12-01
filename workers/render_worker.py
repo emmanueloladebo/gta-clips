@@ -48,7 +48,7 @@ PREVIEW_H = 960
 PREVIEW_SECONDS = 4.0
 # Bump whenever the headline badge or layout geometry changes so stale cached
 # previews on scratch disk are automatically bypassed.
-PREVIEW_STYLE_VERSION = "v3"
+PREVIEW_STYLE_VERSION = "v4"
 
 # Cap concurrent preview renders so a burst of thumbnail requests cannot thrash the CPU.
 _PREVIEW_SEMAPHORE: Optional["asyncio.Semaphore"] = None
@@ -93,8 +93,9 @@ class FFmpegRenderWorker:
         self.watermark_text = settings.WATERMARK_TEXT
 
     def _headline_badge_y(self, badge_h: int) -> int:
-        """Vertically center the badge inside the reserved top headline band."""
-        return max(24, (HEADLINE_BAND_H - badge_h) // 2)
+        """Position the badge inside the reserved top band, shifted slightly down from the top edge."""
+        centered = (HEADLINE_BAND_H - badge_h) // 2
+        return min(max(36, HEADLINE_BAND_H - badge_h - 12), max(48, centered + 44))
 
     def _headline_tail(self, composed: str, badge_y: int) -> str:
         """Paint the headline plate over the top band and overlay the badge."""
