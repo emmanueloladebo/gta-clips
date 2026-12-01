@@ -41,8 +41,11 @@ def build_streamlink_args(
     session_cookie = session_cookie.strip()
     if session_cookie and (platform or "").lower() == PlatformType.TIKTOK.value:
         parts += ["--http-header", f'"Cookie={session_cookie}"']
-    parts.append(quality)
+    # streamlink syntax is: streamlink [OPTIONS] <URL> [STREAM] -- the stream
+    # quality MUST come after the URL, otherwise streamlink treats the quality
+    # token as the URL and fails with "No plugin can handle URL".
     parts.append(channel_url)
+    parts.append(quality)
     return " ".join(parts)
 
 

@@ -150,6 +150,17 @@ def test_build_streamlink_args_adds_cookie_only_for_tiktok():
     assert "Cookie=" not in twitch_cmd
 
 
+def test_build_streamlink_args_puts_url_before_quality():
+    # streamlink requires: streamlink [OPTIONS] <URL> [STREAM]. If the quality
+    # token precedes the URL, streamlink treats it as the URL and fails with
+    # "No plugin can handle URL", so no capture is ever produced.
+    tiktok_cmd = build_streamlink_args("tiktok", "https://www.tiktok.com/@x/live", cookie="c")
+    assert tiktok_cmd.index("https://www.tiktok.com/@x/live") < tiktok_cmd.index("best")
+
+    twitch_cmd = build_streamlink_args("twitch", "https://twitch.tv/x")
+    assert twitch_cmd.index("https://twitch.tv/x") < twitch_cmd.index("720p60,720p,best")
+
+
 def test_cookie_pool_assigns_a_distinct_account_per_capture(monkeypatch):
     monkeypatch.setattr(settings, "TIKTOK_COOKIE", "")
     monkeypatch.setattr(settings, "TIKTOK_COOKIE_1", "account-one")
