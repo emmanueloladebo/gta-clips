@@ -290,6 +290,7 @@ WHAT MAKES A GREAT MOMENT:
 
 HEADLINE ON-SCREEN RULES:
 - A punchy, curiosity-inducing hook of 4 to 9 words in UPPERCASE, with 1-2 fitting emojis at the end.
+- Hard limit: the headline must NEVER exceed 180 characters. Keep it short and scannable — it is burned on screen.
 - It must accurately describe the exact moment in the clip. Never invent anything that was not said.
 - NEVER use the word "STREAMER" or vague filler titles.
 - Good examples:

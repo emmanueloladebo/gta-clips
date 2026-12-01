@@ -399,7 +399,7 @@ class FFmpegRenderWorker:
             headline=badge_headline,
             output_png_path=str(badge_file),
             canvas_w=OUTPUT_W,
-            font_size=52
+            font_size=46
         )
         badge_y = self._headline_badge_y(badge_h)
 
@@ -787,7 +787,7 @@ class FFmpegRenderWorker:
             headline=(str(ctx["headline"]).strip() or "HIGHLIGHT"),
             output_png_path=str(badge_file),
             canvas_w=OUTPUT_W,
-            font_size=52,
+            font_size=46,
         )
         badge_y = self._headline_badge_y(badge_h)
 
@@ -854,7 +854,7 @@ class FFmpegRenderWorker:
             headline=headline_text.strip() or "HIGHLIGHT",
             output_png_path=str(badge_file),
             canvas_w=OUTPUT_W,
-            font_size=52
+            font_size=46
         )
         badge_y = self._headline_badge_y(badge_h)
 

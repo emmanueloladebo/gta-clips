@@ -1,11 +1,12 @@
 """
 Viral Headline Badge Generator:
-Creates high-contrast, bold multiline pill badges for 9:16 vertical short videos.
+Creates high-contrast, bold headline cards for 9:16 vertical short videos.
 Features:
-- Individual rounded pills per line: background hugs the edges of the words with zero empty gaps at sides.
-- Big, punchy bold font (size 50-54px) for high mobile readability.
+- A single clean rounded background card behind the whole headline (no gaps between lines).
+- Bold font (default 46px) tuned for mobile readability.
 - Real full-color emoji support (Twemoji) with local scratch caching.
 - Soft drop-shadow for separation against busy gameplay.
+- Hard 180-character cap on the headline so it never overruns the badge.
 """
 import os
 import re
@@ -16,6 +17,9 @@ from typing import List, Dict, Any, Tuple
 from PIL import Image, ImageDraw, ImageFont
 
 logger = logging.getLogger("badge_generator")
+
+# Headlines are burned on screen, so they must stay short and scannable.
+MAX_HEADLINE_CHARS = 180
 
 # Common emoji regex and Unicode ranges
 EMOJI_PATTERN = re.compile(
@@ -57,6 +61,17 @@ def get_emoji_image(emoji_char: str, size: int = 54, cache_dir: Path = Path("/sc
         return Image.new("RGBA", (size, size), (0, 0, 0, 0))
 
 
+def clamp_headline(headline: str, max_chars: int = MAX_HEADLINE_CHARS) -> str:
+    """Hard-cap the headline on a word boundary so it never overruns the badge."""
+    text = " ".join((headline or "").split())
+    if len(text) <= max_chars:
+        return text
+    trimmed = text[:max_chars].rstrip()
+    if " " in trimmed:
+        trimmed = trimmed[: trimmed.rfind(" ")].rstrip()
+    return trimmed or text[:max_chars]
+
+
 def format_balanced_headline_lines(headline: str, max_chars_per_line: int = 24) -> List[str]:
     """Break long headlines into 1-3 balanced lines hugging words naturally."""
     clean = headline.strip()
@@ -91,17 +106,20 @@ def generate_headline_badge_png(
     headline: str,
     output_png_path: str,
     canvas_w: int = 1080,
-    font_size: int = 52,
+    font_size: int = 46,
     padding_x: int = 26,
     padding_y: int = 14,
     corner_radius: int = 16,
     line_gap: int = 10
 ) -> Tuple[bool, int]:
     """
-    Render a transparent PNG badge with per-line rounded pills hugging text,
-    big bold font, and vibrant real-color emojis.
+    Render a transparent PNG badge with one clean rounded card behind the whole
+    headline, bold text, and vibrant real-color emojis.
     Returns: (success: bool, total_height: int)
     """
+    # 0. Keep the burned headline within the hard character cap
+    headline = clamp_headline(headline)
+
     # 1. Select best bold font available
     font = None
     font_candidates = [
@@ -145,7 +163,7 @@ def generate_headline_badge_png(
             if curr_str:
                 tokens.append({"type": "text", "val": curr_str})
 
-        # Calculate line width and heights
+        # Calculate line width and height
         line_w = 0
         max_h = font_size
         for t in tokens:
@@ -165,48 +183,54 @@ def generate_headline_badge_png(
                 line_w += t["w"]
                 max_h = max(max_h, emoji_size)
 
-        pill_w = line_w + padding_x * 2
-        pill_h = max_h + padding_y * 2
         line_metrics.append({
-            "pill_w": pill_w,
-            "pill_h": pill_h,
             "line_w": line_w,
             "max_h": max_h,
-            "tokens": tokens
+            "tokens": tokens,
         })
 
-    total_h = sum(m["pill_h"] for m in line_metrics) + line_gap * (len(line_metrics) - 1) + 24
+    # 4. Size one clean background card that wraps the whole headline
+    line_h = max(m["max_h"] for m in line_metrics)
+    content_w = max(m["line_w"] for m in line_metrics)
+    content_h = line_h * len(line_metrics) + line_gap * (len(line_metrics) - 1)
+
+    block_w = content_w + padding_x * 2
+    block_h = content_h + padding_y * 2
+    block_x = (canvas_w - block_w) / 2
+    block_y = 12.0
+
+    total_h = int(block_h + 24)
     img = Image.new("RGBA", (canvas_w, total_h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    curr_y = 12
+    # Soft drop shadow behind the card
+    draw.rounded_rectangle(
+        [block_x, block_y + 4, block_x + block_w, block_y + block_h + 4],
+        radius=corner_radius,
+        fill=(0, 0, 0, 110),
+    )
+    # Solid white background card — one continuous block, no breaks between lines
+    draw.rounded_rectangle(
+        [block_x, block_y, block_x + block_w, block_y + block_h],
+        radius=corner_radius,
+        fill=(255, 255, 255, 255),
+    )
+
+    # 5. Draw each line centered inside the card
+    curr_y = block_y + padding_y
     for m in line_metrics:
-        pw = m["pill_w"]
-        ph = m["pill_h"]
-        px = (canvas_w - pw) / 2
-
-        # 1. Soft drop shadow (dark translucent pill underneath)
-        shadow_rect = [px, curr_y + 4, px + pw, curr_y + ph + 4]
-        draw.rounded_rectangle(shadow_rect, radius=corner_radius, fill=(0, 0, 0, 110))
-
-        # 2. Solid white pill background wrapping this specific line tightly
-        pill_rect = [px, curr_y, px + pw, curr_y + ph]
-        draw.rounded_rectangle(pill_rect, radius=corner_radius, fill=(255, 255, 255, 255))
-
-        # 3. Draw text and full-color emojis inside the pill
-        tx = px + padding_x
+        tx = block_x + padding_x + (content_w - m["line_w"]) / 2
         for t in m["tokens"]:
             if t["type"] in ("text", "space"):
-                ty = curr_y + (ph - t["h"]) / 2 - 2
+                ty = curr_y + (line_h - t["h"]) / 2 - 2
                 draw.text((tx, ty), t["val"], font=font, fill=(12, 12, 12, 255))
                 tx += t["w"]
             elif t["type"] == "emoji":
                 emoji_img = get_emoji_image(t["val"], size=emoji_size)
-                ey = int(curr_y + (ph - emoji_size) / 2)
+                ey = int(curr_y + (line_h - emoji_size) / 2)
                 img.alpha_composite(emoji_img, dest=(int(tx), ey))
                 tx += t["w"]
-
-        curr_y += ph + line_gap
+        curr_y += line_h + line_gap
 
     Path(output_png_path).parent.mkdir(parents=True, exist_ok=True)
     img.save(output_png_path, "PNG")
