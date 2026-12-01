@@ -230,6 +230,153 @@ class FFmpegRenderWorker:
         except Exception:
             return False
 
+    def _probe_duration(self, media_file: str) -> float:
+        """Real duration (seconds) of a media file, or 0.0 when it cannot be read."""
+        try:
+            res = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                 "-of", "default=noprint_wrappers=1:nokey=1", str(media_file)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20,
+            )
+            if res.returncode == 0:
+                return max(0.0, float(res.stdout.decode().strip() or 0.0))
+        except Exception:
+            pass
+        return 0.0
+
+    def _segment_part_paths(self, start_file: str) -> list:
+        """
+        Ordered capture segment files starting at `start_file` and walking the
+        numbered sequence (…_seg_000.mp4, …_seg_001.mp4, …). The segmenter writes
+        contiguous chunks, so the following file continues exactly where the
+        previous one stopped.
+        """
+        path = Path(start_file)
+        match = re.search(r"^(.*_seg_)(\d+)(\.[A-Za-z0-9]+)$", path.name)
+        if not match:
+            return [start_file]
+        prefix, num, ext, width = match.group(1), int(match.group(2)), match.group(3), len(match.group(2))
+        files = [start_file]
+        n = num + 1
+        while len(files) < 12:
+            nxt = path.parent / f"{prefix}{n:0{width}d}{ext}"
+            if not nxt.exists():
+                break
+            files.append(str(nxt))
+            n += 1
+        return files
+
+    def _resolve_render_parts(self, segment: Segment, start_sec: float, duration_sec: float) -> tuple:
+        """
+        Split a clip window into (file_path, part_start, part_duration) parts,
+        spilling into the following contiguous capture segments when a moment
+        runs past its own segment's end.
+
+        Returns (parts, complete) where `complete` is False when the remaining
+        footage has not been captured yet (caller may defer and retry).
+        """
+        parts: list = []
+        remaining = max(0.0, float(duration_sec))
+        cur_start = max(0.0, float(start_sec))
+
+        files = [f for f in self._segment_part_paths(segment.file_path) if Path(f).exists()]
+        if not files:
+            return [], False
+
+        for idx, fpath in enumerate(files):
+            if remaining <= 0.05:
+                break
+            seg_dur = float(segment.duration_seconds or 0.0) if idx == 0 else 0.0
+            if seg_dur <= 0.0:
+                seg_dur = self._probe_duration(fpath)
+            if seg_dur <= 0.0:
+                # Still being written (fragmented MP4 is readable, length unknown):
+                # request what we need and let FFmpeg cap it at the bytes on disk.
+                seg_dur = cur_start + remaining
+            avail = seg_dur - cur_start
+            if avail <= 0.05:
+                cur_start = 0.0
+                continue
+            take = min(remaining, avail)
+            parts.append((fpath, cur_start, take))
+            remaining -= take
+            cur_start = 0.0
+
+        return parts, remaining <= 0.5
+
+    def _concat_videos(self, part_files: list, output_file: str) -> bool:
+        """Concatenate identically-encoded clip parts into a single MP4."""
+        if not part_files:
+            return False
+        list_file = self.output_dir / f"concat_{os.getpid()}_{int(datetime.now(timezone.utc).timestamp()*1000)}.txt"
+        try:
+            with open(list_file, "w", encoding="utf-8") as fh:
+                for p in part_files:
+                    fh.write(f"file '{Path(p).as_posix()}'\n")
+            cmd = [
+                "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
+                "-c", "copy", "-movflags", "+faststart", output_file,
+            ]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+            if res.returncode == 0 and Path(output_file).exists() and Path(output_file).stat().st_size > 50000:
+                return True
+            # Fallback: re-encode when a straight stream copy is rejected.
+            cmd = [
+                "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
+                "-c:v", "libx264", "-preset", "veryfast", "-b:v", settings.RENDER_BITRATE,
+                "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", output_file,
+            ]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
+            return res.returncode == 0 and Path(output_file).exists() and Path(output_file).stat().st_size > 50000
+        except Exception:
+            return False
+        finally:
+            if list_file.exists():
+                try:
+                    list_file.unlink()
+                except Exception:
+                    pass
+
+    def _render_parts_to_file(
+        self,
+        parts: list,
+        output_file: str,
+        headline_text: str,
+        layout: str,
+        tag: str,
+    ) -> bool:
+        """
+        Render one or more contiguous parts with the same layout/headline and
+        stitch them into a single MP4 when more than one part is needed.
+        """
+        if not parts:
+            return False
+        if len(parts) == 1:
+            fp, ps, pd = parts[0]
+            return self.render_clip(
+                input_file=fp, start_sec=ps, duration_sec=pd,
+                output_file=output_file, headline_text=headline_text, layout=layout,
+            )
+
+        part_files: list = []
+        try:
+            for i, (fp, ps, pd) in enumerate(parts):
+                part_out = str(self.output_dir / f"span_{tag}_part{i}.mp4")
+                if not self.render_clip(
+                    input_file=fp, start_sec=ps, duration_sec=pd,
+                    output_file=part_out, headline_text=headline_text, layout=layout,
+                ):
+                    return False
+                part_files.append(part_out)
+            return self._concat_videos(part_files, output_file)
+        finally:
+            for p in part_files:
+                if Path(p).exists():
+                    try:
+                        Path(p).unlink()
+                    except Exception:
+                        pass
+
     def render_clip(
         self,
         input_file: str,
@@ -326,11 +473,17 @@ class FFmpegRenderWorker:
             thumb_path = str(self.output_dir / thumb_filename)
 
             start_sec = max(0.0, candidate.start_second)
-            duration_sec = candidate.duration_seconds
-            if duration_sec < 30.0 and segment.duration_seconds >= 30.0:
-                duration_sec = 35.0
-            if start_sec + duration_sec > segment.duration_seconds:
-                duration_sec = max(10.0, segment.duration_seconds - start_sec)
+            duration_sec = float(candidate.duration_seconds or 0.0)
+            # Enforce the duration policy (also for any legacy candidates).
+            if duration_sec < settings.MIN_CLIP_SECONDS:
+                duration_sec = settings.MIN_CLIP_SECONDS
+            duration_sec = min(duration_sec, settings.MAX_CLIP_SECONDS)
+
+            # A moment that runs to the end of its capture segment continues into
+            # the next contiguous segment so the sentence is never cut mid-way.
+            parts, _complete = self._resolve_render_parts(segment, start_sec, duration_sec)
+            if not parts:
+                parts = [(segment.file_path, start_sec, duration_sec)]
 
             meta = candidate.safety_flags if isinstance(candidate.safety_flags, dict) else {}
             headline = (meta.get("headline") or candidate.hook_summary or "").strip().upper()
@@ -341,17 +494,22 @@ class FFmpegRenderWorker:
             caption = re.sub(r'\bSTREAMER\b', clean_upper, caption, flags=re.IGNORECASE)
             caption = re.sub(r'\bstreamer\b', clean_name, caption, flags=re.IGNORECASE)
 
-            rendered = self.render_clip(
-                input_file=segment.file_path,
-                start_sec=start_sec,
-                duration_sec=duration_sec,
+            rendered = self._render_parts_to_file(
+                parts=parts,
                 output_file=clip_path,
                 headline_text=headline,
                 layout=layout,
+                tag=f"cand{candidate.id}_{int(datetime.now(timezone.utc).timestamp())}",
             )
 
             if not rendered or not Path(clip_path).exists() or Path(clip_path).stat().st_size < 50000:
                 return None
+
+            # Trust the encoder's real duration (a stitched clip may be a little
+            # shorter when the continuation segment is still being written).
+            probed = self._probe_duration(clip_path)
+            if probed > 0.0:
+                duration_sec = round(probed, 1)
 
             self.generate_thumbnail(
                 video_file=clip_path,
@@ -459,16 +617,24 @@ class FFmpegRenderWorker:
             duration_sec = clip.duration_seconds
 
             if raw_seg_exists and candidate:
-                start_sec = max(0.0, candidate.start_second - 3.0)
-                duration_sec = candidate.duration_seconds + (candidate.start_second - start_sec)
-                rendered = self.render_clip(
-                    input_file=segment.file_path,
-                    start_sec=start_sec,
-                    duration_sec=duration_sec,
+                start_sec = max(0.0, candidate.start_second)
+                duration_sec = min(
+                    settings.MAX_CLIP_SECONDS,
+                    max(settings.MIN_CLIP_SECONDS, float(candidate.duration_seconds or 0.0)),
+                )
+                parts, _complete = self._resolve_render_parts(segment, start_sec, duration_sec)
+                if not parts:
+                    parts = [(segment.file_path, start_sec, duration_sec)]
+                rendered = self._render_parts_to_file(
+                    parts=parts,
                     output_file=new_clip_path,
                     headline_text=new_headline,
                     layout=layout,
+                    tag=f"re{cand_id_tag}_{ts}",
                 )
+                probed = self._probe_duration(new_clip_path)
+                if probed > 0.0:
+                    duration_sec = round(probed, 1)
             elif old_clip_exists and layout_changed:
                 # No raw source available: re-frame straight from the rendered clip.
                 rendered = self.render_clip(
@@ -502,6 +668,7 @@ class FFmpegRenderWorker:
             clip.title = new_headline
             clip.portrait_video_path = new_clip_path
             clip.thumbnail_path = new_thumb_path
+            clip.duration_seconds = duration_sec
             clip.file_size_bytes = Path(new_clip_path).stat().st_size
             clip.clip_layout = layout
             await db.commit()

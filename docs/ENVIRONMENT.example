@@ -27,6 +27,14 @@ R2_HARD_LIMIT_BYTES=10737418240
 SCRATCH_LIMIT_BYTES=21474836480
 MEDIA_TTL_HOURS=24
 SEGMENT_SECONDS=600
+# Clip duration policy (seconds): every rendered clip lands inside [MIN, MAX];
+# the scorer aims for PREFERRED_MAX so clips stay tight (30-120s, ideal ~90s).
+MIN_CLIP_SECONDS=30
+PREFERRED_MAX_CLIP_SECONDS=90
+MAX_CLIP_SECONDS=120
+# How far a clip may continue into the next capture segment so a sentence that
+# runs to a segment edge is not cut off mid-way.
+SEGMENT_CONTINUATION_SECONDS=20
 MAX_CONCURRENT_STREAMS=3
 AUTO_POST_ENABLED=false
 ZERNIO_API_KEY=

@@ -24,6 +24,42 @@ from packages.shared.schemas import HighlightCandidateScoring, GroqScoringPayloa
 logger = logging.getLogger(__name__)
 
 
+def _utterance_spans(utterances: List[Dict[str, Any]]) -> List[Tuple[float, float, str]]:
+    """Normalise raw Deepgram utterances into sorted (start, end, text) spans."""
+    spans: List[Tuple[float, float, str]] = []
+    for u in utterances or []:
+        if not isinstance(u, dict) or not str(u.get("text", "")).strip():
+            continue
+        try:
+            us = max(0.0, float(u.get("start", 0.0)))
+            ue = float(u.get("end", us))
+        except (TypeError, ValueError):
+            continue
+        if ue > us:
+            spans.append((us, ue, str(u["text"])))
+    spans.sort(key=lambda span: span[0])
+    return spans
+
+
+def _snap_start_backward(spans: List[Tuple[float, float, str]], t: float) -> float:
+    """Move a start time back to the beginning of the sentence that contains it."""
+    chosen = spans[0][0]
+    for us, _ue, _txt in spans:
+        if us <= t:
+            chosen = us
+        else:
+            break
+    return chosen
+
+
+def _snap_end_forward(spans: List[Tuple[float, float, str]], t: float) -> float:
+    """Move an end time forward to the end of the sentence that contains it."""
+    for _us, ue, _txt in spans:
+        if ue >= t:
+            return ue
+    return spans[-1][1]
+
+
 def find_utterance_bounds(
     utterances: List[Dict[str, Any]],
     evidence_quote: str,
@@ -33,46 +69,80 @@ def find_utterance_bounds(
 ) -> Tuple[float, float]:
     """
     Locates the spoken quote in Deepgram utterances to anchor ground-truth timestamps.
-    Respects the full natural story duration provided by the AI, ensuring the resolution
-    is never prematurely truncated before the payoff or punchline.
+
+    Guarantees two things the raw AI timestamps do not:
+      1. The clip never starts or ends in the middle of a spoken sentence — both
+         edges are snapped to whole-utterance boundaries.
+      2. The clip stays inside the duration policy [MIN_CLIP_SECONDS,
+         MAX_CLIP_SECONDS]. When a moment runs right up to the end of the
+         capture segment, the window is allowed to continue past the segment
+         boundary (the renderer stitches the next contiguous segment) so the
+         sentence/thought is not cut off mid-way.
     """
-    s = max(0.0, fallback_start)
-    e = min(segment_duration, fallback_end)
+    min_sec = float(settings.MIN_CLIP_SECONDS)
+    max_sec = float(settings.MAX_CLIP_SECONDS)
+    continuation = float(settings.SEGMENT_CONTINUATION_SECONDS)
 
-    if not utterances or not evidence_quote:
-        if (e - s) < 30.0 and segment_duration >= 30.0:
-            e = min(segment_duration, s + 35.0)
-        return round(s, 1), round(e, 1)
+    seg_dur = max(0.0, float(segment_duration))
+    hard_limit = seg_dur + continuation
 
-    quote_clean = evidence_quote.lower().strip()
-    quote_words = [w for w in quote_clean.split() if len(w) > 3]
+    spans = _utterance_spans(utterances)
 
-    best_match_start = None
-    best_match_end = None
-    max_overlap = 0
+    s = max(0.0, float(fallback_start))
+    e = max(s, float(fallback_end))
 
-    for u in utterances:
-        u_text = str(u.get("text", "")).lower()
-        overlap = sum(1 for w in quote_words if w in u_text)
-        if overlap > max_overlap:
-            max_overlap = overlap
-            best_match_start = float(u.get("start", fallback_start))
-            best_match_end = float(u.get("end", fallback_end))
+    # 1) Anchor to the evidence quote so timestamps follow the actual speech.
+    best_start = best_end = None
+    if spans and evidence_quote:
+        quote_words = [w for w in evidence_quote.lower().split() if len(w) > 3]
+        max_overlap = 0
+        for us, ue, text in spans:
+            overlap = sum(1 for w in quote_words if w in text.lower())
+            if overlap > max_overlap:
+                max_overlap = overlap
+                best_start, best_end = us, ue
+        if max_overlap < 1:
+            best_start = best_end = None
 
-    if best_match_start is not None and max_overlap >= 1:
-        # Include buildup: start slightly before the action/quote
-        s = max(0.0, min(fallback_start, best_match_start - 10.0))
-        # Complete story resolution: NEVER cut off before fallback_end or at least 15s after quote
-        e = min(segment_duration, max(fallback_end, best_match_end + 15.0))
-    else:
-        s = max(0.0, fallback_start)
-        e = min(segment_duration, fallback_end)
+    if best_start is not None:
+        # Include a little buildup before the quote and resolution after it.
+        s = max(0.0, min(s, best_start - 10.0))
+        e = max(e, best_end + 15.0)
 
-    # If duration is too short (< 30s), expand naturally
-    if (e - s) < 30.0 and segment_duration >= 30.0:
-        pad = 30.0 - (e - s)
-        s = max(0.0, s - pad * 0.4)
-        e = min(segment_duration, e + pad * 0.6)
+    # 2) Snap both edges to whole sentences so nothing is cut mid-sentence.
+    if spans:
+        s = max(0.0, min(s, _snap_start_backward(spans, s)))
+        e = _snap_end_forward(spans, e)
+
+    # 3) If the moment runs to the very end of the segment, let it continue into
+    #    the next contiguous segment so the final sentence can finish.
+    if spans and e >= seg_dur - 0.75 and hard_limit > e:
+        e = hard_limit
+
+    # Without utterance evidence there is no basis to spill into the next
+    # segment, so cap at the segment boundary in that case.
+    limit = hard_limit if spans else seg_dur
+    e = min(e, limit)
+
+    # 4) Enforce the duration policy. Extend backwards first so the payoff is
+    #    preserved, then trim any excess tail back to a whole-sentence boundary.
+    if e - s < min_sec:
+        s = max(0.0, e - min_sec)
+        if e - s < min_sec:
+            e = min(limit, s + min_sec)
+
+    if e - s > max_sec:
+        trimmed = None
+        for _us, ue, _txt in spans:
+            if s < ue <= s + max_sec:
+                trimmed = ue
+        if trimmed is not None and (trimmed - s) >= min_sec:
+            e = trimmed
+        else:
+            e = s + max_sec
+
+    if e <= s:
+        e = min(limit, s + min_sec)
 
     return round(s, 1), round(e, 1)
 
@@ -230,14 +300,19 @@ HEADLINE ON-SCREEN RULES:
   * "STOP CHASING PEOPLE WHO DON'T CHOOSE YOU"
   * "SHE SAID WHAT?! 😳"
 
-CAPTION RULES:
-- Write one short, natural, everyday-language caption (one sentence) that fits a TikTok post.
-- No hashtags. No "Post 1:" prefixes. Just the line.
+CAPTION RULES (this is the text a TikTok viewer reads — it must SELL the clip):
+- Write 2 to 4 full sentences (roughly 180 to 420 characters). Never a single short line.
+- Sentence 1: a scroll-stopping hook that names the exact situation in a curious, conversational way. Use "{clean_name}" naturally; never the word "streamer".
+- Middle sentence(s): give real CONTEXT — who said what, the setup, what is at stake, and why it is funny / shocking / relatable — so someone who never watched the stream instantly understands the moment.
+- Final sentence: a light nudge that makes them want to press play (e.g. "Wait for the end 😭", "Who else can relate?", "Tell me I'm wrong.").
+- Write in the natural everyday voice the audience speaks; light Pidgin or slang is fine when it fits the moment.
+- Tease the moment — never spoil the exact punchline or the ending.
+- No hashtags. No "Post 1:" prefixes. Plain text, at most 1-2 emojis, no line breaks.
 {banned_section}
 CRITICAL TIMING & STORY RESOLUTION RULES (MANDATORY):
-- A clip must cover the entire moment until it naturally concludes.
-- Typically 25 to 75 seconds (up to 90 seconds if the full story needs it).
-- NEVER end in the middle of a sentence, a thought, or a reaction.
+- A clip must cover the entire moment from its setup through to its natural conclusion.
+- Aim for 45 to 90 seconds so the full story lands. NEVER shorter than 30 seconds and NEVER longer than 120 seconds.
+- NEVER end in the middle of a sentence, a thought, or a reaction — always stop on a natural beat after the payoff.
 - Always capture the full setup + the peak + the payoff / punchline / outcome.
 - "start_second" and "end_second" must match the transcript timestamps.
 - "duration_seconds" must equal end_second - start_second.
@@ -249,7 +324,7 @@ JSON SCHEMA:
     {{
       "hook_summary": "Catchy 4-7 word internal note",
       "headline": "THE TRUTH ABOUT LONG DISTANCE ❤️",
-      "caption": "{clean_name} really said what everyone was thinking there.",
+      "caption": "{clean_name} just explained why so many people pull away right when things start getting real. What began as a joke about dating apps turned into a full lesson on self-worth that hit way too close to home. Wait for the part where the whole chat goes silent — who else needed to hear this today?",
       "start_second": 185.0,
       "end_second": 225.0,
       "duration_seconds": 40.0,

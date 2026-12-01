@@ -92,6 +92,16 @@ class Settings(BaseSettings):
     AUTO_POST_ENABLED: bool = False  # Review-before-post default
     VIRAL_SCORE_THRESHOLD: float = 75.0  # Quality threshold: only genuinely funny, insightful, or emotional moments are saved (0-100)
 
+    # Clip duration policy (seconds). Every rendered clip must fall inside
+    # [MIN, MAX]; the scorer is steered toward PREFERRED_MAX so clips are tight.
+    MIN_CLIP_SECONDS: float = 30.0
+    PREFERRED_MAX_CLIP_SECONDS: float = 90.0
+    MAX_CLIP_SECONDS: float = 120.0
+    # When a moment runs right up to the end of a capture segment, the clip may
+    # continue this many seconds into the next contiguous segment so the
+    # sentence/thought can finish instead of being cut off mid-sentence.
+    SEGMENT_CONTINUATION_SECONDS: float = 20.0
+
     # Social Publishing (Zernio)
     ZERNIO_API_KEY: str = ""
     ZERNIO_BASE_URL: str = "https://api.zernio.com/v1"
