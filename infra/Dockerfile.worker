@@ -1,4 +1,7 @@
-FROM python:3.12-slim-bookworm
+# Debian trixie ships ffmpeg >= 6.1, which can demux HEVC (H.265) inside FLV.
+# TikTok serves HEVC-in-FLV for live streams; bookworm's ffmpeg 5.1 cannot read
+# it ("Video codec (c) is not implemented") which produced zero capture segments.
+FROM python:3.12-slim-trixie
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
