@@ -3,7 +3,9 @@ Capture Worker: Streamlink livestream ingest and FFmpeg segmentation.
 Includes restart safety, scratch disk quota enforcement, and offline detection.
 """
 import asyncio
+import logging
 import os
+import signal
 import subprocess
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -17,6 +19,8 @@ from packages.shared.models import Streamer, StreamSession, Segment, UsageRecord
 from packages.shared.enums import StreamerStatus, SessionStatus, SegmentStatus, MetricType, PlatformType
 from packages.shared.platforms import check_streamer_live
 from packages.shared.storage import storage_manager
+
+logger = logging.getLogger(__name__)
 
 
 def build_streamlink_args(
@@ -120,13 +124,18 @@ class CaptureWorker:
         # Prune dead/finished capture processes
         dead_ids = [sid for sid, proc in self.active_processes.items() if proc.poll() is not None]
         for sid in dead_ids:
-            del self.active_processes[sid]
+            proc = self.active_processes.pop(sid)
+            self._terminate_process(proc)
             self.active_cookies.pop(sid, None)
+            logger.warning(f"Capture pipeline for streamer {sid} exited; will restart on next poll")
 
         # Check scratch disk backpressure
         scratch_used, scratch_limit = storage_manager.get_scratch_usage()
         if scratch_used >= scratch_limit:
             # Scratch disk full, pause new captures
+            logger.warning(
+                f"Scratch disk backpressure: {scratch_used} >= {scratch_limit}; pausing new captures"
+            )
             return
 
         async with AsyncSessionLocal() as db:
@@ -163,7 +172,7 @@ class CaptureWorker:
                         await self.stop_capture_session(db, streamer)
 
                 except Exception as e:
-                    pass
+                    logger.error(f"Capture cycle failed for streamer {streamer.id}: {e}")
 
             await self.scan_completed_segments(db)
             await db.commit()
@@ -191,25 +200,81 @@ class CaptureWorker:
         platform: str = "",
         segment_duration: Optional[int] = None,
         cookie: Optional[str] = None,
+        start_number: int = 0,
     ) -> Optional[subprocess.Popen]:
         """
         Pipes Streamlink into FFmpeg to segment live video into clean chunks.
         Uses fragmented MP4 movflags so every chunk has instant metadata.
+
+        `start_number` continues the segment numbering after a capture restart.
+        Without it ffmpeg would reuse sess_<id>_seg_000.mp4, overwriting files
+        whose DB rows already exist, so the newly recorded content was never
+        ingested and clip generation silently stalled.
         """
         seg_pattern = str(self.scratch_dir / f"sess_{session_id}_seg_%03d.mp4")
         sl = build_streamlink_args(platform, channel_url, capture=True, cookie=cookie)
         duration = segment_duration or self.segment_duration_for_platform(platform)
-        cmd = f"{sl} | ffmpeg -y -i pipe:0 -c copy -f segment -segment_time {duration} -reset_timestamps 1 -segment_format_options movflags=frag_keyframe+empty_moov {seg_pattern}"
+        cmd = (
+            f"{sl} | ffmpeg -y -i pipe:0 -c copy -f segment "
+            f"-segment_time {duration} -segment_start_number {max(0, int(start_number))} "
+            f"-reset_timestamps 1 -segment_format_options movflags=frag_keyframe+empty_moov {seg_pattern}"
+        )
         try:
             proc = subprocess.Popen(
                 cmd,
                 shell=True,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
+                stderr=subprocess.DEVNULL,
+                # Own process group so the whole streamlink|ffmpeg pipeline can
+                # be killed together; terminate() alone leaves the grandchildren
+                # (streamlink, ffmpeg) running as orphans.
+                start_new_session=True,
             )
             return proc
-        except Exception:
+        except Exception as e:
+            logger.error(f"Failed to spawn capture for session {session_id}: {e}")
             return None
+
+    def _terminate_process(self, proc: Optional[subprocess.Popen]) -> None:
+        """Kill a capture pipeline (the full process group), never leaving orphans."""
+        if proc is None:
+            return
+        try:
+            if proc.poll() is not None:
+                return
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            try:
+                proc.wait(timeout=8)
+            except Exception:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except Exception:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
+    async def _next_segment_number(self, db: AsyncSession, session_id: int) -> int:
+        """
+        Highest segment number already used for a session, plus one.
+
+        Uses both the files on disk and the DB rows so numbering stays monotonic
+        even after old capture files have been swept from scratch disk.
+        """
+        highest = -1
+        for f in self.scratch_dir.glob(f"sess_{session_id}_seg_*.mp4"):
+            try:
+                highest = max(highest, int(f.stem.rsplit("_", 1)[1]))
+            except (ValueError, IndexError):
+                continue
+        rows = (await db.execute(
+            select(Segment.file_path).where(Segment.session_id == session_id)
+        )).scalars().all()
+        for fp in rows:
+            try:
+                highest = max(highest, int(Path(fp).stem.rsplit("_", 1)[1]))
+            except (ValueError, IndexError):
+                continue
+        return highest + 1
 
     async def scan_completed_segments(self, db: AsyncSession) -> None:
         """
@@ -269,8 +334,9 @@ class CaptureWorker:
                     existing = (await db.execute(select(Segment).where(Segment.file_path == file_str))).scalar_one_or_none()
                     if not existing:
                         await self.register_recorded_segment(db, sess_id, file_str, float(segment_duration))
-            except Exception:
-                pass
+                        logger.info(f"Registered segment for session {sess_id}: {Path(file_str).name}")
+            except Exception as e:
+                logger.error(f"Failed to scan segment {file_str}: {e}")
 
     async def start_capture_session(self, db: AsyncSession, streamer: Streamer, cookie: Optional[str] = None) -> StreamSession:
         """Create new stream session and initiate capture."""
@@ -293,17 +359,23 @@ class CaptureWorker:
             await db.flush()
 
         segment_duration = self.segment_duration_for_platform(streamer.platform)
+        start_number = await self._next_segment_number(db, session.id)
         proc = self._spawn_segmented_capture(
             streamer.channel_url,
             session.id,
             streamer.platform,
             segment_duration=segment_duration,
             cookie=cookie,
+            start_number=start_number,
         )
         if proc:
             self.active_processes[streamer.id] = proc
             if cookie:
                 self.active_cookies[streamer.id] = cookie
+            logger.info(
+                f"Capture started for streamer {streamer.id} (session {session.id}), "
+                f"continuing at segment {start_number}"
+            )
 
         db.add(AuditEvent(
             actor="capture_worker",
@@ -328,15 +400,7 @@ class CaptureWorker:
 
         # Terminate any running capture process for this streamer
         if streamer.id in self.active_processes:
-            proc = self.active_processes.pop(streamer.id)
-            try:
-                proc.terminate()
-                proc.wait(timeout=5)
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
+            self._terminate_process(self.active_processes.pop(streamer.id))
         # Release the capture account so it can serve another streamer.
         self.active_cookies.pop(streamer.id, None)
 
