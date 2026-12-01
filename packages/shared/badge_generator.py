@@ -18,8 +18,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 logger = logging.getLogger("badge_generator")
 
-# Headlines are burned on screen, so they must stay short and scannable.
-MAX_HEADLINE_CHARS = 180
+# Headlines are burned on screen; allow rich 150-200 char contextual headlines.
+MAX_HEADLINE_CHARS = 220
 
 # Common emoji regex and Unicode ranges
 EMOJI_PATTERN = re.compile(
@@ -72,12 +72,16 @@ def clamp_headline(headline: str, max_chars: int = MAX_HEADLINE_CHARS) -> str:
     return trimmed or text[:max_chars]
 
 
-def format_balanced_headline_lines(headline: str, max_chars_per_line: int = 24) -> List[str]:
-    """Break long headlines into 1-3 balanced lines hugging words naturally."""
+def format_balanced_headline_lines(
+    headline: str,
+    max_chars_per_line: int = 38,
+    max_lines: int = 6,
+) -> List[str]:
+    """Break headlines into balanced lines hugging words naturally without dropping text."""
     clean = headline.strip()
     if "\n" in clean:
         lines = [l.strip() for l in clean.split("\n") if l.strip()]
-        return lines[:3]
+        return lines[:max_lines]
 
     words = clean.split()
     if not words:
@@ -99,7 +103,17 @@ def format_balanced_headline_lines(headline: str, max_chars_per_line: int = 24) 
     if curr:
         lines.append(" ".join(curr))
 
-    return lines[:3]
+    return lines[:max_lines]
+
+
+def _pick_badge_typography(headline: str, requested_font_size: int) -> Tuple[int, int, int]:
+    """Choose (font_size, max_chars_per_line, max_lines) so 150-200+ char headlines fit cleanly."""
+    length = len(headline)
+    if length <= 80:
+        return min(requested_font_size, 44), 28, 4
+    if length <= 145:
+        return min(requested_font_size, 38), 36, 5
+    return min(requested_font_size, 33), 44, 6
 
 
 def generate_headline_badge_png(
@@ -120,27 +134,33 @@ def generate_headline_badge_png(
     # 0. Keep the burned headline within the hard character cap
     headline = clamp_headline(headline)
 
-    # 1. Select best bold font available
-    font = None
-    font_candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "C:/Windows/Fonts/arialbd.ttf",
-        "C:/Windows/Fonts/seguiemj.ttf",
-    ]
-    for fc in font_candidates:
-        if os.path.exists(fc):
-            try:
-                font = ImageFont.truetype(fc, font_size)
-                break
-            except Exception:
-                pass
-    if not font:
-        font = ImageFont.load_default()
+    # 1. Pick typography & wrapping suited to the headline length
+    active_font_size, max_chars_per_line, max_lines = _pick_badge_typography(headline, font_size)
+
+    def _load_font(sz: int) -> ImageFont.FreeTypeFont:
+        font_candidates = [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            "C:/Windows/Fonts/arialbd.ttf",
+            "C:/Windows/Fonts/seguiemj.ttf",
+        ]
+        for fc in font_candidates:
+            if os.path.exists(fc):
+                try:
+                    return ImageFont.truetype(fc, sz)
+                except Exception:
+                    pass
+        return ImageFont.load_default()
+
+    font = _load_font(active_font_size)
 
     # 2. Split into balanced lines
-    lines = format_balanced_headline_lines(headline, max_chars_per_line=24)
-    emoji_size = int(font_size * 1.08)
+    lines = format_balanced_headline_lines(
+        headline,
+        max_chars_per_line=max_chars_per_line,
+        max_lines=max_lines,
+    )
+    emoji_size = int(active_font_size * 1.08)
 
     # 3. Parse tokens and measure metrics per line
     line_metrics: List[Dict[str, Any]] = []
@@ -165,7 +185,7 @@ def generate_headline_badge_png(
 
         # Calculate line width and height
         line_w = 0
-        max_h = font_size
+        max_h = active_font_size
         for t in tokens:
             if t["type"] == "text":
                 bbox = font.getbbox(t["val"])

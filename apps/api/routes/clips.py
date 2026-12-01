@@ -258,7 +258,8 @@ async def stream_clip_video(
             return FileResponse(
                 path=str(local_path),
                 media_type="video/mp4",
-                content_disposition_type="inline"
+                content_disposition_type="inline",
+                headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
             )
 
     # 2. Check fallback in settings.SCRATCH_DIR / "clips"
@@ -269,7 +270,8 @@ async def stream_clip_video(
             return FileResponse(
                 path=str(matching_files[0]),
                 media_type="video/mp4",
-                content_disposition_type="inline"
+                content_disposition_type="inline",
+                headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
             )
 
     # 3. If local file not found, redirect to fresh presigned R2 URL
@@ -299,13 +301,23 @@ async def stream_clip_thumbnail(
     if clip.thumbnail_path:
         local_path = Path(clip.thumbnail_path)
         if local_path.exists():
-            return FileResponse(path=str(local_path), media_type="image/jpeg", content_disposition_type="inline")
+            return FileResponse(
+                path=str(local_path),
+                media_type="image/jpeg",
+                content_disposition_type="inline",
+                headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+            )
 
     scratch_clips_dir = Path(settings.SCRATCH_DIR) / "clips"
     if clip.candidate_id:
         matching_files = sorted(list(scratch_clips_dir.glob(f"thumb_cand_{clip.candidate_id}_*.jpg")), reverse=True)
         if matching_files and matching_files[0].exists():
-            return FileResponse(path=str(matching_files[0]), media_type="image/jpeg", content_disposition_type="inline")
+            return FileResponse(
+                path=str(matching_files[0]),
+                media_type="image/jpeg",
+                content_disposition_type="inline",
+                headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+            )
 
     if clip.r2_thumbnail_key:
         try:
@@ -333,7 +345,7 @@ async def clip_layout_preview_frame(clip_id: int, layout: str):
         path=str(path),
         media_type="image/jpeg",
         content_disposition_type="inline",
-        headers={"Cache-Control": "public, max-age=3600"},
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
     )
 
 
@@ -348,7 +360,7 @@ async def clip_layout_preview_clip(clip_id: int, layout: str):
         path=str(path),
         media_type="video/mp4",
         content_disposition_type="inline",
-        headers={"Cache-Control": "public, max-age=3600"},
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
     )
 
 

@@ -179,7 +179,10 @@ class TranscriptResponse(BaseModel):
 class HighlightCandidateScoring(BaseModel):
     """Schema expected back from the LLM scoring step."""
     hook_summary: str = Field(..., description="Short catchy hook for the clip, 5-10 words")
-    headline: Optional[str] = Field(default=None, description="Punchy headline banner text for the clip, 4-9 words")
+    headline: Optional[str] = Field(
+        default=None,
+        description="Catchy, story-rich headline banner text (150-200 characters) using the streamer's name and any people mentioned",
+    )
     caption: Optional[str] = Field(default=None, description="Engaging, natural social caption (1 sentence)")
     hashtags: Optional[List[str]] = Field(default_factory=list, description="Unused: hashtags are added manually by the operator")
     facecam_position: Optional[str] = Field(default=None, description="Unused legacy field")

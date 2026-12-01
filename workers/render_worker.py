@@ -21,6 +21,7 @@ their own tags at publish time.
 """
 import os
 import re
+import hashlib
 import asyncio
 import subprocess
 from datetime import datetime, timezone, timedelta
@@ -45,6 +46,9 @@ HEADLINE_PLATE_ALPHA = 0.35
 PREVIEW_W = 540
 PREVIEW_H = 960
 PREVIEW_SECONDS = 4.0
+# Bump whenever the headline badge or layout geometry changes so stale cached
+# previews on scratch disk are automatically bypassed.
+PREVIEW_STYLE_VERSION = "v3"
 
 # Cap concurrent preview renders so a burst of thumbnail requests cannot thrash the CPU.
 _PREVIEW_SEMAPHORE: Optional["asyncio.Semaphore"] = None
@@ -691,15 +695,23 @@ class FFmpegRenderWorker:
         preview_dir.mkdir(parents=True, exist_ok=True)
         return preview_dir
 
-    def _preview_cache_path(self, clip_id: int, layout_key: str, source_path: str, as_still: bool) -> Path:
-        """Cache key includes the source mtime so previews refresh when the source changes."""
+    def _preview_cache_path(
+        self,
+        clip_id: int,
+        layout_key: str,
+        source_path: str,
+        as_still: bool,
+        headline: str = "",
+    ) -> Path:
+        """Cache key includes source mtime, badge style version, and headline hash."""
         try:
             sig = int(Path(source_path).stat().st_mtime)
         except Exception:
             sig = 0
         ext = "jpg" if as_still else "mp4"
         safe_layout = re.sub(r"[^a-z_]", "", (layout_key or "").lower()) or "square"
-        return self._preview_dir() / f"prev_{clip_id}_{safe_layout}_{sig}.{ext}"
+        h_digest = hashlib.sha1((headline or "").encode("utf-8")).hexdigest()[:8]
+        return self._preview_dir() / f"prev_{PREVIEW_STYLE_VERSION}_{clip_id}_{safe_layout}_{sig}_{h_digest}.{ext}"
 
     async def _resolve_preview_context(self, clip_id: int) -> Optional[dict]:
         """Find the best source + a short representative window for a clip preview."""
@@ -822,7 +834,9 @@ class FFmpegRenderWorker:
         if not ctx:
             return None
 
-        cache = self._preview_cache_path(clip_id, layout_key, ctx["source"], as_still=as_still)
+        cache = self._preview_cache_path(
+            clip_id, layout_key, ctx["source"], as_still=as_still, headline=ctx.get("headline", "")
+        )
         min_size = 3000 if as_still else 5000
         if cache.exists() and cache.stat().st_size > min_size:
             return cache

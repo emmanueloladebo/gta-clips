@@ -199,13 +199,17 @@ def build_tiktok_fallback_highlight(
     if not quote:
         return None
 
-    clean_name = streamer_name.strip() or "the hosts"
-    headline = f"A MOMENT FROM {clean_name.upper()}'S LIVE"
-    caption_quote = quote if len(quote) <= 180 else f"{quote[:177].rstrip()}..."
+    clean_name = streamer_name.strip() or "Host"
+    clean_quote = re.sub(r"\s+", " ", quote).strip()
+    snippet = clean_quote[:170].rstrip()
+    if len(clean_quote) > 170 and " " in snippet:
+        snippet = snippet[: snippet.rfind(" ")].rstrip(" ,;:-")
+    headline = f'{clean_name.upper()} ON LIVE: "{snippet.upper()}" 😭'[:200]
+    caption_quote = quote if len(quote) <= 220 else f"{quote[:217].rstrip()}..."
     return HighlightCandidateScoring(
         hook_summary="Automatically selected spoken moment",
         headline=headline,
-        caption=f'"{caption_quote}"',
+        caption=f'"{clean_name}: {caption_quote}"',
         start_second=round(start_second, 1),
         end_second=round(end_second, 1),
         duration_seconds=round(end_second - start_second, 1),
@@ -288,18 +292,15 @@ WHAT MAKES A GREAT MOMENT:
 - It has a clear setup, a peak, and a natural resolution.
 - The spoken words carry the moment; the emotion is real, not manufactured.
 
-HEADLINE ON-SCREEN RULES:
-- A punchy, curiosity-inducing hook of 4 to 9 words in UPPERCASE, with 1-2 fitting emojis at the end.
-- Hard limit: the headline must NEVER exceed 180 characters. Keep it short and scannable — it is burned on screen.
-- It must accurately describe the exact moment in the clip. Never invent anything that was not said.
-- NEVER use the word "STREAMER" or vague filler titles.
-- Good examples:
-  * "NOBODY LISTENS IN RELATIONSHIPS 😭💔"
-  * "THIS IS WHY SHE LEFT HIM 💀"
-  * "THE TRUTH ABOUT LONG DISTANCE ❤️"
-  * "{clean_upper} TELLS THE WILDEST STORY 😭"
-  * "STOP CHASING PEOPLE WHO DON'T CHOOSE YOU"
-  * "SHE SAID WHAT?! 😳"
+HEADLINE ON-SCREEN RULES (CRITICAL — READ CAREFULLY):
+- Length: Write a catchy, story-rich headline that is **150 to 200 characters long** (about 22 to 34 words), in UPPERCASE, ending with 1-2 fitting emojis. Never write a short 4-8 word title.
+- Full Context & Concept: Read the whole transcript for this moment, understand what is really happening, what was said, and why it matters. Give the viewer the full setup and tension in plain, natural words.
+- Include Real Names: ALWAYS use "{clean_upper}" AND the name of any person "{clean_name}" is talking to, another streamer, guest, or anyone mentioned in the clip (e.g. "{clean_upper} TOLD NGOZI THAT...", "{clean_upper} CONFRONTED ANITA ABOUT...").
+- Catchy & Conversational: Make people stop scrolling immediately. No robotic or big-grammar phrasing, no vague filler like "A MOMENT FROM LIVE" or the generic word "STREAMER". Never invent anything that was not said.
+- Good examples (150-200 characters):
+  * "{clean_upper} TOLD NGOZI TO HER FACE WHY HE WOULD NEVER TRUST HER AGAIN AFTER SHE HID THE WHOLE TRUTH FROM THE GROUP CHAT ALL WEEK 😭💀"
+  * "{clean_upper} CONFRONTED ANITA IN FRONT OF EVERYONE ON LIVE AFTER SHE TRIED TO BLAME HIM FOR WHAT HAPPENED AT THE PARTY LAST NIGHT 😳🔥"
+  * "{clean_upper} GOT REAL WITH CHAT ABOUT WHY PEOPLE ALWAYS PULL AWAY RIGHT WHEN THINGS START GETTING SERIOUS IN LONG DISTANCE ❤️😭"
 
 CAPTION RULES (this is the text a TikTok viewer reads — it must SELL the clip):
 - Write 2 to 4 full sentences (roughly 180 to 420 characters). Never a single short line.
@@ -311,9 +312,9 @@ CAPTION RULES (this is the text a TikTok viewer reads — it must SELL the clip)
 - No hashtags. No "Post 1:" prefixes. Plain text, at most 1-2 emojis, no line breaks.
 {banned_section}
 CRITICAL TIMING & STORY RESOLUTION RULES (MANDATORY):
-- A clip must cover the entire moment from its setup through to its natural conclusion.
+- Every clip MUST start at a clean, natural setup stage (the start of the topic, question, or confrontation) and end at a clean, satisfying resolution stage (after the punchline, reaction, or payoff lands).
 - Aim for 45 to 90 seconds so the full story lands. NEVER shorter than 30 seconds and NEVER longer than 120 seconds.
-- NEVER end in the middle of a sentence, a thought, or a reaction — always stop on a natural beat after the payoff.
+- NEVER start in the middle of a thought without context, and NEVER end in the middle of a sentence or reaction — always stop on a natural beat after the payoff.
 - Always capture the full setup + the peak + the payoff / punchline / outcome.
 - "start_second" and "end_second" must match the transcript timestamps.
 - "duration_seconds" must equal end_second - start_second.

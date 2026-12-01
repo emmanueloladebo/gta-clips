@@ -8,7 +8,7 @@ import {
   Trash2,
   LayoutTemplate,
   Eye,
-  Sparkles,
+  Video,
   CheckCheck,
   Inbox,
   ChevronRight,
@@ -256,7 +256,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.2em] text-vice-cyan">
-            <Sparkles className="w-3.5 h-3.5" />
+            <Video className="w-3.5 h-3.5" />
             Studio
           </div>
           <h1 className="mt-1 text-2xl font-black text-white tracking-tight">Clip Review Station</h1>
@@ -438,8 +438,8 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
                         className="w-full h-full object-cover"
                         poster={
                           showDraft
-                            ? api.clipLayoutPreviewFrameUrl(activeClip.id, editLayout)
-                            : `/api/clips/${activeClip.id}/thumbnail`
+                            ? `${api.clipLayoutPreviewFrameUrl(activeClip.id, editLayout)}?v=${refreshNonce}`
+                            : `/api/clips/${activeClip.id}/thumbnail?v=${refreshNonce}`
                         }
                         onLoadedData={() => setVideoLoading(false)}
                         onError={() => {
@@ -448,10 +448,10 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
                         }}
                       >
                         {showDraft ? (
-                          <source src={api.clipLayoutPreviewClipUrl(activeClip.id, editLayout)} type="video/mp4" />
+                          <source src={`${api.clipLayoutPreviewClipUrl(activeClip.id, editLayout)}?v=${refreshNonce}`} type="video/mp4" />
                         ) : (
                           <>
-                            <source src={`/api/clips/${activeClip.id}/stream`} type="video/mp4" />
+                            <source src={`/api/clips/${activeClip.id}/stream?v=${refreshNonce}`} type="video/mp4" />
                             {activeClip.r2_url && <source src={activeClip.r2_url} type="video/mp4" />}
                           </>
                         )}
@@ -477,15 +477,19 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
                     </div>
 
                     <div>
-                      <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Headline <span className="text-slate-600 normal-case">— burned on the clip</span>
-                      </label>
-                      <input
-                        type="text"
+                      <div className="flex items-center justify-between">
+                        <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Headline <span className="text-slate-600 normal-case">— burned on the clip</span>
+                        </label>
+                        <span className="text-[10px] text-slate-600 tabular-nums">{editTitle.length}/220</span>
+                      </div>
+                      <textarea
+                        rows={2}
+                        maxLength={220}
                         value={editTitle}
                         onChange={(e) => setEditTitle(e.target.value)}
-                        placeholder="e.g. THE MOMENT SHE SAID YES 💍"
-                        className="w-full mt-1.5 px-3.5 py-2.5 rounded-xl bg-vice-dark border border-vice-border text-white text-sm font-semibold focus:outline-none focus:border-vice-pink focus:ring-2 focus:ring-vice-pink/20 transition-all"
+                        placeholder="e.g. ITCAP TOLD NGOZI WHY HE WOULD NEVER FORGIVE HER FOR HIDING THE TRUTH..."
+                        className="w-full mt-1.5 px-3.5 py-2.5 rounded-xl bg-vice-dark border border-vice-border text-white text-sm font-semibold leading-snug focus:outline-none focus:border-vice-pink focus:ring-2 focus:ring-vice-pink/20 resize-none transition-all"
                       />
                     </div>
 
