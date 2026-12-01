@@ -317,6 +317,41 @@ async def stream_clip_thumbnail(
     raise HTTPException(status_code=404, detail="Thumbnail not found")
 
 
+@router.api_route("/{clip_id}/layout-preview/{layout}/frame", methods=["GET", "HEAD"])
+async def clip_layout_preview_frame(clip_id: int, layout: str):
+    """
+    Fast still preview (540x960 JPEG) of a clip rendered in a specific layout.
+
+    Powers the Review screen layout cards so the operator can see each framing
+    before committing to a full-quality re-render.
+    """
+    from workers.render_worker import render_worker
+    path = await render_worker.preview_layout_still(clip_id, layout)
+    if not path or not Path(path).exists():
+        raise HTTPException(status_code=404, detail="Layout preview not available")
+    return FileResponse(
+        path=str(path),
+        media_type="image/jpeg",
+        content_disposition_type="inline",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@router.api_route("/{clip_id}/layout-preview/{layout}/clip", methods=["GET", "HEAD"])
+async def clip_layout_preview_clip(clip_id: int, layout: str):
+    """Short, low-resolution preview video of a clip in a specific layout."""
+    from workers.render_worker import render_worker
+    path = await render_worker.preview_layout_clip(clip_id, layout)
+    if not path or not Path(path).exists():
+        raise HTTPException(status_code=404, detail="Layout preview not available")
+    return FileResponse(
+        path=str(path),
+        media_type="video/mp4",
+        content_disposition_type="inline",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
 @router.get("/mock-media/{file_path:path}")
 async def serve_mock_media(file_path: str):
     """Serve mock media files locally when R2 credentials are not set."""

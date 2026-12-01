@@ -7,14 +7,14 @@ export type ClipLayout =
   | 'split_screen'
   | 'auto_speaker';
 
-export const CLIP_LAYOUT_OPTIONS: { value: ClipLayout; label: string }[] = [
-  { value: 'square', label: 'Square Frame — full frame, all co-hosts visible' },
-  { value: 'follow_speaker', label: 'Follow Speaker — portrait crop that follows the speaker' },
-  { value: 'fullscreen_fill', label: 'Full-Screen Fill — zoom-crop to fill the frame' },
-  { value: 'letterbox_blur', label: 'Letterbox + Blur — whole frame over a blurred backdrop' },
-  { value: 'punch_in', label: 'Punch-In Portrait — sharp static center crop' },
-  { value: 'split_screen', label: 'Split Screen — two stacked panels' },
-  { value: 'auto_speaker', label: 'Auto Speaker Switch — cuts between two speakers' },
+export const CLIP_LAYOUT_OPTIONS: { value: ClipLayout; label: string; short: string; desc: string }[] = [
+  { value: 'square', label: 'Square Frame — full frame, all co-hosts visible', short: 'Square Frame', desc: 'Whole frame over a blurred fill — everyone stays visible' },
+  { value: 'follow_speaker', label: 'Follow Speaker — portrait crop that follows the speaker', short: 'Follow Speaker', desc: 'Portrait crop that glides with the speaker' },
+  { value: 'fullscreen_fill', label: 'Full-Screen Fill — zoom-crop to fill the frame', short: 'Full-Screen Fill', desc: 'Zoom-crop so the frame fills 9:16 edge to edge' },
+  { value: 'letterbox_blur', label: 'Letterbox + Blur — whole frame over a blurred backdrop', short: 'Letterbox + Blur', desc: 'Entire frame uncropped over a blurred backdrop' },
+  { value: 'punch_in', label: 'Punch-In Portrait — sharp static center crop', short: 'Punch-In', desc: 'Sharp, static center portrait crop' },
+  { value: 'split_screen', label: 'Split Screen — two stacked panels', short: 'Split Screen', desc: 'Wide frame on top, zoom-crop below' },
+  { value: 'auto_speaker', label: 'Auto Speaker Switch — cuts between two speakers', short: 'Auto Speaker', desc: 'Cuts to whoever is talking, frames both when together' },
 ];
 
 export const clipLayoutLabel = (value?: string): string =>

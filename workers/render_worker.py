@@ -41,6 +41,21 @@ OUTPUT_H = 1920
 HEADLINE_BAND_H = 380
 HEADLINE_PLATE_ALPHA = 0.35
 
+# Fast, low-resolution previews shown in the Review screen before a full render.
+PREVIEW_W = 540
+PREVIEW_H = 960
+PREVIEW_SECONDS = 4.0
+
+# Cap concurrent preview renders so a burst of thumbnail requests cannot thrash the CPU.
+_PREVIEW_SEMAPHORE: Optional["asyncio.Semaphore"] = None
+
+
+def _preview_semaphore() -> "asyncio.Semaphore":
+    global _PREVIEW_SEMAPHORE
+    if _PREVIEW_SEMAPHORE is None:
+        _PREVIEW_SEMAPHORE = asyncio.Semaphore(2)
+    return _PREVIEW_SEMAPHORE
+
 
 def format_headline_card_text(headline: str, max_chars_per_line: int = 26) -> str:
     """Format headline text into 1-3 balanced lines above the video."""
@@ -150,6 +165,36 @@ class FFmpegRenderWorker:
         )
         return chain + self._headline_tail("composed", badge_y)
 
+    def _build_filter_for_layout(
+        self,
+        layout_key: str,
+        input_file: str,
+        start_sec: float,
+        duration_sec: float,
+        badge_y: int,
+    ) -> str:
+        """Build the FFmpeg filter_complex for one layout (shared by render + preview)."""
+        if layout_key == ClipLayout.FOLLOW_SPEAKER.value:
+            crop_filter, _reason = facecam_detector.build_follow_speaker_crop(
+                video_path=input_file, start_sec=start_sec, duration_sec=duration_sec
+            )
+            return self._follow_speaker_filter(crop_filter, badge_y)
+        if layout_key == ClipLayout.AUTO_SPEAKER.value:
+            crop_filter, _reason = facecam_detector.build_auto_speaker_crop(
+                video_path=input_file, start_sec=start_sec, duration_sec=duration_sec
+            )
+            # Hard-cut tracking when it applies, otherwise fall back to a square frame.
+            return self._follow_speaker_filter(crop_filter, badge_y) if crop_filter else self._square_filter(badge_y)
+        if layout_key == ClipLayout.FULLSCREEN_FILL.value:
+            return self._fullscreen_fill_filter(badge_y)
+        if layout_key == ClipLayout.LETTERBOX_BLUR.value:
+            return self._letterbox_blur_filter(badge_y)
+        if layout_key == ClipLayout.PUNCH_IN.value:
+            return self._punch_in_filter(badge_y)
+        if layout_key == ClipLayout.SPLIT_SCREEN.value:
+            return self._split_screen_filter(badge_y)
+        return self._square_filter(badge_y)
+
     def _run_ffmpeg(
         self,
         input_file: str,
@@ -213,32 +258,9 @@ class FFmpegRenderWorker:
 
         try:
             layout_key = (layout or "").lower()
-            if layout_key == ClipLayout.FOLLOW_SPEAKER.value:
-                crop_filter, reason = facecam_detector.build_follow_speaker_crop(
-                    video_path=input_file,
-                    start_sec=start_sec,
-                    duration_sec=duration_sec,
-                )
-                filter_str = self._follow_speaker_filter(crop_filter, badge_y)
-            elif layout_key == ClipLayout.AUTO_SPEAKER.value:
-                crop_filter, reason = facecam_detector.build_auto_speaker_crop(
-                    video_path=input_file,
-                    start_sec=start_sec,
-                    duration_sec=duration_sec,
-                )
-                # Hard-cut tracking when it applies, otherwise fall back to a square frame.
-                filter_str = self._follow_speaker_filter(crop_filter, badge_y) if crop_filter else self._square_filter(badge_y)
-            elif layout_key == ClipLayout.FULLSCREEN_FILL.value:
-                filter_str = self._fullscreen_fill_filter(badge_y)
-            elif layout_key == ClipLayout.LETTERBOX_BLUR.value:
-                filter_str = self._letterbox_blur_filter(badge_y)
-            elif layout_key == ClipLayout.PUNCH_IN.value:
-                filter_str = self._punch_in_filter(badge_y)
-            elif layout_key == ClipLayout.SPLIT_SCREEN.value:
-                filter_str = self._split_screen_filter(badge_y)
-            else:
-                filter_str = self._square_filter(badge_y)
-
+            filter_str = self._build_filter_for_layout(
+                layout_key, input_file, start_sec, duration_sec, badge_y
+            )
             return self._run_ffmpeg(
                 input_file=input_file,
                 start_sec=start_sec,
@@ -491,6 +513,166 @@ class FFmpegRenderWorker:
                 pass
             await db.refresh(clip)
             return clip
+
+    # ------------------------------------------------------------------
+    # Fast layout previews (Review screen): a still frame per layout for the
+    # picker, and a short low-res clip to eyeball before committing a render.
+    # ------------------------------------------------------------------
+
+    def _preview_dir(self) -> Path:
+        preview_dir = Path(settings.SCRATCH_DIR) / "previews"
+        preview_dir.mkdir(parents=True, exist_ok=True)
+        return preview_dir
+
+    def _preview_cache_path(self, clip_id: int, layout_key: str, source_path: str, as_still: bool) -> Path:
+        """Cache key includes the source mtime so previews refresh when the source changes."""
+        try:
+            sig = int(Path(source_path).stat().st_mtime)
+        except Exception:
+            sig = 0
+        ext = "jpg" if as_still else "mp4"
+        safe_layout = re.sub(r"[^a-z_]", "", (layout_key or "").lower()) or "square"
+        return self._preview_dir() / f"prev_{clip_id}_{safe_layout}_{sig}.{ext}"
+
+    async def _resolve_preview_context(self, clip_id: int) -> Optional[dict]:
+        """Find the best source + a short representative window for a clip preview."""
+        async with AsyncSessionLocal() as db:
+            clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
+            if not clip:
+                return None
+            candidate = None
+            segment = None
+            if clip.candidate_id:
+                candidate = (await db.execute(select(Candidate).where(Candidate.id == clip.candidate_id))).scalar_one_or_none()
+                if candidate and candidate.segment_id:
+                    segment = (await db.execute(select(Segment).where(Segment.id == candidate.segment_id))).scalar_one_or_none()
+
+        if segment and segment.file_path and Path(segment.file_path).exists():
+            source_path = segment.file_path
+            start_sec = max(0.0, candidate.start_second if candidate else 0.0)
+        elif clip.portrait_video_path and Path(clip.portrait_video_path).exists():
+            source_path = clip.portrait_video_path
+            start_sec = 0.0
+        else:
+            return None
+
+        duration = max(2.0, min(PREVIEW_SECONDS, clip.duration_seconds or PREVIEW_SECONDS))
+        seg_dur = segment.duration_seconds if segment and segment.duration_seconds else None
+        if seg_dur:
+            duration = min(duration, seg_dur)
+            start_sec = min(start_sec, max(0.0, seg_dur - duration))
+
+        return {
+            "source": source_path,
+            "start": start_sec,
+            "duration": duration,
+            "headline": (clip.title or "HIGHLIGHT"),
+        }
+
+    def _run_preview_ffmpeg(
+        self,
+        input_file: str,
+        start_sec: float,
+        duration_sec: float,
+        output_file: str,
+        filter_str: str,
+        badge_file: Path,
+        as_still: bool,
+    ) -> bool:
+        """Render a low-res preview — a single JPEG frame or a short silent MP4."""
+        base = [
+            "ffmpeg", "-y",
+            "-ss", str(start_sec),
+            "-t", str(duration_sec),
+            "-i", input_file,
+            "-i", str(badge_file),
+            "-filter_complex", filter_str,
+            "-map", "[preview_v]",
+        ]
+        if as_still:
+            cmd = base + ["-frames:v", "1", "-q:v", "4", output_file]
+            min_size, timeout = 3000, 45
+        else:
+            cmd = base + [
+                "-map", "0:a?",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "27",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "96k", "-ac", "1",
+                "-movflags", "+faststart",
+                output_file,
+            ]
+            min_size, timeout = 5000, 150
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+            return res.returncode == 0 and Path(output_file).exists() and Path(output_file).stat().st_size > min_size
+        except Exception:
+            return False
+
+    def _render_preview_sync(self, ctx: dict, layout_key: str, out_path: Path, as_still: bool) -> Optional[Path]:
+        from packages.shared.badge_generator import generate_headline_badge_png
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_dir = self.output_dir / "tmp_badges"
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        badge_file = temp_dir / f"prev_badge_{os.getpid()}_{int(datetime.now(timezone.utc).timestamp()*1000)}.png"
+
+        ok, badge_h = generate_headline_badge_png(
+            headline=(str(ctx["headline"]).strip() or "HIGHLIGHT"),
+            output_png_path=str(badge_file),
+            canvas_w=OUTPUT_W,
+            font_size=52,
+        )
+        badge_y = self._headline_badge_y(badge_h)
+
+        try:
+            base = self._build_filter_for_layout(
+                layout_key, ctx["source"], ctx["start"], ctx["duration"], badge_y
+            )
+            # Build at full canvas geometry, then downscale once for a small, fast preview.
+            filter_str = f"{base};[final_v]scale={PREVIEW_W}:{PREVIEW_H}[preview_v]"
+            rendered = self._run_preview_ffmpeg(
+                input_file=ctx["source"],
+                start_sec=ctx["start"],
+                duration_sec=ctx["duration"],
+                output_file=str(out_path),
+                filter_str=filter_str,
+                badge_file=badge_file,
+                as_still=as_still,
+            )
+            return out_path if rendered else None
+        finally:
+            if badge_file.exists():
+                try:
+                    badge_file.unlink()
+                except Exception:
+                    pass
+
+    async def _preview_layout(self, clip_id: int, layout: str, as_still: bool) -> Optional[Path]:
+        layout_key = (layout or "").lower()
+        if layout_key not in {l.value for l in ClipLayout}:
+            return None
+        ctx = await self._resolve_preview_context(clip_id)
+        if not ctx:
+            return None
+
+        cache = self._preview_cache_path(clip_id, layout_key, ctx["source"], as_still=as_still)
+        min_size = 3000 if as_still else 5000
+        if cache.exists() and cache.stat().st_size > min_size:
+            return cache
+
+        async with _preview_semaphore():
+            # Re-check after waiting for the semaphore (another request may have built it).
+            if cache.exists() and cache.stat().st_size > min_size:
+                return cache
+            return await asyncio.to_thread(self._render_preview_sync, ctx, layout_key, cache, as_still)
+
+    async def preview_layout_still(self, clip_id: int, layout: str) -> Optional[Path]:
+        """Fast 540x960 JPEG of the clip in `layout`, for the Review picker cards."""
+        return await self._preview_layout(clip_id, layout, as_still=True)
+
+    async def preview_layout_clip(self, clip_id: int, layout: str) -> Optional[Path]:
+        """Fast ~4s low-res MP4 of the clip in `layout`, to preview before a full render."""
+        return await self._preview_layout(clip_id, layout, as_still=False)
 
     def _reburn_headline(self, source_clip: str, output_file: str, headline_text: str) -> bool:
         """Overlay a fresh headline badge over a rendered clip in place of the old one."""

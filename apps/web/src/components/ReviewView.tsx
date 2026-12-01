@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Film, Check, X, Clock, Play, Tag, Flame, ShieldAlert, AlertCircle, RefreshCw, Trash2, LayoutTemplate } from 'lucide-react';
+import { Film, Check, X, Clock, Play, Tag, Flame, ShieldAlert, AlertCircle, RefreshCw, Trash2, LayoutTemplate, Eye, Loader2 } from 'lucide-react';
 import { Clip, ClipLayout, CLIP_LAYOUT_OPTIONS, clipLayoutLabel } from '../types';
+import { api } from '../api';
 
 interface ReviewViewProps {
   clips: Clip[];
@@ -8,6 +9,27 @@ interface ReviewViewProps {
   onReRenderClip?: (id: number, headline: string, caption?: string, tags?: string, layout?: string) => Promise<any>;
   onDeleteClips: (ids: number[]) => Promise<{ deleted_count: number; deleted_ids: number[]; not_found_ids: number[] }>;
 }
+
+/** Small layout sample rendered by the API on demand (fast, cached). */
+const LayoutPreviewThumb: React.FC<{ clipId: number; layout: string }> = ({ clipId, layout }) => {
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  return (
+    <div className="aspect-[9/16] w-full bg-vice-dark relative flex items-center justify-center">
+      {status === 'loading' && <Loader2 className="w-4 h-4 text-slate-600 animate-spin" />}
+      {status === 'error' && <LayoutTemplate className="w-4 h-4 text-slate-700" />}
+      <img
+        src={api.clipLayoutPreviewFrameUrl(clipId, layout)}
+        alt={`${layout} layout preview`}
+        loading="lazy"
+        onLoad={() => setStatus('ready')}
+        onError={() => setStatus('error')}
+        className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${
+          status === 'ready' ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+    </div>
+  );
+};
 
 export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onReRenderClip, onDeleteClips }) => {
   const [selectedClipId, setSelectedClipId] = useState<number | null>(clips[0]?.id || null);
@@ -21,6 +43,8 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
   const [isReRendering, setIsReRendering] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(Date.now());
+  const [videoLoading, setVideoLoading] = useState(true);
+  const [draftFailed, setDraftFailed] = useState(false);
 
   const filteredClips = clips.filter((c) => {
     if (filter === 'all') return true;
@@ -31,6 +55,14 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
   const visibleClipIds = filteredClips.map((clip) => clip.id);
   const allVisibleSelected = visibleClipIds.length > 0 &&
     visibleClipIds.every((id) => selectedClipIds.includes(id));
+
+  // Fast layout preview: show a low-res draft of a not-yet-applied layout in the phone frame.
+  const committedLayout = (activeClip?.clip_layout as ClipLayout) || 'square';
+  const draftActive = !!activeClip && editLayout !== committedLayout;
+  const showDraft = draftActive && !draftFailed;
+  const previewKey = activeClip
+    ? `video-${activeClip.id}-${showDraft ? `draft-${editLayout}` : 'full'}-${refreshNonce}`
+    : 'none';
 
   useEffect(() => {
     setSelectedClipIds([]);
@@ -44,6 +76,15 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
       setEditLayout((activeClip.clip_layout as ClipLayout) || 'square');
     }
   }, [activeClip?.id, activeClip?.title]);
+
+  // Reset fallback + spinner whenever the layout candidate or clip changes.
+  useEffect(() => {
+    setDraftFailed(false);
+  }, [editLayout, activeClip?.id]);
+
+  useEffect(() => {
+    setVideoLoading(true);
+  }, [previewKey]);
 
   const handleSelectClip = (clip: Clip) => {
     setSelectedClipId(clip.id);
@@ -295,27 +336,69 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
                 {/* 9:16 Phone Frame Mockup */}
                 <div className="flex flex-col items-center">
                   <div className="w-full max-w-[240px] mx-auto aspect-[9/16] rounded-3xl bg-black border-4 border-slate-800 shadow-2xl overflow-hidden relative flex items-center justify-center">
+                    {videoLoading && (
+                      <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-black/60 text-slate-300">
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                        <span className="text-[10px] font-semibold">
+                          {showDraft ? 'Rendering fast preview…' : 'Loading clip…'}
+                        </span>
+                      </div>
+                    )}
                     <video
-                      key={`video-${activeClip.id}-${refreshNonce}`}
+                      key={previewKey}
                       controls
                       playsInline
                       preload="metadata"
+                      autoPlay={showDraft}
+                      muted={showDraft}
+                      loop={showDraft}
                       className="w-full h-full object-cover"
-                      poster={`/api/clips/${activeClip.id}/thumbnail`}
+                      poster={
+                        showDraft
+                          ? api.clipLayoutPreviewFrameUrl(activeClip.id, editLayout)
+                          : `/api/clips/${activeClip.id}/thumbnail`
+                      }
+                      onLoadedData={() => setVideoLoading(false)}
+                      onError={() => {
+                        if (showDraft) {
+                          setDraftFailed(true);
+                        } else {
+                          setVideoLoading(false);
+                        }
+                      }}
                     >
-                      <source src={`/api/clips/${activeClip.id}/stream`} type="video/mp4" />
-                      {activeClip.r2_url && <source src={activeClip.r2_url} type="video/mp4" />}
+                      {showDraft ? (
+                        <source src={api.clipLayoutPreviewClipUrl(activeClip.id, editLayout)} type="video/mp4" />
+                      ) : (
+                        <>
+                          <source src={`/api/clips/${activeClip.id}/stream`} type="video/mp4" />
+                          {activeClip.r2_url && <source src={activeClip.r2_url} type="video/mp4" />}
+                        </>
+                      )}
                       Your browser does not support the video tag.
                     </video>
                   </div>
-                  <a
-                    href={`/api/clips/${activeClip.id}/stream`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-2 text-[11px] font-medium text-slate-400 hover:text-vice-pink underline flex items-center gap-1"
-                  >
-                    Open / Download MP4
-                  </a>
+                  {showDraft ? (
+                    <div className="mt-2 w-full max-w-[240px] mx-auto text-center space-y-1">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-vice-cyan bg-vice-cyan/10 border border-vice-cyan/30 px-2 py-0.5 rounded-full">
+                        <Eye className="w-3 h-3" /> Fast draft preview
+                      </span>
+                      <p className="text-[10px] text-slate-400">
+                        Quick low-res sample of{' '}
+                        <strong className="text-slate-200">{clipLayoutLabel(editLayout)}</strong>. Click{' '}
+                        <strong>Re-render Clip</strong> to burn the full-quality version.
+                      </p>
+                    </div>
+                  ) : (
+                    <a
+                      href={`/api/clips/${activeClip.id}/stream`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-2 text-[11px] font-medium text-slate-400 hover:text-vice-pink underline flex items-center gap-1"
+                    >
+                      Open / Download MP4
+                    </a>
+                  )}
                 </div>
 
                 {/* Metadata & Actions Column */}
@@ -375,30 +458,51 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
                     />
                   </div>
 
-                  {/* Video Layout Picker */}
+                  {/* Video Layout Picker — visual samples */}
                   <div>
-                    <div className="flex items-center gap-1.5">
-                      <LayoutTemplate className="w-3.5 h-3.5 text-vice-cyan" />
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Video Layout
-                      </span>
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5">
+                        <LayoutTemplate className="w-3.5 h-3.5 text-vice-cyan" />
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Video Layout
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-slate-500">Tap to preview</span>
                     </div>
-                    <select
-                      value={editLayout}
-                      onChange={(e) => setEditLayout(e.target.value as ClipLayout)}
-                      className="w-full mt-1.5 px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white text-xs font-semibold focus:outline-none focus:border-vice-pink"
-                    >
-                      {CLIP_LAYOUT_OPTIONS.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-                    <p className="mt-1 text-[10px] text-slate-400">
-                      Pick a framing, then click <strong>Update Headline on Video</strong> to re-render this clip in the new layout.
-                      {activeClip.clip_layout && (
-                        <> Current: <span className="text-vice-cyan font-semibold">{clipLayoutLabel(activeClip.clip_layout)}</span>.</>
-                      )}
+                    <div className="grid grid-cols-3 gap-2 mt-2">
+                      {CLIP_LAYOUT_OPTIONS.map((option) => {
+                        const selected = editLayout === option.value;
+                        return (
+                          <button
+                            type="button"
+                            key={option.value}
+                            onClick={() => setEditLayout(option.value)}
+                            title={option.label}
+                            className={`relative rounded-xl overflow-hidden border text-left transition-all ${
+                              selected
+                                ? 'border-vice-pink ring-2 ring-vice-pink/40'
+                                : 'border-vice-border hover:border-slate-600'
+                            }`}
+                          >
+                            <LayoutPreviewThumb clipId={activeClip.id} layout={option.value} />
+                            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-1.5 pt-4 pb-1">
+                              <p className="text-[9px] font-bold text-white leading-tight truncate">
+                                {option.short}
+                              </p>
+                            </div>
+                            {selected && (
+                              <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-vice-pink flex items-center justify-center shadow">
+                                <Check className="w-2.5 h-2.5 text-white" />
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="mt-2 text-[10px] text-slate-400">
+                      {CLIP_LAYOUT_OPTIONS.find((o) => o.value === editLayout)?.desc}
+                      <br />
+                      Pick a framing to see a fast draft above, then click <strong>Re-render Clip</strong> to apply it.
                     </p>
                   </div>
 

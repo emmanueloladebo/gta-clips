@@ -96,6 +96,12 @@ export const api = {
       body: JSON.stringify({ headline, caption, tags, layout }),
     }),
 
+  // Fast, low-cost layout previews (served as plain <img>/<video> sources).
+  clipLayoutPreviewFrameUrl: (id: number, layout: string) =>
+    `${API_BASE}/clips/${id}/layout-preview/${layout}/frame`,
+  clipLayoutPreviewClipUrl: (id: number, layout: string) =>
+    `${API_BASE}/clips/${id}/layout-preview/${layout}/clip`,
+
   // Publishing
   getDestinations: () => request<DestinationAccount[]>('/publishing/destinations'),
   syncZernioDestinations: () =>
