@@ -46,20 +46,24 @@ async def init_db() -> None:
 
 
 def _ensure_sqlite_streamer_columns(conn) -> None:
-    """Add Streamer columns introduced after the initial schema to existing SQLite DBs."""
+    """Add columns introduced after the initial schema to existing SQLite DBs."""
     existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(streamers)").fetchall()}
-    if not existing:
-        return
-    if "clip_layout" not in existing:
-        conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN clip_layout VARCHAR(32) DEFAULT 'square'")
-    if "content_focus" not in existing:
-        conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN content_focus VARCHAR(255)")
+    if existing:
+        if "clip_layout" not in existing:
+            conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN clip_layout VARCHAR(32) DEFAULT 'square'")
+        if "content_focus" not in existing:
+            conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN content_focus VARCHAR(255)")
+
+    clip_existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(clips)").fetchall()}
+    if clip_existing and "clip_layout" not in clip_existing:
+        conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN clip_layout VARCHAR(32) DEFAULT 'square'")
 
 
 def _ensure_postgres_streamer_columns(conn) -> None:
-    """Add Streamer columns introduced after the initial schema to an existing PostgreSQL DB."""
+    """Add columns introduced after the initial schema to an existing PostgreSQL DB."""
     conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN IF NOT EXISTS clip_layout VARCHAR(32) DEFAULT 'square'")
     conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN IF NOT EXISTS content_focus VARCHAR(255)")
+    conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN IF NOT EXISTS clip_layout VARCHAR(32) DEFAULT 'square'")
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

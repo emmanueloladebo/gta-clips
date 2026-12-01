@@ -170,6 +170,7 @@ class Clip(Base):
     file_size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     resolution: Mapped[str] = mapped_column(String(32), default="1080x1920")
     aspect_ratio: Mapped[str] = mapped_column(String(16), default="9:16")
+    clip_layout: Mapped[str] = mapped_column(String(32), default=ClipLayout.SQUARE.value)
     approval_status: Mapped[str] = mapped_column(String(32), default=ApprovalStatus.PENDING_REVIEW.value, index=True)
     auto_post_eligible: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

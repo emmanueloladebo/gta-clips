@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Plus, Radio, RefreshCw, Trash2, CheckCircle2, AlertCircle, Shield, ExternalLink, Flame, Edit3 } from 'lucide-react';
-import { Streamer } from '../types';
+import { Streamer, ClipLayout, CLIP_LAYOUT_OPTIONS } from '../types';
 
 interface StreamersViewProps {
   streamers: Streamer[];
@@ -35,7 +35,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
   const [channelId, setChannelId] = useState('');
   const [channelUrl, setChannelUrl] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [clipLayout, setClipLayout] = useState<'square' | 'follow_speaker'>('square');
+  const [clipLayout, setClipLayout] = useState<ClipLayout>('square');
   const [contentFocus, setContentFocus] = useState('');
   const [permissionStatus, setPermissionStatus] = useState<'granted' | 'pending'>('pending');
   const [notes, setNotes] = useState('');
@@ -46,7 +46,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
   const [editChannelId, setEditChannelId] = useState('');
   const [editPlatform, setEditPlatform] = useState<'twitch' | 'tiktok'>('twitch');
   const [editChannelUrl, setEditChannelUrl] = useState('');
-  const [editClipLayout, setEditClipLayout] = useState<'square' | 'follow_speaker'>('square');
+  const [editClipLayout, setEditClipLayout] = useState<ClipLayout>('square');
   const [editContentFocus, setEditContentFocus] = useState('');
   const [isUpdating, setIsUpdating] = useState(false);
 
@@ -59,7 +59,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
     setEditChannelId(s.channel_id);
     setEditPlatform((s.platform as 'twitch' | 'tiktok') || 'twitch');
     setEditChannelUrl(s.channel_url || '');
-    setEditClipLayout((s.clip_layout as 'square' | 'follow_speaker') || 'square');
+    setEditClipLayout((s.clip_layout as ClipLayout) || 'square');
     setEditContentFocus(s.content_focus || '');
   };
 
@@ -383,11 +383,12 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                 <label className="block text-slate-300 font-semibold mb-1">Clip Layout</label>
                 <select
                   value={clipLayout}
-                  onChange={(e: any) => setClipLayout(e.target.value)}
+                  onChange={(e: any) => setClipLayout(e.target.value as ClipLayout)}
                   className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white focus:outline-none focus:border-vice-pink"
                 >
-                  <option value="square">Square — full frame, all co-hosts visible (TikTok / desktop)</option>
-                  <option value="follow_speaker">Follow Speaker — portrait crop on whoever is talking (IRL)</option>
+                  {CLIP_LAYOUT_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
                 </select>
               </div>
 
@@ -571,11 +572,12 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                 <label className="block text-slate-300 font-semibold mb-1">Clip Layout</label>
                 <select
                   value={editClipLayout}
-                  onChange={(e: any) => setEditClipLayout(e.target.value)}
+                  onChange={(e: any) => setEditClipLayout(e.target.value as ClipLayout)}
                   className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white focus:outline-none focus:border-vice-pink"
                 >
-                  <option value="square">Square — full frame, all co-hosts visible (TikTok / desktop)</option>
-                  <option value="follow_speaker">Follow Speaker — portrait crop on whoever is talking (IRL)</option>
+                  {CLIP_LAYOUT_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
                 </select>
               </div>
 

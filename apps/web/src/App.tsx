@@ -134,8 +134,8 @@ export const App: React.FC = () => {
     return result;
   };
 
-  const handleReRenderClip = async (id: number, headline: string, caption?: string, tags?: string) => {
-    const updated = await api.reRenderClip(id, headline, caption, tags);
+  const handleReRenderClip = async (id: number, headline: string, caption?: string, tags?: string, layout?: string) => {
+    const updated = await api.reRenderClip(id, headline, caption, tags, layout);
     await fetchData();
     return updated;
   };

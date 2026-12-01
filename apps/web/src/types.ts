@@ -1,3 +1,25 @@
+export type ClipLayout =
+  | 'square'
+  | 'follow_speaker'
+  | 'fullscreen_fill'
+  | 'letterbox_blur'
+  | 'punch_in'
+  | 'split_screen'
+  | 'auto_speaker';
+
+export const CLIP_LAYOUT_OPTIONS: { value: ClipLayout; label: string }[] = [
+  { value: 'square', label: 'Square Frame — full frame, all co-hosts visible' },
+  { value: 'follow_speaker', label: 'Follow Speaker — portrait crop that follows the speaker' },
+  { value: 'fullscreen_fill', label: 'Full-Screen Fill — zoom-crop to fill the frame' },
+  { value: 'letterbox_blur', label: 'Letterbox + Blur — whole frame over a blurred backdrop' },
+  { value: 'punch_in', label: 'Punch-In Portrait — sharp static center crop' },
+  { value: 'split_screen', label: 'Split Screen — two stacked panels' },
+  { value: 'auto_speaker', label: 'Auto Speaker Switch — cuts between two speakers' },
+];
+
+export const clipLayoutLabel = (value?: string): string =>
+  CLIP_LAYOUT_OPTIONS.find((o) => o.value === value)?.label.split('—')[0].trim() || 'Square Frame';
+
 export interface Streamer {
   id: number;
   platform: 'twitch' | 'tiktok';
@@ -5,7 +27,7 @@ export interface Streamer {
   channel_url: string;
   display_name: string;
   avatar_url?: string;
-  clip_layout: 'square' | 'follow_speaker';
+  clip_layout: ClipLayout;
   content_focus?: string;
   is_monitored: boolean;
   live_status: 'offline' | 'live' | 'unknown';
@@ -46,6 +68,7 @@ export interface Clip {
   file_size_bytes: number;
   resolution: string;
   aspect_ratio: string;
+  clip_layout?: ClipLayout;
   approval_status: 'pending_review' | 'approved' | 'rejected' | 'published';
   auto_post_eligible: boolean;
   created_at: string;

@@ -52,6 +52,24 @@ def build_time_crop_expr(times: List[float], values: List[int]) -> str:
     return expr
 
 
+def build_time_step_expr(times: List[float], values: List[int]) -> str:
+    """
+    Build a piecewise-constant FFmpeg expression: each value is held until the
+    next control point. Used as a time-varying crop x so the framing HARD-CUTS
+    between speakers instead of gliding.
+    """
+    n = len(values)
+    if n == 0:
+        return "0"
+    if n == 1:
+        return str(int(values[0]))
+
+    expr = str(int(values[-1]))
+    for i in range(n - 2, -1, -1):
+        expr = f"if(lt(t,{times[i + 1]:.2f}),{int(values[i])},{expr})"
+    return expr
+
+
 class FacecamDetector:
     def __init__(self):
         self.cascade = None
@@ -140,6 +158,37 @@ class FacecamDetector:
             shutil.rmtree(tmp_dir, ignore_errors=True)
         return samples
 
+    def _sample_all_faces(
+        self, video_path: str, start_sec: float, duration_sec: float, sample_fps: float = 1.0
+    ) -> List[Tuple[float, List[Tuple[float, float, float]]]]:
+        """
+        Returns per-frame faces as (t_seconds, [(center_x_frac, center_y_frac, size_frac), ...]).
+        Every detected face is kept so a two-person scene can be handled.
+        """
+        if not CV2_AVAILABLE or not self.cascade:
+            return []
+
+        tmp_dir, frames = self._extract_interval_frames(video_path, start_sec, duration_sec, sample_fps)
+        samples: List[Tuple[float, List[Tuple[float, float, float]]]] = []
+        try:
+            for idx, frame_file in enumerate(frames):
+                t = idx / sample_fps
+                faces_out: List[Tuple[float, float, float]] = []
+                img = cv2.imread(str(frame_file))
+                if img is not None:
+                    h, w = img.shape[:2]
+                    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+                    faces = self.cascade.detectMultiScale(
+                        gray, scaleFactor=1.1, minNeighbors=5,
+                        minSize=(int(w * 0.04), int(h * 0.04))
+                    )
+                    for (fx, fy, fw, fh) in faces:
+                        faces_out.append((((fx + fw / 2.0) / w), ((fy + fh / 2.0) / h), (fw * fh) / float(w * h)))
+                samples.append((t, faces_out))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        return samples
+
     def build_follow_speaker_crop(
         self,
         video_path: str,
@@ -216,6 +265,88 @@ class FacecamDetector:
 
         logger.info(f"Follow-speaker crop ({axis}-pan, {len(times)} control points): {crop_filter[:160]}...")
         return crop_filter, f"follow_{axis}"
+
+    def build_auto_speaker_crop(
+        self,
+        video_path: str,
+        start_sec: float = 0.0,
+        duration_sec: float = 30.0,
+        sample_fps: float = 1.0,
+        max_control_points: int = 20,
+    ) -> Tuple[Optional[str], str]:
+        """
+        Build a HARD-CUTTING portrait crop for two-person IRL scenes.
+
+        Every frame is scanned for all faces. The 9:16 window then:
+          - frames BOTH speakers together while they are close enough to fit in
+            one portrait window, and
+          - cuts to the dominant (largest) speaker when they are spread apart,
+        holding the previous framing when a face is temporarily lost (hysteresis)
+        so the cut does not flicker. Falls back to (None, reason) when there is
+        nothing useful to do (already-portrait or no faces detected).
+        """
+        if not os.path.exists(video_path):
+            return None, "unavailable"
+
+        W, H = self.probe_dimensions(video_path)
+        if W <= 0 or H <= 0:
+            return None, "no_dimensions"
+
+        target = 9.0 / 16.0
+        if (W / float(H)) <= target:
+            # Source is already portrait/tall: there is no horizontal room to cut.
+            return None, "already_portrait"
+
+        crop_w = min(W, int(round(H * target)))
+        crop_h = H
+        if crop_w >= W:
+            return None, "already_portrait"
+
+        raw = self._sample_all_faces(video_path, start_sec, duration_sec, sample_fps)
+        if not raw or not any(faces for _, faces in raw):
+            return None, "no_faces"
+
+        # Fraction of the window width that a jump must exceed to trigger a cut.
+        hold_frac = 0.28
+
+        xs: List[int] = []
+        times: List[float] = []
+        prev_x: Optional[int] = None
+
+        for t, faces in raw:
+            if not faces:
+                x = prev_x if prev_x is not None else max(0, (W - crop_w) // 2)
+            else:
+                faces = sorted(faces, key=lambda f: f[2], reverse=True)
+                center_frac = faces[0][0]
+                if len(faces) >= 2 and faces[1][2] >= 0.30 * faces[0][2]:
+                    pair = [f for f in faces if f[2] >= 0.30 * faces[0][2]][:2]
+                    span = (max(f[0] for f in pair) - min(f[0] for f in pair)) * W
+                    if span <= crop_w * 0.72:
+                        # Both speakers fit in a single portrait window -> frame both.
+                        center_frac = sum(f[0] for f in pair) / len(pair)
+                x = int(center_frac * W - crop_w / 2.0)
+            x = max(0, min(W - crop_w, x))
+
+            # Hysteresis: ignore small drifts so the switch is a clean cut, not a wobble.
+            if prev_x is not None and abs(x - prev_x) < hold_frac * crop_w:
+                x = prev_x
+            prev_x = x
+
+            times.append(t)
+            xs.append(x)
+
+        # Downsample control points to keep the FFmpeg expression compact.
+        if len(xs) > max_control_points:
+            step = int(math.ceil(len(xs) / max_control_points))
+            times = times[::step]
+            xs = xs[::step]
+
+        times = [round(t, 2) for t in times]
+        expr = build_time_step_expr(times, xs)
+        crop_filter = f"crop=w={crop_w}:h={crop_h}:x='{expr}':y=0"
+        logger.info(f"Auto-speaker crop (x-cuts, {len(times)} control points): {crop_filter[:160]}...")
+        return crop_filter, "auto_x"
 
 
 facecam_detector = FacecamDetector()

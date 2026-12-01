@@ -90,10 +90,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ action, ...customMeta }),
     }),
-  reRenderClip: (id: number, headline: string, caption?: string, tags?: string) =>
+  reRenderClip: (id: number, headline: string, caption?: string, tags?: string, layout?: string) =>
     request<Clip>(`/clips/${id}/re-render`, {
       method: 'POST',
-      body: JSON.stringify({ headline, caption, tags }),
+      body: JSON.stringify({ headline, caption, tags, layout }),
     }),
 
   // Publishing

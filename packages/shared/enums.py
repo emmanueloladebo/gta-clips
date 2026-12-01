@@ -11,8 +11,13 @@ class PlatformType(str, Enum):
 
 class ClipLayout(str, Enum):
     """How a finished clip frames the source stream."""
-    SQUARE = "square"                  # TikTok / desktop: whole frame as a square with headline on top
-    FOLLOW_SPEAKER = "follow_speaker"  # IRL: portrait crop that follows whoever is speaking
+    SQUARE = "square"                    # TikTok / desktop: whole frame as a square with headline on top
+    FOLLOW_SPEAKER = "follow_speaker"    # IRL: portrait crop that smoothly follows whoever is speaking
+    FULLSCREEN_FILL = "fullscreen_fill"  # zoom-crop: source scaled to completely fill 9:16, edges cropped
+    LETTERBOX_BLUR = "letterbox_blur"    # entire frame shown uncropped over a blurred zoomed backdrop
+    PUNCH_IN = "punch_in"                # sharp, static center portrait crop (no tracking)
+    SPLIT_SCREEN = "split_screen"        # two stacked panels: wide frame over a zoom-crop
+    AUTO_SPEAKER = "auto_speaker"        # dynamic: hard-cuts to the active speaker, frames both when together
 
 
 class StreamerStatus(str, Enum):

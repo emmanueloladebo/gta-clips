@@ -2,13 +2,19 @@
 Render Worker: FFmpeg clip renderer for talking / IRL / desktop livestreams.
 
 Produces a 1080x1920 (9:16) MP4 with a headline badge on top and normalized audio.
-Two layouts are supported and chosen per streamer via `Streamer.clip_layout`:
+The layout is chosen per streamer via `Streamer.clip_layout` (default) and can be
+overridden per clip at review time:
 
   - SQUARE: the whole stream frame is fitted as a square in the middle of the
     canvas over a blurred background fill, so every co-host stays visible
     (TikTok / desktop group streams).
   - FOLLOW_SPEAKER: a non-close-up portrait crop that follows the on-screen
     speaker as they move (IRL streams).
+  - FULLSCREEN_FILL: the frame is scaled to completely fill 9:16, cropping edges.
+  - LETTERBOX_BLUR: the entire frame is shown uncropped over a blurred backdrop.
+  - PUNCH_IN: a sharp, static center portrait crop (no tracking).
+  - SPLIT_SCREEN: two stacked panels — a wide frame over a zoom-crop.
+  - AUTO_SPEAKER: hard-cuts between speakers for two-person IRL scenes.
 
 Hashtags and "Post N:" prefixes are intentionally not added; the operator adds
 their own tags at publish time.
@@ -71,6 +77,14 @@ class FFmpegRenderWorker:
         """Vertically center the badge inside the reserved top headline band."""
         return max(24, (HEADLINE_BAND_H - badge_h) // 2)
 
+    def _headline_tail(self, composed: str, badge_y: int) -> str:
+        """Paint the headline plate over the top band and overlay the badge."""
+        return (
+            f"[{composed}]drawbox=x=0:y=0:w={OUTPUT_W}:h={HEADLINE_BAND_H}:"
+            f"color=black@{HEADLINE_PLATE_ALPHA}:t=fill[plated];"
+            f"[plated][1:v]overlay=x=0:y={badge_y}[final_v]"
+        )
+
     def _square_filter(self, badge_y: int) -> str:
         """
         Full stream frame fitted as a square over a blurred background fill,
@@ -81,9 +95,7 @@ class FFmpegRenderWorker:
             f"crop={OUTPUT_W}:{OUTPUT_H},gblur=sigma=30,setsar=1[bg];"
             f"[0:v]scale={OUTPUT_W}:{OUTPUT_W}:force_original_aspect_ratio=decrease,setsar=1[fg];"
             "[bg][fg]overlay=(W-w)/2:(H-h)/2[composed];"
-            f"[composed]drawbox=x=0:y=0:w={OUTPUT_W}:h={HEADLINE_BAND_H}:"
-            f"color=black@{HEADLINE_PLATE_ALPHA}:t=fill[plated];"
-            f"[plated][1:v]overlay=x=0:y={badge_y}[final_v]"
+            + self._headline_tail("composed", badge_y)
         )
 
     def _follow_speaker_filter(self, crop_filter: Optional[str], badge_y: int) -> str:
@@ -95,12 +107,48 @@ class FFmpegRenderWorker:
             chain = f"[0:v]{crop_filter},setsar=1,scale={OUTPUT_W}:{OUTPUT_H}[composed];"
         else:
             chain = f"[0:v]setsar=1,scale={OUTPUT_W}:{OUTPUT_H}[composed];"
-        return (
-            chain +
-            f"[composed]drawbox=x=0:y=0:w={OUTPUT_W}:h={HEADLINE_BAND_H}:"
-            f"color=black@{HEADLINE_PLATE_ALPHA}:t=fill[plated];"
-            f"[plated][1:v]overlay=x=0:y={badge_y}[final_v]"
+        return chain + self._headline_tail("composed", badge_y)
+
+    def _fullscreen_fill_filter(self, badge_y: int) -> str:
+        """Zoom-crop: scale the frame to completely fill 9:16, cropping the edges."""
+        chain = (
+            f"[0:v]scale={OUTPUT_W}:{OUTPUT_H}:force_original_aspect_ratio=increase,"
+            f"crop={OUTPUT_W}:{OUTPUT_H},setsar=1[composed];"
         )
+        return chain + self._headline_tail("composed", badge_y)
+
+    def _letterbox_blur_filter(self, badge_y: int) -> str:
+        """Show the entire frame uncropped, centered over a blurred zoomed backdrop."""
+        chain = (
+            f"[0:v]scale={OUTPUT_W}:{OUTPUT_H}:force_original_aspect_ratio=increase,"
+            f"crop={OUTPUT_W}:{OUTPUT_H},gblur=sigma=30,setsar=1[bg];"
+            f"[0:v]scale={OUTPUT_W}:{OUTPUT_H}:force_original_aspect_ratio=decrease,setsar=1[fg];"
+            "[bg][fg]overlay=(W-w)/2:(H-h)/2[composed];"
+        )
+        return chain + self._headline_tail("composed", badge_y)
+
+    def _punch_in_filter(self, badge_y: int) -> str:
+        """Sharp, static center portrait crop (no tracking)."""
+        chain = (
+            "[0:v]crop=w='min(iw,ih*9/16)':h='min(ih,iw*16/9)':"
+            "x='(iw-ow)/2':y='(ih-oh)/2',"
+            f"scale={OUTPUT_W}:{OUTPUT_H},setsar=1[composed];"
+        )
+        return chain + self._headline_tail("composed", badge_y)
+
+    def _split_screen_filter(self, badge_y: int) -> str:
+        """Two stacked panels: the wide frame on top, a zoom-crop of it below."""
+        panel_h = OUTPUT_H // 2
+        chain = (
+            f"[0:v]scale={OUTPUT_W}:{panel_h}:force_original_aspect_ratio=increase,"
+            f"crop={OUTPUT_W}:{panel_h},gblur=sigma=25,setsar=1[topbg];"
+            f"[0:v]scale={OUTPUT_W}:{panel_h}:force_original_aspect_ratio=decrease,setsar=1[topfg];"
+            "[topbg][topfg]overlay=(W-w)/2:(H-h)/2[top];"
+            f"[0:v]scale={OUTPUT_W}:{panel_h}:force_original_aspect_ratio=increase,"
+            f"crop={OUTPUT_W}:{panel_h},setsar=1[bottom];"
+            "[top][bottom]vstack=inputs=2[composed];"
+        )
+        return chain + self._headline_tail("composed", badge_y)
 
     def _run_ffmpeg(
         self,
@@ -164,13 +212,30 @@ class FFmpegRenderWorker:
         badge_y = self._headline_badge_y(badge_h)
 
         try:
-            if (layout or "").lower() == ClipLayout.FOLLOW_SPEAKER.value:
+            layout_key = (layout or "").lower()
+            if layout_key == ClipLayout.FOLLOW_SPEAKER.value:
                 crop_filter, reason = facecam_detector.build_follow_speaker_crop(
                     video_path=input_file,
                     start_sec=start_sec,
                     duration_sec=duration_sec,
                 )
                 filter_str = self._follow_speaker_filter(crop_filter, badge_y)
+            elif layout_key == ClipLayout.AUTO_SPEAKER.value:
+                crop_filter, reason = facecam_detector.build_auto_speaker_crop(
+                    video_path=input_file,
+                    start_sec=start_sec,
+                    duration_sec=duration_sec,
+                )
+                # Hard-cut tracking when it applies, otherwise fall back to a square frame.
+                filter_str = self._follow_speaker_filter(crop_filter, badge_y) if crop_filter else self._square_filter(badge_y)
+            elif layout_key == ClipLayout.FULLSCREEN_FILL.value:
+                filter_str = self._fullscreen_fill_filter(badge_y)
+            elif layout_key == ClipLayout.LETTERBOX_BLUR.value:
+                filter_str = self._letterbox_blur_filter(badge_y)
+            elif layout_key == ClipLayout.PUNCH_IN.value:
+                filter_str = self._punch_in_filter(badge_y)
+            elif layout_key == ClipLayout.SPLIT_SCREEN.value:
+                filter_str = self._split_screen_filter(badge_y)
             else:
                 filter_str = self._square_filter(badge_y)
 
@@ -288,6 +353,7 @@ class FFmpegRenderWorker:
                 file_size_bytes=file_size,
                 resolution="1080x1920",
                 aspect_ratio="9:16",
+                clip_layout=layout,
                 approval_status=ApprovalStatus.PENDING_REVIEW.value,
                 auto_post_eligible=False,
                 created_at=now,
@@ -306,22 +372,21 @@ class FFmpegRenderWorker:
             await db.commit()
             await db.refresh(clip)
 
-            # Purge the raw capture once every candidate for the segment has settled.
-            all_cands = (await db.execute(select(Candidate).where(Candidate.segment_id == segment.id))).scalars().all()
-            if all(c.status in (CandidateStatus.RENDERED.value, CandidateStatus.REJECTED.value) for c in all_cands):
-                raw_p = Path(segment.file_path)
-                if raw_p.exists():
-                    try:
-                        raw_p.unlink()
-                        segment.disk_bytes = 0
-                        await db.commit()
-                    except Exception:
-                        pass
-
+            # NOTE: the raw capture is intentionally kept on scratch disk here so
+            # clips can be re-rendered into a different layout from their source.
+            # The 24h retention sweep (cleanup_worker) purges it after the clip
+            # itself expires.
             return clip
 
-    async def re_render_clip(self, clip_id: int, new_headline: str) -> Optional[Clip]:
-        """Re-render an existing clip with an updated headline badge."""
+    async def re_render_clip(self, clip_id: int, new_headline: str, new_layout: Optional[str] = None) -> Optional[Clip]:
+        """
+        Re-render an existing clip with an updated headline and/or layout.
+
+        Layout changes are framed from the raw source capture when it is still on
+        scratch disk (full quality); otherwise they are re-framed from the
+        already-rendered clip. When the layout is unchanged only the headline is
+        re-burned, which is the fastest path.
+        """
         async with AsyncSessionLocal() as db:
             clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
             if not clip:
@@ -336,7 +401,14 @@ class FFmpegRenderWorker:
                 segment = (await db.execute(select(Segment).where(Segment.id == candidate.segment_id))).scalar_one_or_none()
 
             streamer = (await db.execute(select(Streamer).where(Streamer.id == clip.streamer_id))).scalar_one_or_none()
-            layout = (streamer.clip_layout if streamer and streamer.clip_layout else ClipLayout.SQUARE.value)
+
+            valid_layouts = {l.value for l in ClipLayout}
+            current_layout = (clip.clip_layout if clip.clip_layout else (streamer.clip_layout if streamer and streamer.clip_layout else ClipLayout.SQUARE.value))
+            requested_layout = (new_layout or "").lower() or None
+            if requested_layout and requested_layout not in valid_layouts:
+                requested_layout = None
+            layout = requested_layout or current_layout
+            layout_changed = bool(requested_layout) and requested_layout != (current_layout or "").lower()
 
             raw_seg_exists = bool(segment and Path(segment.file_path).exists())
             old_clip_exists = bool(clip.portrait_video_path and Path(clip.portrait_video_path).exists())
@@ -375,8 +447,18 @@ class FFmpegRenderWorker:
                     headline_text=new_headline,
                     layout=layout,
                 )
+            elif old_clip_exists and layout_changed:
+                # No raw source available: re-frame straight from the rendered clip.
+                rendered = self.render_clip(
+                    input_file=clip.portrait_video_path,
+                    start_sec=0.0,
+                    duration_sec=clip.duration_seconds,
+                    output_file=new_clip_path,
+                    headline_text=new_headline,
+                    layout=layout,
+                )
             elif old_clip_exists:
-                # Fast re-burn: repaint the headline band over the existing clip.
+                # Layout unchanged: fast re-burn of the headline band only.
                 rendered = self._reburn_headline(clip.portrait_video_path, new_clip_path, new_headline)
 
             if not rendered or not Path(new_clip_path).exists() or Path(new_clip_path).stat().st_size < 50000:
@@ -399,6 +481,7 @@ class FFmpegRenderWorker:
             clip.portrait_video_path = new_clip_path
             clip.thumbnail_path = new_thumb_path
             clip.file_size_bytes = Path(new_clip_path).stat().st_size
+            clip.clip_layout = layout
             await db.commit()
 
             from workers.storage_worker import storage_worker

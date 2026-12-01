@@ -235,6 +235,7 @@ class ClipReRenderRequest(BaseModel):
     headline: str
     caption: Optional[str] = None
     tags: Optional[str] = None
+    layout: Optional[ClipLayout] = None
 
 
 class ClipUpdate(BaseModel):
@@ -261,6 +262,7 @@ class ClipResponse(BaseModel):
     file_size_bytes: int
     resolution: str
     aspect_ratio: str
+    clip_layout: Optional[str] = None
     approval_status: str
     auto_post_eligible: bool
     created_at: datetime

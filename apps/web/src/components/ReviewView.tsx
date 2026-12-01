@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Film, Check, X, Clock, Play, Tag, Flame, ShieldAlert, AlertCircle, RefreshCw, Trash2 } from 'lucide-react';
-import { Clip } from '../types';
+import { Film, Check, X, Clock, Play, Tag, Flame, ShieldAlert, AlertCircle, RefreshCw, Trash2, LayoutTemplate } from 'lucide-react';
+import { Clip, ClipLayout, CLIP_LAYOUT_OPTIONS, clipLayoutLabel } from '../types';
 
 interface ReviewViewProps {
   clips: Clip[];
   onReviewClip: (id: number, action: 'approve' | 'reject', meta?: any) => Promise<void>;
-  onReRenderClip?: (id: number, headline: string, caption?: string, tags?: string) => Promise<any>;
+  onReRenderClip?: (id: number, headline: string, caption?: string, tags?: string, layout?: string) => Promise<any>;
   onDeleteClips: (ids: number[]) => Promise<{ deleted_count: number; deleted_ids: number[]; not_found_ids: number[] }>;
 }
 
@@ -16,6 +16,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
   const [editTitle, setEditTitle] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editTags, setEditTags] = useState('');
+  const [editLayout, setEditLayout] = useState<ClipLayout>('square');
   const [isProcessing, setIsProcessing] = useState(false);
   const [isReRendering, setIsReRendering] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -40,6 +41,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
       setEditTitle(activeClip.title);
       setEditDescription(activeClip.description || '');
       setEditTags(activeClip.tags || '');
+      setEditLayout((activeClip.clip_layout as ClipLayout) || 'square');
     }
   }, [activeClip?.id, activeClip?.title]);
 
@@ -48,6 +50,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
     setEditTitle(clip.title);
     setEditDescription(clip.description || '');
     setEditTags(clip.tags || '');
+    setEditLayout((clip.clip_layout as ClipLayout) || 'square');
   };
 
   const handleReRender = async () => {
@@ -60,16 +63,18 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
         activeClip.id,
         headline,
         editDescription || activeClip.description || '',
-        editTags || activeClip.tags || ''
+        editTags || activeClip.tags || '',
+        editLayout
       );
       setRefreshNonce(Date.now());
       if (updated) {
         setEditTitle(updated.title);
         if (updated.description) setEditDescription(updated.description);
         if (updated.tags) setEditTags(updated.tags);
+        if (updated.clip_layout) setEditLayout(updated.clip_layout as ClipLayout);
       }
     } catch (err: any) {
-      alert(err.message || 'Failed to re-burn headline onto video');
+      alert(err.message || 'Failed to re-render clip');
     } finally {
       setIsReRendering(false);
     }
@@ -274,8 +279,8 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
                     </div>
 
                     <div className="text-[11px] text-slate-400 flex items-center justify-between pt-2 border-t border-vice-border/60">
-                      <span>9:16 Vertical &bull; 1080p</span>
-                      <span className="text-vice-cyan font-semibold">Ready</span>
+                      <span className="truncate">{clipLayoutLabel(clip.clip_layout)}</span>
+                      <span className="text-vice-cyan font-semibold shrink-0">Ready</span>
                     </div>
                   </div>
                 </div>
@@ -328,7 +333,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
                           className="flex items-center gap-1 text-[11px] font-bold text-vice-pink hover:text-vice-orange disabled:opacity-40 transition-colors cursor-pointer"
                         >
                           <RefreshCw className={`w-3 h-3 ${isReRendering ? 'animate-spin' : ''}`} />
-                          {isReRendering ? 'Re-rendering Video...' : 'Update Headline on Video'}
+                          {isReRendering ? 'Re-rendering Video...' : 'Re-render Clip'}
                         </button>
                       )}
                     </div>
@@ -340,7 +345,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
                       className="w-full mt-1.5 px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white text-xs font-semibold focus:outline-none focus:border-vice-pink"
                     />
                     <p className="mt-1 text-[10px] text-slate-400">
-                      Edit the headline and click <strong>Update Headline on Video</strong> to re-burn it directly onto the video card badge.
+                      Edit the headline and/or layout, then click <strong>Re-render Clip</strong> to re-burn the headline and re-frame the video in the selected layout.
                     </p>
                   </div>
 
@@ -370,11 +375,40 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
                     />
                   </div>
 
+                  {/* Video Layout Picker */}
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <LayoutTemplate className="w-3.5 h-3.5 text-vice-cyan" />
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Video Layout
+                      </span>
+                    </div>
+                    <select
+                      value={editLayout}
+                      onChange={(e) => setEditLayout(e.target.value as ClipLayout)}
+                      className="w-full mt-1.5 px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white text-xs font-semibold focus:outline-none focus:border-vice-pink"
+                    >
+                      {CLIP_LAYOUT_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="mt-1 text-[10px] text-slate-400">
+                      Pick a framing, then click <strong>Update Headline on Video</strong> to re-render this clip in the new layout.
+                      {activeClip.clip_layout && (
+                        <> Current: <span className="text-vice-cyan font-semibold">{clipLayoutLabel(activeClip.clip_layout)}</span>.</>
+                      )}
+                    </p>
+                  </div>
+
                   {/* Highlights Spec Card */}
                   <div className="p-3.5 rounded-xl bg-vice-dark border border-vice-border space-y-2">
                     <div className="flex items-center justify-between text-slate-300">
                       <span>Video Layout:</span>
-                      <span className="font-semibold text-vice-cyan">Square Frame + Headline</span>
+                      <span className="font-semibold text-vice-cyan">
+                        {clipLayoutLabel(editLayout)}
+                      </span>
                     </div>
                     <div className="flex items-center justify-between text-slate-300">
                       <span>Aspect Ratio:</span>

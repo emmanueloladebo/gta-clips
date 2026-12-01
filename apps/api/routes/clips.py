@@ -201,11 +201,12 @@ async def re_render_clip_endpoint(
     user: User = Depends(require_current_user)
 ):
     """
-    Re-render a clip with an edited headline burned onto the middle white card.
+    Re-render a clip with an edited headline and/or layout burned onto the video.
     Updates local scratch video, uploads fresh MP4 to Cloudflare R2, and refreshes preview URL.
     """
     from workers.render_worker import render_worker
-    re_rendered = await render_worker.re_render_clip(clip_id, payload.headline)
+    layout_value = payload.layout.value if payload.layout else None
+    re_rendered = await render_worker.re_render_clip(clip_id, payload.headline, layout_value)
     if not re_rendered:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -225,10 +226,10 @@ async def re_render_clip_endpoint(
 
     db.add(AuditEvent(
         actor=user.username,
-        action="re_render_clip_headline",
+        action="re_render_clip",
         target_type="clip",
         target_id=str(clip.id),
-        details_json={"headline": payload.headline}
+        details_json={"headline": payload.headline, "layout": layout_value}
     ))
 
     await db.commit()
