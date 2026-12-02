@@ -16,6 +16,7 @@ export const App: React.FC = () => {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(Boolean(getAuthToken()));
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [currentTab, setCurrentTab] = useState<string>('overview');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [reviewClipId, setReviewClipId] = useState<number | null>(null);
 
   // Core Data States
@@ -196,7 +197,13 @@ export const App: React.FC = () => {
     <div className="min-h-screen bg-vice-dark text-slate-100 flex flex-col">
       {!isAuthenticated && <LoginModal onLogin={handleLogin} />}
 
-      <Header storage={storage} health={health} onLogout={handleLogout} />
+      <Header
+        storage={storage}
+        health={health}
+        onLogout={handleLogout}
+        mobileMenuOpen={mobileMenuOpen}
+        onToggleMobileMenu={() => setMobileMenuOpen((v) => !v)}
+      />
 
       <div className="flex-1 flex overflow-hidden">
         <Sidebar
@@ -206,9 +213,11 @@ export const App: React.FC = () => {
           liveStreamersCount={liveStreamersCount}
           totalClipsCount={clips.length}
           isAdmin={isAdmin}
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
         />
 
-        <main className="flex-1 overflow-y-auto p-6 lg:p-8 max-w-7xl mx-auto w-full">
+        <main className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8 pb-20 lg:pb-8 max-w-7xl mx-auto w-full">
           {currentTab === 'overview' && (
             <OverviewView
               metrics={metrics}

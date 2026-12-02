@@ -341,7 +341,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
               )}
             </div>
 
-            <div className="max-h-[760px] overflow-y-auto p-2 space-y-1.5">
+            <div className="max-h-[260px] lg:max-h-[760px] overflow-y-auto p-2 space-y-1.5">
               {filteredClips.map((clip) => {
                 const isActive = activeClip?.id === clip.id;
                 const meta = STATUS_META[clip.approval_status as Exclude<FilterKey, 'all'>];
@@ -441,7 +441,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                 </div>
               </div>
 
-              <div className="p-5 grid grid-cols-1 xl:grid-cols-[minmax(0,280px)_minmax(0,1fr)] gap-6 items-start">
+              <div className="p-3 sm:p-5 grid grid-cols-1 xl:grid-cols-[minmax(0,280px)_minmax(0,1fr)] gap-5 sm:gap-6 items-start">
                 {/* Preview */}
                 <div className="flex flex-col items-center xl:sticky xl:top-4">
                   <div className="relative w-full max-w-[264px] mx-auto">
@@ -561,7 +561,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                       <span className="text-[10px] text-slate-600">tap to preview</span>
                     </div>
 
-                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
                       {CLIP_LAYOUT_OPTIONS.map((option) => {
                         const selected = editLayout === option.value;
                         return (
