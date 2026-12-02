@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
-import { Sliders, Shield, CheckCircle2, AlertCircle, HardDrive, Key, Lock, Cpu, Zap, Power, ArrowRight } from 'lucide-react';
-import { HealthStatus, AiModelSettings } from '../types';
+import React, { useEffect, useState } from 'react';
+import { Sliders, Shield, CheckCircle2, AlertCircle, HardDrive, Key, Lock, Cpu, Zap, Power, ArrowRight, Users, UserPlus, Trash2 } from 'lucide-react';
+import { HealthStatus, AiModelSettings, Streamer, UserProfile } from '../types';
+import { api } from '../api';
 
 interface SettingsViewProps {
   health: HealthStatus | null;
   aiSettings: AiModelSettings | null;
+  streamers?: Streamer[];
   onToggleRouter?: () => Promise<void>;
   onUpdateAiSettings?: (data: Partial<AiModelSettings>) => Promise<void>;
 }
@@ -12,10 +14,97 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   health,
   aiSettings,
+  streamers = [],
   onToggleRouter,
   onUpdateAiSettings,
 }) => {
   const [toggling, setToggling] = useState(false);
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [newUsername, setNewUsername] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newStreamerIds, setNewStreamerIds] = useState<number[]>([]);
+  const [creatingUser, setCreatingUser] = useState(false);
+  const [savingUserId, setSavingUserId] = useState<number | null>(null);
+
+  const loadUsers = async () => {
+    try {
+      const list = await api.getUsers();
+      setUsers(list);
+    } catch {
+      // ignore if non-admin
+    }
+  };
+
+  useEffect(() => {
+    loadUsers();
+  }, []);
+
+  const toggleNewStreamer = (id: number) => {
+    setNewStreamerIds((prev) =>
+      prev.includes(id) ? prev.filter((sid) => sid !== id) : [...prev, id]
+    );
+  };
+
+  const handleCreateClipper = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newUsername.trim() || !newEmail.trim() || newPassword.length < 6) return;
+    setCreatingUser(true);
+    try {
+      await api.createClipperUser({
+        username: newUsername.trim(),
+        email: newEmail.trim(),
+        password: newPassword,
+        streamer_ids: newStreamerIds,
+      });
+      setNewUsername('');
+      setNewEmail('');
+      setNewPassword('');
+      setNewStreamerIds([]);
+      await loadUsers();
+    } catch (err: any) {
+      alert(err.message || 'Failed to create clipper account');
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
+  const handleToggleUserStreamer = async (u: UserProfile, streamerId: number) => {
+    const nextIds = u.streamer_ids.includes(streamerId)
+      ? u.streamer_ids.filter((id) => id !== streamerId)
+      : [...u.streamer_ids, streamerId];
+    setSavingUserId(u.id);
+    try {
+      await api.updateClipperUser(u.id, { streamer_ids: nextIds });
+      await loadUsers();
+    } catch (err: any) {
+      alert(err.message || 'Failed to update access');
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const handleToggleUserActive = async (u: UserProfile) => {
+    setSavingUserId(u.id);
+    try {
+      await api.updateClipperUser(u.id, { is_active: !u.is_active });
+      await loadUsers();
+    } catch (err: any) {
+      alert(err.message || 'Failed to update user');
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const handleDeleteUser = async (u: UserProfile) => {
+    if (!window.confirm(`Remove clipper account "${u.username}"?`)) return;
+    try {
+      await api.deleteClipperUser(u.id);
+      await loadUsers();
+    } catch (err: any) {
+      alert(err.message || 'Failed to delete user');
+    }
+  };
 
   const handleToggle = async () => {
     if (!onToggleRouter) return;
@@ -276,6 +365,161 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               All recording, transcribing, AI scoring, video editing, and social posting run in Docker containers on the cloud server. Your computer never has to do the heavy lifting.
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Team & Clipper Access */}
+      <div className="p-6 rounded-2xl bg-vice-card border border-vice-border space-y-5">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-vice-dark flex items-center justify-center text-vice-pink">
+            <Users className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="font-bold text-white text-sm">Team & Clipper Access</h3>
+            <p className="text-xs text-slate-400">
+              Create login accounts for other clippers and choose exactly which streamer(s) they can view and download clips for.
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleCreateClipper} className="p-4 rounded-xl bg-vice-dark border border-vice-border space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <input
+              type="text"
+              required
+              minLength={3}
+              value={newUsername}
+              onChange={(e) => setNewUsername(e.target.value)}
+              placeholder="Clipper username (e.g. john)"
+              className="px-3 py-2 rounded-xl bg-vice-card border border-vice-border text-xs text-white placeholder-slate-500 focus:outline-none focus:border-vice-pink"
+            />
+            <input
+              type="email"
+              required
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+              placeholder="Email (e.g. john@example.com)"
+              className="px-3 py-2 rounded-xl bg-vice-card border border-vice-border text-xs text-white placeholder-slate-500 focus:outline-none focus:border-vice-pink"
+            />
+            <input
+              type="password"
+              required
+              minLength={6}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Password (min 6 chars)"
+              className="px-3 py-2 rounded-xl bg-vice-card border border-vice-border text-xs text-white placeholder-slate-500 focus:outline-none focus:border-vice-pink"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Allow access to these streamers:
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {streamers.map((s) => {
+                const checked = newStreamerIds.includes(s.id);
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => toggleNewStreamer(s.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                      checked
+                        ? 'bg-vice-pink/20 border-vice-pink text-white'
+                        : 'bg-vice-card border-vice-border text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {s.display_name} ({s.platform})
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={creatingUser}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-vice-pink to-vice-orange text-white text-xs font-bold hover:opacity-95 disabled:opacity-50"
+          >
+            <UserPlus className="w-4 h-4" />
+            {creatingUser ? 'Creating...' : 'Create Clipper Account'}
+          </button>
+        </form>
+
+        <div className="space-y-3">
+          {users.filter((u) => !u.is_admin).length === 0 ? (
+            <p className="text-xs text-slate-500">No clipper accounts added yet.</p>
+          ) : (
+            users
+              .filter((u) => !u.is_admin)
+              .map((u) => (
+                <div
+                  key={u.id}
+                  className="p-4 rounded-xl bg-vice-dark border border-vice-border flex flex-col gap-3"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-white text-sm">{u.username}</span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                            u.is_active
+                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                              : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                          }`}
+                        >
+                          {u.is_active ? 'Active' : 'Paused'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-400">{u.email}</p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={savingUserId === u.id}
+                        onClick={() => handleToggleUserActive(u)}
+                        className="px-2.5 py-1.5 rounded-lg bg-vice-card border border-vice-border text-[11px] font-semibold text-slate-300 hover:text-white"
+                      >
+                        {u.is_active ? 'Pause' : 'Activate'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteUser(u)}
+                        className="p-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 hover:bg-rose-500/20"
+                        title="Remove clipper"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] text-slate-500 mr-1">Assigned streamers:</span>
+                    {streamers.map((s) => {
+                      const hasAccess = u.streamer_ids.includes(s.id);
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          disabled={savingUserId === u.id}
+                          onClick={() => handleToggleUserStreamer(u, s.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all ${
+                            hasAccess
+                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                              : 'bg-vice-card border-vice-border text-slate-500 hover:text-slate-300'
+                          }`}
+                        >
+                          {hasAccess ? '✓ ' : '+ '}
+                          {s.display_name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))
+          )}
         </div>
       </div>
     </div>

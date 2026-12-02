@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.shared.config import settings
 from packages.shared.database import get_db
 from packages.shared.models import SystemConfig, User, AuditEvent
-from apps.api.auth import require_current_user
+from apps.api.auth import require_admin_user
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -57,7 +57,7 @@ async def set_config(db: AsyncSession, key: str, val: str) -> None:
 @router.get("/ai-models", response_model=AiModelSettings)
 async def get_ai_model_settings(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user)
+    user: User = Depends(require_admin_user)
 ):
     """Get active AI highlight extraction engine settings."""
     router_enabled_str = await get_or_set_config(db, "router_enabled", "true")
@@ -80,7 +80,7 @@ async def get_ai_model_settings(
 async def update_ai_model_settings(
     payload: AiModelSettingsUpdate,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user)
+    user: User = Depends(require_admin_user)
 ):
     """Update active AI highlight extraction engine settings."""
     if payload.router_enabled is not None:
@@ -108,7 +108,7 @@ async def update_ai_model_settings(
 @router.post("/ai-models/toggle-router", response_model=AiModelSettings)
 async def toggle_router_engine(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user)
+    user: User = Depends(require_admin_user)
 ):
     """Quick toggle to turn 9router ON/OFF to preserve API credits."""
     router_enabled_str = await get_or_set_config(db, "router_enabled", "true")

@@ -7,9 +7,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.database import get_db
-from packages.shared.models import Candidate, Segment, Clip, User
+from packages.shared.models import Candidate, Segment, StreamSession, Clip, User
 from packages.shared.schemas import CandidateResponse
-from apps.api.auth import require_current_user
+from apps.api.auth import require_current_user, get_allowed_streamer_ids, ensure_streamer_access
 
 router = APIRouter(prefix="/api/candidates", tags=["candidates"])
 
@@ -22,6 +22,13 @@ async def list_candidates(
     user: User = Depends(require_current_user)
 ):
     stmt = select(Candidate).order_by(Candidate.score.desc(), Candidate.id.desc())
+    allowed = await get_allowed_streamer_ids(user, db)
+    if allowed is not None:
+        if not allowed:
+            return []
+        stmt = stmt.join(Segment, Candidate.segment_id == Segment.id).join(
+            StreamSession, Segment.session_id == StreamSession.id
+        ).where(StreamSession.streamer_id.in_(allowed))
     if segment_id:
         stmt = stmt.where(Candidate.segment_id == segment_id)
     if min_score is not None:
@@ -41,4 +48,9 @@ async def get_candidate(
     candidate = (await db.execute(stmt)).scalar_one_or_none()
     if not candidate:
         raise HTTPException(status_code=404, detail="Candidate not found")
+    seg = (await db.execute(select(Segment).where(Segment.id == candidate.segment_id))).scalar_one_or_none()
+    if seg:
+        sess = (await db.execute(select(StreamSession).where(StreamSession.id == seg.session_id))).scalar_one_or_none()
+        if sess:
+            await ensure_streamer_access(user, sess.streamer_id, db)
     return candidate

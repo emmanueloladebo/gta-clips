@@ -15,7 +15,10 @@ from packages.shared.models import Streamer, CreatorPermission, AuditEvent, User
 from packages.shared.enums import StreamerStatus, PermissionStatus
 from packages.shared.schemas import StreamerCreate, StreamerUpdate, StreamerResponse
 from packages.shared.platforms import check_streamer_live
-from apps.api.auth import require_current_user
+from apps.api.auth import (
+    require_current_user, require_admin_user,
+    get_allowed_streamer_ids, ensure_streamer_access,
+)
 
 router = APIRouter(prefix="/api/streamers", tags=["streamers"])
 
@@ -26,6 +29,11 @@ async def list_streamers(
     user: User = Depends(require_current_user)
 ):
     stmt = select(Streamer).options(selectinload(Streamer.permissions)).order_by(Streamer.id.desc())
+    allowed = await get_allowed_streamer_ids(user, db)
+    if allowed is not None:
+        if not allowed:
+            return []
+        stmt = stmt.where(Streamer.id.in_(allowed))
     result = await db.execute(stmt)
     return result.scalars().all()
 
@@ -34,7 +42,7 @@ async def list_streamers(
 async def create_streamer(
     payload: StreamerCreate,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user)
+    user: User = Depends(require_admin_user)
 ):
     # Check for existing channel_id on same platform
     stmt = select(Streamer).where(
@@ -103,6 +111,7 @@ async def get_streamer(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_current_user)
 ):
+    await ensure_streamer_access(user, streamer_id, db)
     stmt = select(Streamer).options(selectinload(Streamer.permissions)).where(Streamer.id == streamer_id)
     streamer = (await db.execute(stmt)).scalar_one_or_none()
     if not streamer:
@@ -115,7 +124,7 @@ async def update_streamer(
     streamer_id: int,
     payload: StreamerUpdate,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user)
+    user: User = Depends(require_admin_user)
 ):
     stmt = select(Streamer).options(selectinload(Streamer.permissions)).where(Streamer.id == streamer_id)
     streamer = (await db.execute(stmt)).scalar_one_or_none()
@@ -160,7 +169,7 @@ async def update_streamer(
 async def delete_streamer(
     streamer_id: int,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user)
+    user: User = Depends(require_admin_user)
 ):
     stmt = select(Streamer).where(Streamer.id == streamer_id)
     streamer = (await db.execute(stmt)).scalar_one_or_none()
@@ -182,7 +191,7 @@ async def delete_streamer(
 async def toggle_streamer_recording(
     streamer_id: int,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user)
+    user: User = Depends(require_admin_user)
 ):
     """Toggle auto-recording ON/OFF for a streamer. If toggled off, any running capture process is terminated immediately."""
     stmt = select(Streamer).options(selectinload(Streamer.permissions)).where(Streamer.id == streamer_id)
@@ -228,7 +237,7 @@ async def toggle_streamer_recording(
 async def trigger_live_check(
     streamer_id: int,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user)
+    user: User = Depends(require_admin_user)
 ):
     stmt = select(Streamer).options(selectinload(Streamer.permissions)).where(Streamer.id == streamer_id)
     streamer = (await db.execute(stmt)).scalar_one_or_none()
@@ -308,7 +317,7 @@ async def trigger_instant_capture(
     streamer_id: int,
     duration: int = 60,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user)
+    user: User = Depends(require_admin_user)
 ):
     """
     On-demand capture test (Asynchronous): starts recording a live stream slice in the background,

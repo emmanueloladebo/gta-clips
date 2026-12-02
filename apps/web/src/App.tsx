@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { api, getAuthToken, removeAuthToken } from './api';
-import { Streamer, Clip, Candidate, DestinationAccount, PublishJob, StorageUsage, SystemMetrics, HealthStatus, AiModelSettings } from './types';
+import { Streamer, Clip, Candidate, DestinationAccount, PublishJob, StorageUsage, SystemMetrics, HealthStatus, AiModelSettings, UserProfile } from './types';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { OverviewView } from './components/OverviewView';
 import { StreamersView } from './components/StreamersView';
+import { CollectionsView } from './components/CollectionsView';
 import { ReviewView } from './components/ReviewView';
 import { PublishingView } from './components/PublishingView';
 import { StorageView } from './components/StorageView';
@@ -13,7 +14,9 @@ import { LoginModal } from './components/LoginModal';
 
 export const App: React.FC = () => {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(Boolean(getAuthToken()));
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [currentTab, setCurrentTab] = useState<string>('overview');
+  const [reviewClipId, setReviewClipId] = useState<number | null>(null);
 
   // Core Data States
   const [streamers, setStreamers] = useState<Streamer[]>([]);
@@ -41,6 +44,7 @@ export const App: React.FC = () => {
         metricsData,
         autoPostData,
         aiSettingsData,
+        meData,
       ] = await Promise.allSettled([
         api.getStreamers(),
         api.getClips(),
@@ -52,6 +56,7 @@ export const App: React.FC = () => {
         api.getMetrics(),
         api.getAutoPostStatus(),
         api.getAiModelSettings(),
+        api.getMe(),
       ]);
 
       if (streamersData.status === 'fulfilled') setStreamers(streamersData.value);
@@ -64,6 +69,7 @@ export const App: React.FC = () => {
       if (metricsData.status === 'fulfilled') setMetrics(metricsData.value);
       if (autoPostData.status === 'fulfilled') setAutoPostEnabled(autoPostData.value.auto_post_enabled);
       if (aiSettingsData.status === 'fulfilled') setAiSettings(aiSettingsData.value);
+      if (meData.status === 'fulfilled') setCurrentUser(meData.value);
     } catch (err) {
       console.error('Fetch error:', err);
     }
@@ -85,6 +91,7 @@ export const App: React.FC = () => {
 
   const handleLogout = () => {
     removeAuthToken();
+    setCurrentUser(null);
     setIsAuthenticated(false);
   };
 
@@ -183,6 +190,7 @@ export const App: React.FC = () => {
 
   const pendingClipsCount = clips.filter((c) => c.approval_status === 'pending_review').length;
   const liveStreamersCount = streamers.filter((s) => s.live_status === 'live').length;
+  const isAdmin = currentUser ? currentUser.is_admin : true;
 
   return (
     <div className="min-h-screen bg-vice-dark text-slate-100 flex flex-col">
@@ -196,6 +204,8 @@ export const App: React.FC = () => {
           onTabChange={setCurrentTab}
           pendingClipsCount={pendingClipsCount}
           liveStreamersCount={liveStreamersCount}
+          totalClipsCount={clips.length}
+          isAdmin={isAdmin}
         />
 
         <main className="flex-1 overflow-y-auto p-6 lg:p-8 max-w-7xl mx-auto w-full">
@@ -223,16 +233,29 @@ export const App: React.FC = () => {
             />
           )}
 
+          {currentTab === 'collections' && (
+            <CollectionsView
+              streamers={streamers}
+              clips={clips}
+              onOpenInReview={(clipId) => {
+                setReviewClipId(clipId);
+                setCurrentTab('review');
+              }}
+            />
+          )}
+
           {currentTab === 'review' && (
             <ReviewView
               clips={clips}
+              initialClipId={reviewClipId}
+              isAdmin={isAdmin}
               onReviewClip={handleReviewClip}
               onReRenderClip={handleReRenderClip}
               onDeleteClips={handleDeleteClips}
             />
           )}
 
-          {currentTab === 'publishing' && (
+          {isAdmin && currentTab === 'publishing' && (
             <PublishingView
               destinations={destinations}
               jobs={jobs}
@@ -246,14 +269,15 @@ export const App: React.FC = () => {
             />
           )}
 
-          {currentTab === 'storage' && (
+          {isAdmin && currentTab === 'storage' && (
             <StorageView storage={storage} onTriggerCleanup={handleTriggerCleanup} />
           )}
 
-          {currentTab === 'settings' && (
+          {isAdmin && currentTab === 'settings' && (
             <SettingsView
               health={health}
               aiSettings={aiSettings}
+              streamers={streamers}
               onToggleRouter={handleToggleRouter}
               onUpdateAiSettings={handleUpdateAiSettings}
             />

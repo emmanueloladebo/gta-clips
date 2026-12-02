@@ -1,11 +1,13 @@
 import React from 'react';
-import { Radio, Users, Film, Send, HardDrive, Sliders, PlayCircle } from 'lucide-react';
+import { Radio, Users, Film, FolderOpen, Send, HardDrive, Sliders, PlayCircle } from 'lucide-react';
 
 interface SidebarProps {
   currentTab: string;
   onTabChange: (tab: string) => void;
   pendingClipsCount: number;
   liveStreamersCount: number;
+  totalClipsCount?: number;
+  isAdmin?: boolean;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -13,6 +15,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onTabChange,
   pendingClipsCount,
   liveStreamersCount,
+  totalClipsCount = 0,
+  isAdmin = true,
 }) => {
   const navItems = [
     {
@@ -21,11 +25,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Radio,
       badge: liveStreamersCount > 0 ? `${liveStreamersCount} live` : null,
       badgeColor: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
+      adminOnly: false,
     },
     {
       id: 'streamers',
       label: 'Streamers',
       icon: Users,
+      adminOnly: false,
+    },
+    {
+      id: 'collections',
+      label: 'Collections',
+      icon: FolderOpen,
+      badge: totalClipsCount > 0 ? `${totalClipsCount}` : null,
+      badgeColor: 'bg-vice-cyan/15 text-vice-cyan border-vice-cyan/30',
+      adminOnly: false,
     },
     {
       id: 'review',
@@ -33,23 +47,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Film,
       badge: pendingClipsCount > 0 ? `${pendingClipsCount}` : null,
       badgeColor: 'bg-vice-pink/20 text-vice-pink border-vice-pink/30',
+      adminOnly: false,
     },
     {
       id: 'publishing',
       label: 'Publishing',
       icon: Send,
+      adminOnly: true,
     },
     {
       id: 'storage',
       label: 'Storage & Retention',
       icon: HardDrive,
+      adminOnly: true,
     },
     {
       id: 'settings',
       label: 'Settings',
       icon: Sliders,
+      adminOnly: true,
     },
-  ];
+  ].filter((item) => isAdmin || !item.adminOnly);
 
   return (
     <aside className="w-64 border-r border-vice-border bg-vice-card flex flex-col justify-between p-4 shrink-0">

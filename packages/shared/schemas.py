@@ -33,8 +33,22 @@ class UserResponse(BaseModel):
     is_active: bool
     is_admin: bool
     created_at: datetime
+    streamer_ids: List[int] = []
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ClipperCreate(BaseModel):
+    username: str = Field(..., min_length=3, max_length=50)
+    email: str = Field(..., pattern=r"^[^@]+@[^@]+\.[^@]+$")
+    password: str = Field(..., min_length=6)
+    streamer_ids: List[int] = []
+
+
+class ClipperUpdate(BaseModel):
+    is_active: Optional[bool] = None
+    password: Optional[str] = Field(default=None, min_length=6)
+    streamer_ids: Optional[List[int]] = None
 
 
 class TokenResponse(BaseModel):

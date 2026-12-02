@@ -167,3 +167,13 @@ export interface AiModelSettings {
   router_available: boolean;
   groq_available: boolean;
 }
+
+export interface UserProfile {
+  id: number;
+  username: string;
+  email: string;
+  is_active: boolean;
+  is_admin: boolean;
+  created_at: string;
+  streamer_ids: number[];
+}

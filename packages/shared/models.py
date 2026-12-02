@@ -34,6 +34,22 @@ class User(Base):
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
+    streamer_access: Mapped[List["UserStreamerAccess"]] = relationship(
+        "UserStreamerAccess", back_populates="user", cascade="all, delete-orphan", lazy="selectin"
+    )
+
+
+class UserStreamerAccess(Base):
+    """Maps non-admin clipper accounts to the specific streamers they are allowed to access."""
+    __tablename__ = "user_streamer_access"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    streamer_id: Mapped[int] = mapped_column(Integer, ForeignKey("streamers.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    user: Mapped["User"] = relationship("User", back_populates="streamer_access")
+
 
 class Streamer(Base):
     __tablename__ = "streamers"

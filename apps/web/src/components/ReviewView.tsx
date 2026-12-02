@@ -12,12 +12,15 @@ import {
   CheckCheck,
   Inbox,
   ChevronRight,
+  Download,
 } from 'lucide-react';
 import { Clip, ClipLayout, CLIP_LAYOUT_OPTIONS, clipLayoutLabel } from '../types';
 import { api } from '../api';
 
 interface ReviewViewProps {
   clips: Clip[];
+  initialClipId?: number | null;
+  isAdmin?: boolean;
   onReviewClip: (id: number, action: 'approve' | 'reject', meta?: any) => Promise<void>;
   onReRenderClip?: (id: number, headline: string, caption?: string, tags?: string, layout?: string) => Promise<any>;
   onDeleteClips: (ids: number[]) => Promise<{ deleted_count: number; deleted_ids: number[]; not_found_ids: number[] }>;
@@ -83,10 +86,17 @@ const StatChip: React.FC<{
   </button>
 );
 
-export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onReRenderClip, onDeleteClips }) => {
-  const [selectedClipId, setSelectedClipId] = useState<number | null>(clips[0]?.id || null);
+export const ReviewView: React.FC<ReviewViewProps> = ({
+  clips,
+  initialClipId,
+  isAdmin = true,
+  onReviewClip,
+  onReRenderClip,
+  onDeleteClips,
+}) => {
+  const [selectedClipId, setSelectedClipId] = useState<number | null>(initialClipId || clips[0]?.id || null);
   const [selectedClipIds, setSelectedClipIds] = useState<number[]>([]);
-  const [filter, setFilter] = useState<FilterKey>('pending_review');
+  const [filter, setFilter] = useState<FilterKey>(initialClipId ? 'all' : 'pending_review');
   const [editTitle, setEditTitle] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editTags, setEditTags] = useState('');
@@ -120,6 +130,13 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
   const previewKey = activeClip
     ? `video-${activeClip.id}-${showDraft ? `draft-${editLayout}` : 'full'}-${refreshNonce}`
     : 'none';
+
+  useEffect(() => {
+    if (initialClipId) {
+      setSelectedClipId(initialClipId);
+      setFilter('all');
+    }
+  }, [initialClipId]);
 
   useEffect(() => {
     setSelectedClipIds([]);
@@ -311,15 +328,17 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
                 />
                 {selectedClipIds.length > 0 ? `${selectedClipIds.length} selected` : `All ${filteredClips.length}`}
               </label>
-              <button
-                type="button"
-                onClick={handleDeleteSelected}
-                disabled={isDeleting || selectedClipIds.length === 0}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 text-[11px] font-bold hover:bg-rose-500/20 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                {isDeleting ? 'Deleting…' : 'Delete'}
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={handleDeleteSelected}
+                  disabled={isDeleting || selectedClipIds.length === 0}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 text-[11px] font-bold hover:bg-rose-500/20 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {isDeleting ? 'Deleting…' : 'Delete'}
+                </button>
+              )}
             </div>
 
             <div className="max-h-[760px] overflow-y-auto p-2 space-y-1.5">
@@ -402,14 +421,24 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ clips, onReviewClip, onR
                     {activeClip.title}
                   </p>
                 </div>
-                <a
-                  href={`/api/clips/${activeClip.id}/stream`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[11px] font-semibold text-slate-400 hover:text-vice-pink transition-colors shrink-0"
-                >
-                  Open MP4 ↗
-                </a>
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={api.clipDownloadUrl(activeClip.id)}
+                    download
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-vice-dark border border-vice-border text-[11px] font-bold text-white hover:border-vice-pink/60 hover:text-vice-pink transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download
+                  </a>
+                  <a
+                    href={`/api/clips/${activeClip.id}/stream`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11px] font-semibold text-slate-400 hover:text-vice-pink transition-colors"
+                  >
+                    Open MP4 ↗
+                  </a>
+                </div>
               </div>
 
               <div className="p-5 grid grid-cols-1 xl:grid-cols-[minmax(0,280px)_minmax(0,1fr)] gap-6 items-start">

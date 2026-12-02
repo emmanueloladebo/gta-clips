@@ -1,6 +1,6 @@
 import {
   Streamer, Clip, Candidate, DestinationAccount,
-  PublishJob, StorageUsage, SystemMetrics, HealthStatus, AiModelSettings
+  PublishJob, StorageUsage, SystemMetrics, HealthStatus, AiModelSettings, UserProfile
 } from './types';
 
 const API_BASE = '/api';
@@ -55,7 +55,14 @@ export const api = {
     return data;
   },
 
-  getMe: () => request<any>('/auth/me'),
+  getMe: () => request<UserProfile>('/auth/me'),
+  getUsers: () => request<UserProfile[]>('/auth/users'),
+  createClipperUser: (data: { username: string; email: string; password: string; streamer_ids: number[] }) =>
+    request<UserProfile>('/auth/users', { method: 'POST', body: JSON.stringify(data) }),
+  updateClipperUser: (id: number, data: { is_active?: boolean; password?: string; streamer_ids?: number[] }) =>
+    request<UserProfile>(`/auth/users/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteClipperUser: (id: number) =>
+    request<any>(`/auth/users/${id}`, { method: 'DELETE' }),
 
   // Streamers
   getStreamers: () => request<Streamer[]>('/streamers'),
@@ -101,6 +108,10 @@ export const api = {
     `${API_BASE}/clips/${id}/layout-preview/${layout}/frame`,
   clipLayoutPreviewClipUrl: (id: number, layout: string) =>
     `${API_BASE}/clips/${id}/layout-preview/${layout}/clip`,
+  clipDownloadUrl: (id: number) => {
+    const token = getAuthToken();
+    return `${API_BASE}/clips/${id}/download${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+  },
 
   // Publishing
   getDestinations: () => request<DestinationAccount[]>('/publishing/destinations'),

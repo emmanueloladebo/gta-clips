@@ -2,7 +2,7 @@
 Authentication and security helpers for FastAPI.
 """
 from datetime import datetime, timezone, timedelta
-from typing import Optional
+from typing import Optional, Set
 import jwt
 import bcrypt
 from fastapi import Depends, HTTPException, status
@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.config import settings
 from packages.shared.database import get_db
-from packages.shared.models import User
+from packages.shared.models import User, UserStreamerAccess
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token", auto_error=False)
 
@@ -81,6 +81,59 @@ async def require_current_user(
         )
     if not user.is_active:
         raise HTTPException(status_code=400, detail="Inactive user account")
+    return user
+
+
+async def require_admin_user(
+    user: User = Depends(require_current_user)
+) -> User:
+    if not user.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access required"
+        )
+    return user
+
+
+async def get_allowed_streamer_ids(user: User, db: AsyncSession) -> Optional[Set[int]]:
+    """
+    Returns None for admins (unrestricted access), or the set of streamer IDs
+    explicitly assigned to a non-admin clipper user.
+    """
+    if user.is_admin:
+        return None
+    rows = (
+        await db.execute(
+            select(UserStreamerAccess.streamer_id).where(UserStreamerAccess.user_id == user.id)
+        )
+    ).scalars().all()
+    return set(rows)
+
+
+async def ensure_streamer_access(user: User, streamer_id: int, db: AsyncSession) -> None:
+    """Raise 403 if a non-admin user tries to access an unassigned streamer."""
+    allowed = await get_allowed_streamer_ids(user, db)
+    if allowed is not None and streamer_id not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this streamer"
+        )
+
+
+async def resolve_user_from_token_str(token: Optional[str], db: AsyncSession) -> Optional[User]:
+    """Decode a raw JWT string (e.g. from a download query param) into an active User."""
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, settings.SESSION_SECRET, algorithms=[ALGORITHM])
+        username: Optional[str] = payload.get("sub")
+        if not username:
+            return None
+    except jwt.PyJWTError:
+        return None
+    user = (await db.execute(select(User).where(User.username == username))).scalar_one_or_none()
+    if not user or not user.is_active:
+        return None
     return user
 
 

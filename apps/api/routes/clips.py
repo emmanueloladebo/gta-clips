@@ -3,9 +3,10 @@ Clip review, approval, and streaming endpoints.
 """
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 from typing import Any, Dict, List, Optional
 import asyncio
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -18,7 +19,10 @@ from packages.shared.models import Clip, Streamer, CreatorPermission, AuditEvent
 from packages.shared.enums import ApprovalStatus, PermissionStatus
 from packages.shared.schemas import ClipResponse, ClipUpdate, ClipApprovalRequest, ClipReRenderRequest
 from packages.shared.storage import storage_manager
-from apps.api.auth import require_current_user
+from apps.api.auth import (
+    require_current_user, require_admin_user, get_current_user,
+    get_allowed_streamer_ids, ensure_streamer_access, resolve_user_from_token_str,
+)
 
 router = APIRouter(prefix="/api/clips", tags=["clips"])
 
@@ -50,9 +54,16 @@ async def list_clips(
     user: User = Depends(require_current_user)
 ):
     stmt = select(Clip).order_by(Clip.id.desc())
+    allowed = await get_allowed_streamer_ids(user, db)
+    if allowed is not None:
+        if not allowed:
+            return []
+        stmt = stmt.where(Clip.streamer_id.in_(allowed))
     if approval_status:
         stmt = stmt.where(Clip.approval_status == approval_status)
     if streamer_id:
+        if allowed is not None and streamer_id not in allowed:
+            raise HTTPException(status_code=403, detail="You do not have access to this streamer")
         stmt = stmt.where(Clip.streamer_id == streamer_id)
 
     result = await db.execute(stmt)
@@ -64,7 +75,7 @@ async def list_clips(
 async def delete_clips(
     payload: BulkClipDeleteRequest,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user),
+    user: User = Depends(require_admin_user),
 ) -> Dict[str, Any]:
     """Permanently delete selected clips and their local/R2 media."""
     requested_ids = list(dict.fromkeys(payload.clip_ids))
@@ -105,6 +116,7 @@ async def get_clip(
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
+    await ensure_streamer_access(user, clip.streamer_id, db)
     return enrich_clip_urls(clip)
 
 
@@ -119,6 +131,7 @@ async def update_clip(
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
+    await ensure_streamer_access(user, clip.streamer_id, db)
 
     if payload.title is not None:
         clip.title = payload.title
@@ -149,6 +162,7 @@ async def review_clip(
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
+    await ensure_streamer_access(user, clip.streamer_id, db)
 
     if payload.action == "approve":
         # Check creator permission
@@ -204,6 +218,11 @@ async def re_render_clip_endpoint(
     Re-render a clip with an edited headline and/or layout burned onto the video.
     Updates local scratch video, uploads fresh MP4 to Cloudflare R2, and refreshes preview URL.
     """
+    existing_clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
+    if not existing_clip:
+        raise HTTPException(status_code=404, detail="Clip not found")
+    await ensure_streamer_access(user, existing_clip.streamer_id, db)
+
     from workers.render_worker import render_worker
     layout_value = payload.layout.value if payload.layout else None
     re_rendered = await render_worker.re_render_clip(clip_id, payload.headline, layout_value)
@@ -218,6 +237,7 @@ async def re_render_clip_endpoint(
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
+    await ensure_streamer_access(user, clip.streamer_id, db)
 
     if payload.caption is not None:
         clip.description = payload.caption
@@ -235,6 +255,61 @@ async def re_render_clip_endpoint(
     await db.commit()
     await db.refresh(clip)
     return enrich_clip_urls(clip)
+
+
+@router.get("/{clip_id}/download")
+async def download_clip_video(
+    clip_id: int,
+    token: Optional[str] = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    header_user: Optional[User] = Depends(get_current_user),
+):
+    """Download a clip MP4 as a file attachment (supports Bearer header or ?token=)."""
+    user = header_user or await resolve_user_from_token_str(token, db)
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+
+    clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
+    if not clip:
+        raise HTTPException(status_code=404, detail="Clip not found")
+    await ensure_streamer_access(user, clip.streamer_id, db)
+
+    streamer = (await db.execute(select(Streamer).where(Streamer.id == clip.streamer_id))).scalar_one_or_none()
+    streamer_slug = re.sub(r"[^a-zA-Z0-9]+", "_", (streamer.display_name if streamer else "clip")).strip("_").lower() or "clip"
+    title_slug = re.sub(r"[^a-zA-Z0-9]+", "_", (clip.title or f"clip_{clip.id}")[:48]).strip("_").lower()
+    download_name = f"{streamer_slug}_{clip.id}_{title_slug}.mp4" if title_slug else f"{streamer_slug}_{clip.id}.mp4"
+
+    if clip.portrait_video_path:
+        local_path = Path(clip.portrait_video_path)
+        if local_path.exists():
+            return FileResponse(
+                path=str(local_path),
+                media_type="video/mp4",
+                filename=download_name,
+                content_disposition_type="attachment",
+                headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+            )
+
+    scratch_clips_dir = Path(settings.SCRATCH_DIR) / "clips"
+    if clip.candidate_id:
+        matching_files = sorted(list(scratch_clips_dir.glob(f"clip_cand_{clip.candidate_id}_*.mp4")), reverse=True)
+        if matching_files and matching_files[0].exists():
+            return FileResponse(
+                path=str(matching_files[0]),
+                media_type="video/mp4",
+                filename=download_name,
+                content_disposition_type="attachment",
+                headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+            )
+
+    if clip.r2_key:
+        try:
+            r2_url = storage_manager.generate_presigned_url(clip.r2_key, expires_in_seconds=3600)
+            return RedirectResponse(url=r2_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Failed to generate download link: {e}")
+
+    raise HTTPException(status_code=404, detail="Clip video file not found")
 
 
 @router.api_route("/{clip_id}/stream", methods=["GET", "HEAD"])
