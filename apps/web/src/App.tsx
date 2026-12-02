@@ -148,6 +148,12 @@ export const App: React.FC = () => {
     return updated;
   };
 
+  const handleBulkReRenderClips = async (ids: number[], layout: string) => {
+    const res = await api.bulkReRenderClips(ids, layout);
+    await fetchData();
+    return res;
+  };
+
   const handleAddDestination = async (data: any) => {
     await api.addDestination(data);
     await fetchData();
@@ -260,6 +266,7 @@ export const App: React.FC = () => {
               isAdmin={isAdmin}
               onReviewClip={handleReviewClip}
               onReRenderClip={handleReRenderClip}
+              onBulkReRenderClips={handleBulkReRenderClips}
               onDeleteClips={handleDeleteClips}
             />
           )}

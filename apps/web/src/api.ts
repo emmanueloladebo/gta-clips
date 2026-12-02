@@ -102,6 +102,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ headline, caption, tags, layout }),
     }),
+  bulkReRenderClips: (clipIds: number[], layout: string) =>
+    request<{ queued_count: number; clip_ids: number[]; layout: string; message: string }>('/clips/bulk-re-render', {
+      method: 'POST',
+      body: JSON.stringify({ clip_ids: clipIds, layout }),
+    }),
 
   // Fast, low-cost layout previews (served as plain <img>/<video> sources).
   clipLayoutPreviewFrameUrl: (id: number, layout: string) =>

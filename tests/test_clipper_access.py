@@ -109,5 +109,21 @@ async def test_clipper_sees_only_assigned_streamer_and_can_download(db_session: 
             assert dl.status_code == 200
             assert "attachment" in dl.headers.get("content-disposition", "").lower()
             assert ".mp4" in dl.headers.get("content-disposition", "").lower()
+
+            # Bulk re-render enforces max 10 clips
+            too_many = await client.post(
+                "/api/clips/bulk-re-render",
+                headers=headers,
+                json={"clip_ids": list(range(1, 12)), "layout": "follow_speaker"},
+            )
+            assert too_many.status_code == 422
+
+            # Bulk re-render blocks unassigned streamer's clip
+            forbidden_bulk = await client.post(
+                "/api/clips/bulk-re-render",
+                headers=headers,
+                json={"clip_ids": [c2.id], "layout": "follow_speaker"},
+            )
+            assert forbidden_bulk.status_code == 403
     finally:
         app.dependency_overrides.clear()

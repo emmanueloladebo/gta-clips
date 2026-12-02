@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional
 import asyncio
+import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
@@ -16,7 +17,7 @@ from sqlalchemy.orm import selectinload
 from packages.shared.config import settings
 from packages.shared.database import get_db
 from packages.shared.models import Clip, Streamer, CreatorPermission, AuditEvent, User
-from packages.shared.enums import ApprovalStatus, PermissionStatus
+from packages.shared.enums import ApprovalStatus, PermissionStatus, ClipLayout
 from packages.shared.schemas import ClipResponse, ClipUpdate, ClipApprovalRequest, ClipReRenderRequest
 from packages.shared.storage import storage_manager
 from apps.api.auth import (
@@ -24,11 +25,40 @@ from apps.api.auth import (
     get_allowed_streamer_ids, ensure_streamer_access, resolve_user_from_token_str,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/clips", tags=["clips"])
+
+# Limit bulk re-renders to 1 sequential FFmpeg job at a time so a 2-vCPU server
+# stays responsive for live stream capture and API requests.
+_BULK_RENDER_SEMAPHORE = asyncio.Semaphore(1)
+MAX_BULK_RERENDER = 10
 
 
 class BulkClipDeleteRequest(BaseModel):
     clip_ids: List[int] = Field(min_length=1, max_length=500)
+
+
+class BulkClipReRenderRequest(BaseModel):
+    clip_ids: List[int] = Field(min_length=1, max_length=MAX_BULK_RERENDER)
+    layout: ClipLayout
+
+
+async def _run_bulk_rerender_job(clip_ids: List[int], layout_value: str) -> None:
+    """Process bulk layout re-renders sequentially in the background."""
+    from workers.render_worker import render_worker
+    from packages.shared.database import AsyncSessionLocal
+
+    async with _BULK_RENDER_SEMAPHORE:
+        for cid in clip_ids:
+            try:
+                async with AsyncSessionLocal() as db:
+                    clip = (await db.execute(select(Clip).where(Clip.id == cid))).scalar_one_or_none()
+                    if not clip:
+                        continue
+                    headline = clip.title
+                await render_worker.re_render_clip(cid, headline, layout_value)
+            except Exception as exc:
+                logger.error(f"Bulk re-render failed for clip {cid}: {exc}")
 
 
 def enrich_clip_urls(clip: Clip) -> Clip:
@@ -103,6 +133,50 @@ async def delete_clips(
         "deleted_count": len(clips),
         "deleted_ids": [clip.id for clip in clips],
         "not_found_ids": not_found_ids,
+    }
+
+
+@router.post("/bulk-re-render", status_code=status.HTTP_202_ACCEPTED)
+async def bulk_re_render_clips(
+    payload: BulkClipReRenderRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+) -> Dict[str, Any]:
+    """
+    Queue up to 10 clips to re-render into a new layout sequentially in the background.
+    Returns 202 immediately so the server/proxy never times out on multi-clip batches.
+    """
+    requested_ids = list(dict.fromkeys(payload.clip_ids))
+    if len(requested_ids) > MAX_BULK_RERENDER:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"You can re-render up to {MAX_BULK_RERENDER} clips at once.",
+        )
+
+    clips = (await db.execute(select(Clip).where(Clip.id.in_(requested_ids)))).scalars().all()
+    if not clips:
+        raise HTTPException(status_code=404, detail="No matching clips found")
+
+    for clip in clips:
+        await ensure_streamer_access(user, clip.streamer_id, db)
+
+    queued_ids = [clip.id for clip in clips]
+    asyncio.create_task(_run_bulk_rerender_job(queued_ids, payload.layout.value))
+
+    db.add(AuditEvent(
+        actor=user.username,
+        action="bulk_re_render_clips",
+        target_type="clip",
+        target_id=",".join(str(cid) for cid in queued_ids),
+        details_json={"clip_ids": queued_ids, "layout": payload.layout.value},
+    ))
+    await db.commit()
+
+    return {
+        "queued_count": len(queued_ids),
+        "clip_ids": queued_ids,
+        "layout": payload.layout.value,
+        "message": f"Queued {len(queued_ids)} clips to re-render into {payload.layout.value}.",
     }
 
 

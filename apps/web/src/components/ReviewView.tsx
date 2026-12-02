@@ -23,6 +23,7 @@ interface ReviewViewProps {
   isAdmin?: boolean;
   onReviewClip: (id: number, action: 'approve' | 'reject', meta?: any) => Promise<void>;
   onReRenderClip?: (id: number, headline: string, caption?: string, tags?: string, layout?: string) => Promise<any>;
+  onBulkReRenderClips?: (ids: number[], layout: string) => Promise<{ queued_count: number; message: string }>;
   onDeleteClips: (ids: number[]) => Promise<{ deleted_count: number; deleted_ids: number[]; not_found_ids: number[] }>;
 }
 
@@ -92,6 +93,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   isAdmin = true,
   onReviewClip,
   onReRenderClip,
+  onBulkReRenderClips,
   onDeleteClips,
 }) => {
   const [selectedClipId, setSelectedClipId] = useState<number | null>(initialClipId || clips[0]?.id || null);
@@ -101,6 +103,9 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   const [editDescription, setEditDescription] = useState('');
   const [editTags, setEditTags] = useState('');
   const [editLayout, setEditLayout] = useState<ClipLayout>('square');
+  const [bulkLayout, setBulkLayout] = useState<ClipLayout>('square');
+  const [isBulkRendering, setIsBulkRendering] = useState(false);
+  const [bulkStatusMsg, setBulkStatusMsg] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isReRendering, setIsReRendering] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -244,6 +249,26 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
     ));
   };
 
+  const handleBulkReRender = async () => {
+    if (!onBulkReRenderClips || selectedClipIds.length === 0) return;
+    if (selectedClipIds.length > 10) {
+      alert('Please select up to 10 clips at once so the server stays fast.');
+      return;
+    }
+    setIsBulkRendering(true);
+    setBulkStatusMsg(null);
+    try {
+      const res = await onBulkReRenderClips(selectedClipIds, bulkLayout);
+      setBulkStatusMsg(`${res.message} Clips will refresh automatically as each finishes.`);
+      setSelectedClipIds([]);
+      setRefreshNonce(Date.now());
+    } catch (err: any) {
+      alert(err.message || 'Failed to queue bulk layout re-render');
+    } finally {
+      setIsBulkRendering(false);
+    }
+  };
+
   const handleDeleteSelected = async () => {
     if (selectedClipIds.length === 0) return;
     const confirmed = window.confirm(
@@ -340,6 +365,45 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                 </button>
               )}
             </div>
+
+            {selectedClipIds.length > 0 && onBulkReRenderClips && (
+              <div className="px-3 py-2.5 border-b border-vice-border bg-vice-dark/80 space-y-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-slate-300">Bulk layout change</span>
+                  <span className={selectedClipIds.length > 10 ? 'text-rose-400 font-bold' : 'text-slate-400'}>
+                    {selectedClipIds.length}/10 max
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={bulkLayout}
+                    onChange={(e) => setBulkLayout(e.target.value as ClipLayout)}
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-vice-card border border-vice-border text-[11px] text-white focus:outline-none focus:border-vice-pink"
+                  >
+                    {CLIP_LAYOUT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.short}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleBulkReRender}
+                    disabled={isBulkRendering || selectedClipIds.length > 10}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-vice-pink to-vice-orange text-white text-[11px] font-bold hover:opacity-95 disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isBulkRendering ? 'animate-spin' : ''}`} />
+                    {isBulkRendering ? 'Queuing...' : `Render (${selectedClipIds.length})`}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {bulkStatusMsg && (
+              <div className="px-3 py-2 border-b border-vice-border bg-emerald-500/10 text-emerald-300 text-[11px] font-medium">
+                {bulkStatusMsg}
+              </div>
+            )}
 
             <div className="max-h-[260px] lg:max-h-[760px] overflow-y-auto p-2 space-y-1.5">
               {filteredClips.map((clip) => {
