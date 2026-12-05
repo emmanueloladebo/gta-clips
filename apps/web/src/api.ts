@@ -1,6 +1,6 @@
 import {
   Streamer, Clip, Candidate, DestinationAccount,
-  PublishJob, StorageUsage, SystemMetrics, HealthStatus, AiModelSettings, UserProfile
+  PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile
 } from './types';
 
 const API_BASE = '/api';
@@ -140,6 +140,7 @@ export const api = {
   getStorageUsage: () => request<StorageUsage>('/storage/usage'),
   triggerCleanup: () => request<any>('/storage/cleanup', { method: 'POST' }),
   getMetrics: () => request<SystemMetrics>('/metrics/summary'),
+  getCostReport: (days: number = 30) => request<CostReport>(`/metrics/cost?days=${days}`),
   getHealth: () => request<HealthStatus>('/health'),
 
   // AI Engines & Model Settings

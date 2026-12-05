@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.config import settings
 from packages.shared.database import AsyncSessionLocal
-from packages.shared.models import Segment, Transcript, UsageRecord
+from packages.shared.models import Segment, StreamSession, Transcript, UsageRecord
 from packages.shared.enums import SegmentStatus, MetricType
 
 
@@ -260,10 +260,14 @@ class DeepgramTranscriptionWorker:
                 segment.status = SegmentStatus.TRANSCRIBED.value
                 db.add(transcript)
 
-                # Record transcription usage
+                # Record transcription usage (attribute to the streamer for cost breakdowns)
+                streamer_id = await db.scalar(
+                    select(StreamSession.streamer_id).where(StreamSession.id == segment.session_id)
+                )
                 db.add(UsageRecord(
                     metric_type=MetricType.TRANSCRIPTION_SECONDS.value,
                     count_or_value=segment.duration_seconds,
+                    streamer_id=streamer_id,
                     metadata_json={"segment_id": segment.id, "provider": transcript.provider}
                 ))
 

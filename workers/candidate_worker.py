@@ -413,6 +413,16 @@ Respond with valid JSON only."""
                             clean_content = "\n".join(lines).strip()
                         payload = GroqScoringPayload.model_validate_json(clean_content)
                         logger.info(f"{provider_name} ({model_id}) extracted {len(payload.highlights)} highlights.")
+                        # Stash the provider-reported token usage so cost accounting
+                        # uses real numbers instead of an estimate.
+                        raw_usage = data.get("usage") or {}
+                        self.last_usage = {
+                            "prompt_tokens": raw_usage.get("prompt_tokens"),
+                            "completion_tokens": raw_usage.get("completion_tokens"),
+                            "total_tokens": raw_usage.get("total_tokens"),
+                            "model": model_id,
+                            "provider": provider_name,
+                        }
                         return payload
                     elif resp.status_code in [429, 500, 502, 503]:
                         logger.warning(f"{provider_name} returned status {resp.status_code}, retrying...")
@@ -449,6 +459,7 @@ Respond with valid JSON only."""
         `self.last_speakers` so the caller can persist it.
         """
         self.last_speakers: List[SpeakerLabel] = []
+        self.last_usage: Optional[Dict[str, Any]] = None
         if not transcript_text or not transcript_text.strip():
             logger.info("Empty transcript text provided. No highlights to extract.")
             return []
@@ -786,16 +797,29 @@ Respond with valid JSON only."""
 
             segment.status = SegmentStatus.SCORED.value
 
-            # Log tokens metric
+            # Log tokens metric — use the provider's real usage when available and
+            # fall back to a rough estimate only if the response omitted counts.
+            usage = getattr(self, "last_usage", None) or {}
+            prompt_tokens = usage.get("prompt_tokens")
+            completion_tokens = usage.get("completion_tokens")
+            if prompt_tokens is None:
+                prompt_tokens = len(transcript.text.split()) * 2
+            if completion_tokens is None:
+                completion_tokens = 350
+            usage_meta = {
+                "segment_id": segment.id,
+                "model": usage.get("model") or self.model_id,
+                "provider": usage.get("provider") or "estimate",
+            }
             db.add(UsageRecord(
                 metric_type=MetricType.GROQ_PROMPT_TOKENS.value,
-                count_or_value=float(len(transcript.text.split()) * 2),
-                metadata_json={"segment_id": segment.id, "model": self.model_id}
+                count_or_value=float(prompt_tokens),
+                metadata_json=usage_meta,
             ))
             db.add(UsageRecord(
                 metric_type=MetricType.GROQ_COMPLETION_TOKENS.value,
-                count_or_value=350.0,
-                metadata_json={"segment_id": segment.id, "model": self.model_id}
+                count_or_value=float(completion_tokens),
+                metadata_json=usage_meta,
             ))
 
             await db.commit()

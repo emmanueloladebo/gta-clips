@@ -149,6 +149,17 @@ class Settings(BaseSettings):
     # this many gigabytes.
     DISK_ALERT_FREE_GB: float = 8.0
 
+    # Cost Model (unit prices used to turn usage_records into dollars)
+    # These are used by /api/metrics/cost to estimate cost-per-clip. Override any
+    # of them in .env to match your real invoices.
+    DEEPGRAM_USD_PER_MIN: float = 0.0043          # Nova-3 streaming transcription
+    ROUTER_USD_PER_MTOK_IN: float = 0.15          # 9router passthrough input price /M tokens
+    ROUTER_USD_PER_MTOK_OUT: float = 0.75         # 9router passthrough output price /M tokens
+    GROQ_USD_PER_MTOK_IN: float = 0.15            # Groq fallback input price /M tokens
+    GROQ_USD_PER_MTOK_OUT: float = 0.75           # Groq fallback output price /M tokens
+    R2_USD_PER_GB_MONTH: float = 0.015            # Cloudflare R2 storage
+    EC2_USD_PER_HOUR: float = 0.0832              # Compute box (covers capture + render)
+
     # Video Rendering Options
     WATERMARK_TEXT: str = ""
     DEFAULT_FONT: str = "Arial"

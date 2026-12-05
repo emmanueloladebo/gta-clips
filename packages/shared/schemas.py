@@ -375,6 +375,42 @@ class MetricSummaryResponse(BaseModel):
     estimated_api_usage: Dict[str, Any]
 
 
+class CostLineItem(BaseModel):
+    key: str
+    label: str
+    usd: float
+    detail: Optional[str] = None
+
+
+class StreamerCost(BaseModel):
+    streamer_id: int
+    name: str
+    usd: float
+    clips: int
+
+
+class DailyCost(BaseModel):
+    date: str
+    usd: float
+
+
+class CostReportResponse(BaseModel):
+    window_days: int
+    generated_at: datetime
+    total_usd: float
+    provider_total_usd: float
+    infra_total_usd: float
+    line_items: List[CostLineItem]
+    usage: Dict[str, Any]
+    clips_produced: int
+    clips_approved: int
+    cost_per_clip: Optional[float]
+    cost_per_approved_clip: Optional[float]
+    projected_monthly_usd: float
+    daily: List[DailyCost]
+    by_streamer: List[StreamerCost]
+
+
 class AuditEventResponse(BaseModel):
     id: int
     actor: str

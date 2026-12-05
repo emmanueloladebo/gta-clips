@@ -148,6 +148,49 @@ export interface SystemMetrics {
   };
 }
 
+export interface CostLineItem {
+  key: string;
+  label: string;
+  usd: number;
+  detail?: string | null;
+}
+
+export interface CostStreamer {
+  streamer_id: number;
+  name: string;
+  usd: number;
+  clips: number;
+}
+
+export interface DailyCost {
+  date: string;
+  usd: number;
+}
+
+export interface CostReport {
+  window_days: number;
+  generated_at: string;
+  total_usd: number;
+  provider_total_usd: number;
+  infra_total_usd: number;
+  line_items: CostLineItem[];
+  usage: {
+    deepgram_minutes: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    bandwidth_gb: number;
+    render_hours: number;
+    r2_storage_gb: number;
+  };
+  clips_produced: number;
+  clips_approved: number;
+  cost_per_clip: number | null;
+  cost_per_approved_clip: number | null;
+  projected_monthly_usd: number;
+  daily: DailyCost[];
+  by_streamer: CostStreamer[];
+}
+
 export interface HealthStatus {
   status: string;
   environment: string;

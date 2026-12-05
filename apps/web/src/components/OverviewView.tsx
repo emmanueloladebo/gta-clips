@@ -1,9 +1,10 @@
 import React from 'react';
 import { Radio, Film, CheckCircle, HardDrive, Zap, Play, Eye, ArrowUpRight } from 'lucide-react';
-import { Streamer, Clip, Candidate, SystemMetrics, StorageUsage } from '../types';
+import { Streamer, Clip, Candidate, SystemMetrics, CostReport, StorageUsage } from '../types';
 
 interface OverviewViewProps {
   metrics: SystemMetrics | null;
+  costReport: CostReport | null;
   storage: StorageUsage | null;
   streamers: Streamer[];
   clips: Clip[];
@@ -13,6 +14,7 @@ interface OverviewViewProps {
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   metrics,
+  costReport,
   storage,
   streamers,
   clips,
@@ -247,25 +249,50 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             )}
           </div>
 
-          {/* Cloud Usage Snapshot */}
+          {/* Cost per Clip */}
           <div className="p-5 rounded-2xl bg-[#0f121b] border border-white/[0.08] space-y-3 text-xs">
-            <h4 className="font-bold text-white">Resource Metrics</h4>
-            <div className="space-y-1.5 text-slate-400 text-[11px]">
-              <div className="flex justify-between">
-                <span>Deepgram Audio:</span>
-                <span className="text-slate-200 font-medium">{metrics?.estimated_api_usage?.deepgram_minutes ?? 0} mins</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Groq LLM Tokens:</span>
-                <span className="text-slate-200 font-medium">
-                  {((metrics?.estimated_api_usage?.groq_prompt_tokens ?? 0) + (metrics?.estimated_api_usage?.groq_completion_tokens ?? 0)).toLocaleString()}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span>Monitored Streams:</span>
-                <span className="text-slate-200 font-medium">{streamers.length} channels</span>
-              </div>
+            <div className="flex items-center justify-between">
+              <h4 className="font-bold text-white">Cost per Clip</h4>
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-vice-cyan/20 bg-vice-cyan/10 text-vice-cyan">
+                Last {costReport?.window_days ?? 30}d
+              </span>
             </div>
+
+            <div className="flex items-baseline gap-2">
+              <span className="text-2xl font-bold text-white tracking-tight">
+                {costReport?.cost_per_clip != null ? `$${costReport.cost_per_clip.toFixed(2)}` : '—'}
+              </span>
+              <span className="text-[11px] text-slate-400">
+                per clip{costReport ? ` · ${costReport.clips_produced} produced` : ''}
+              </span>
+            </div>
+
+            <div className="space-y-1.5 text-slate-400 text-[11px]">
+              {(costReport?.line_items ?? []).map((item) => (
+                <div key={item.key} className="flex justify-between gap-3">
+                  <span className="truncate" title={item.detail ?? item.label}>{item.label}</span>
+                  <span className="text-slate-200 font-medium shrink-0">${item.usd.toFixed(2)}</span>
+                </div>
+              ))}
+              {!costReport && <div className="text-slate-500">Waiting for the first cost sample…</div>}
+            </div>
+
+            {costReport && (
+              <div className="pt-2 border-t border-white/[0.06] space-y-1 text-[11px]">
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Deepgram audio</span>
+                  <span className="text-slate-200 font-medium">{costReport.usage.deepgram_minutes.toLocaleString()} mins</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Total spend</span>
+                  <span className="text-slate-200 font-medium">${costReport.total_usd.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Projected / month</span>
+                  <span className="text-slate-200 font-medium">${costReport.projected_monthly_usd.toFixed(2)}</span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

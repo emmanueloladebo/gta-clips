@@ -1,18 +1,40 @@
 """
 System metrics, cost estimation, and usage overview endpoints.
 """
+from datetime import datetime, timedelta, timezone
+from typing import Dict
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.shared.config import settings
 from packages.shared.database import get_db
 from packages.shared.models import Streamer, Clip, UsageRecord, User
 from packages.shared.enums import StreamerStatus, ApprovalStatus, PublishStatus, MetricType
-from packages.shared.schemas import MetricSummaryResponse
+from packages.shared.schemas import (
+    MetricSummaryResponse, CostReportResponse, CostLineItem, StreamerCost, DailyCost,
+)
 from packages.shared.storage import storage_manager
 from apps.api.auth import require_current_user
 
 router = APIRouter(prefix="/api/metrics", tags=["metrics"])
+
+
+def _usd_for_metric(metric_type: str, value: float) -> float:
+    """Convert a raw usage quantity into dollars using the configured unit prices.
+
+    Render seconds and stream bandwidth are intentionally priced at $0 here: the
+    render happens on the same compute box (already billed as the EC2 line) and
+    stream ingress into AWS carries no direct charge.
+    """
+    if metric_type == MetricType.TRANSCRIPTION_SECONDS.value:
+        return (value / 60.0) * settings.DEEPGRAM_USD_PER_MIN
+    if metric_type == MetricType.GROQ_PROMPT_TOKENS.value:
+        return (value / 1_000_000.0) * settings.ROUTER_USD_PER_MTOK_IN
+    if metric_type == MetricType.GROQ_COMPLETION_TOKENS.value:
+        return (value / 1_000_000.0) * settings.ROUTER_USD_PER_MTOK_OUT
+    return 0.0
 
 
 @router.get("/summary", response_model=MetricSummaryResponse)
@@ -62,4 +84,166 @@ async def get_metrics_summary(
             "groq_completion_tokens": int(groq_completion_tokens),
             "bandwidth_gb": round(bandwidth_bytes / (1024 ** 3), 2),
         }
+    )
+
+
+@router.get("/cost", response_model=CostReportResponse)
+async def get_cost_report(
+    days: int = 30,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user)
+):
+    """Estimate what the pipeline costs and what each clip costs to produce.
+
+    Provider costs come from metered usage_records multiplied by the configured
+    unit prices; compute is billed as a flat EC2 hourly line. Cost-per-clip is
+    total window cost divided by clips produced in the window.
+    """
+    window_days = max(1, min(days, 180))
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(days=window_days)
+
+    async def _sum(metric: str) -> float:
+        return float(await db.scalar(
+            select(func.coalesce(func.sum(UsageRecord.count_or_value), 0.0)).where(
+                UsageRecord.metric_type == metric,
+                UsageRecord.timestamp >= since,
+            )
+        ) or 0.0)
+
+    deepgram_seconds = await _sum(MetricType.TRANSCRIPTION_SECONDS.value)
+    prompt_tokens = await _sum(MetricType.GROQ_PROMPT_TOKENS.value)
+    completion_tokens = await _sum(MetricType.GROQ_COMPLETION_TOKENS.value)
+    bandwidth_bytes = await _sum(MetricType.STREAM_BANDWIDTH_BYTES.value)
+    render_seconds = await _sum(MetricType.RENDER_SECONDS.value)
+
+    deepgram_usd = _usd_for_metric(MetricType.TRANSCRIPTION_SECONDS.value, deepgram_seconds)
+    llm_usd = (
+        _usd_for_metric(MetricType.GROQ_PROMPT_TOKENS.value, prompt_tokens)
+        + _usd_for_metric(MetricType.GROQ_COMPLETION_TOKENS.value, completion_tokens)
+    )
+
+    r2_bytes, _ = storage_manager.get_r2_usage()
+    r2_gb = r2_bytes / (1024 ** 3)
+    # R2 is billed monthly; approximate the window's share from current usage.
+    r2_usd = r2_gb * settings.R2_USD_PER_GB_MONTH * (window_days / 30.0)
+
+    infra_usd = settings.EC2_USD_PER_HOUR * 24.0 * window_days
+
+    provider_total = deepgram_usd + llm_usd + r2_usd
+    total = provider_total + infra_usd
+
+    clips_produced = int(await db.scalar(
+        select(func.count(Clip.id)).where(Clip.created_at >= since)
+    ) or 0)
+    clips_approved = int(await db.scalar(
+        select(func.count(Clip.id)).where(
+            Clip.created_at >= since,
+            Clip.approval_status.in_([
+                ApprovalStatus.APPROVED.value,
+                ApprovalStatus.PUBLISHED.value,
+            ]),
+        )
+    ) or 0)
+
+    line_items = [
+        CostLineItem(
+            key="deepgram", label="Deepgram transcription", usd=round(deepgram_usd, 4),
+            detail=f"{deepgram_seconds / 60.0:,.0f} min @ ${settings.DEEPGRAM_USD_PER_MIN}/min",
+        ),
+        CostLineItem(
+            key="ai_scoring", label="AI highlight scoring", usd=round(llm_usd, 4),
+            detail=f"{int(prompt_tokens):,} in / {int(completion_tokens):,} out tokens",
+        ),
+        CostLineItem(
+            key="r2", label="R2 storage", usd=round(r2_usd, 4),
+            detail=f"{r2_gb:.2f} GB stored",
+        ),
+        CostLineItem(
+            key="ec2", label="EC2 compute", usd=round(infra_usd, 4),
+            detail=f"${settings.EC2_USD_PER_HOUR}/hr x {window_days}d",
+        ),
+    ]
+
+    usage = {
+        "deepgram_minutes": round(deepgram_seconds / 60.0, 1),
+        "prompt_tokens": int(prompt_tokens),
+        "completion_tokens": int(completion_tokens),
+        "bandwidth_gb": round(bandwidth_bytes / (1024 ** 3), 2),
+        "render_hours": round(render_seconds / 3600.0, 2),
+        "r2_storage_gb": round(r2_gb, 3),
+    }
+
+    # Daily variable-cost series (+ flat infra per day), every day in the window.
+    rows = (await db.execute(
+        select(func.date(UsageRecord.timestamp), UsageRecord.metric_type,
+               func.sum(UsageRecord.count_or_value))
+        .where(UsageRecord.timestamp >= since)
+        .group_by(func.date(UsageRecord.timestamp), UsageRecord.metric_type)
+    )).all()
+
+    infra_per_day = settings.EC2_USD_PER_HOUR * 24.0
+    day_keys = [(now.date() - timedelta(days=i)).isoformat() for i in range(window_days)]
+    day_usd: Dict[str, float] = {k: 0.0 for k in day_keys}
+    for dkey, mtype, val in rows:
+        key = str(dkey)[:10]
+        if key in day_usd:
+            day_usd[key] += _usd_for_metric(mtype, float(val or 0.0))
+    daily = [
+        DailyCost(date=k, usd=round(day_usd[k] + infra_per_day, 4))
+        for k in reversed(day_keys)
+    ]
+
+    # Per-streamer provider cost (bandwidth/render/transcription carry streamer_id).
+    per_streamer_usd: Dict[int, float] = {}
+    srows = (await db.execute(
+        select(UsageRecord.streamer_id, UsageRecord.metric_type,
+               func.sum(UsageRecord.count_or_value))
+        .where(UsageRecord.timestamp >= since, UsageRecord.streamer_id.isnot(None))
+        .group_by(UsageRecord.streamer_id, UsageRecord.metric_type)
+    )).all()
+    for sid, mtype, val in srows:
+        per_streamer_usd[sid] = per_streamer_usd.get(sid, 0.0) + _usd_for_metric(mtype, float(val or 0.0))
+
+    clips_by_streamer: Dict[int, int] = {}
+    crows = (await db.execute(
+        select(Clip.streamer_id, func.count(Clip.id))
+        .where(Clip.created_at >= since)
+        .group_by(Clip.streamer_id)
+    )).all()
+    for sid, cnt in crows:
+        if sid is not None:
+            clips_by_streamer[sid] = int(cnt)
+
+    sids = set(per_streamer_usd) | set(clips_by_streamer)
+    names: Dict[int, str] = {}
+    if sids:
+        for s in (await db.execute(select(Streamer).where(Streamer.id.in_(sids)))).scalars().all():
+            names[s.id] = s.display_name
+
+    by_streamer = [
+        StreamerCost(
+            streamer_id=sid,
+            name=names.get(sid, f"Streamer {sid}"),
+            usd=round(per_streamer_usd.get(sid, 0.0), 4),
+            clips=clips_by_streamer.get(sid, 0),
+        )
+        for sid in sorted(sids, key=lambda s: per_streamer_usd.get(s, 0.0), reverse=True)
+    ]
+
+    return CostReportResponse(
+        window_days=window_days,
+        generated_at=now,
+        total_usd=round(total, 4),
+        provider_total_usd=round(provider_total, 4),
+        infra_total_usd=round(infra_usd, 4),
+        line_items=line_items,
+        usage=usage,
+        clips_produced=clips_produced,
+        clips_approved=clips_approved,
+        cost_per_clip=round(total / clips_produced, 4) if clips_produced else None,
+        cost_per_approved_clip=round(total / clips_approved, 4) if clips_approved else None,
+        projected_monthly_usd=round(total / window_days * 30.0, 2),
+        daily=daily,
+        by_streamer=by_streamer,
     )

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api, getAuthToken, removeAuthToken } from './api';
-import { Streamer, Clip, Candidate, DestinationAccount, PublishJob, StorageUsage, SystemMetrics, HealthStatus, AiModelSettings, UserProfile } from './types';
+import { Streamer, Clip, Candidate, DestinationAccount, PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile } from './types';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { OverviewView } from './components/OverviewView';
@@ -28,6 +28,7 @@ export const App: React.FC = () => {
   const [storage, setStorage] = useState<StorageUsage | null>(null);
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
+  const [costReport, setCostReport] = useState<CostReport | null>(null);
   const [autoPostEnabled, setAutoPostEnabled] = useState<boolean>(false);
   const [aiSettings, setAiSettings] = useState<AiModelSettings | null>(null);
 
@@ -43,6 +44,7 @@ export const App: React.FC = () => {
         storageData,
         healthData,
         metricsData,
+        costData,
         autoPostData,
         aiSettingsData,
         meData,
@@ -55,6 +57,7 @@ export const App: React.FC = () => {
         api.getStorageUsage(),
         api.getHealth(),
         api.getMetrics(),
+        api.getCostReport(),
         api.getAutoPostStatus(),
         api.getAiModelSettings(),
         api.getMe(),
@@ -68,6 +71,7 @@ export const App: React.FC = () => {
       if (storageData.status === 'fulfilled') setStorage(storageData.value);
       if (healthData.status === 'fulfilled') setHealth(healthData.value);
       if (metricsData.status === 'fulfilled') setMetrics(metricsData.value);
+      if (costData.status === 'fulfilled') setCostReport(costData.value);
       if (autoPostData.status === 'fulfilled') setAutoPostEnabled(autoPostData.value.auto_post_enabled);
       if (aiSettingsData.status === 'fulfilled') setAiSettings(aiSettingsData.value);
       if (meData.status === 'fulfilled') setCurrentUser(meData.value);
@@ -227,6 +231,7 @@ export const App: React.FC = () => {
           {currentTab === 'overview' && (
             <OverviewView
               metrics={metrics}
+              costReport={costReport}
               storage={storage}
               streamers={streamers}
               clips={clips}
