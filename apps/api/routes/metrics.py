@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.config import settings
 from packages.shared.database import get_db
-from packages.shared.models import Streamer, Clip, UsageRecord, User
+from packages.shared.models import Streamer, Clip, UsageRecord, User, AuditEvent
 from packages.shared.enums import StreamerStatus, ApprovalStatus, PublishStatus, MetricType
 from packages.shared.schemas import (
     MetricSummaryResponse, CostReportResponse, CostLineItem, StreamerCost, DailyCost,
@@ -133,16 +133,21 @@ async def get_cost_report(
     provider_total = deepgram_usd + llm_usd + r2_usd
     total = provider_total + infra_usd
 
+    # Count clip *renders*, not surviving Clip rows. Operators delete clips to
+    # reclaim R2 space, so the Clip table badly undercounts what was actually
+    # produced. Every full render writes exactly one RENDER_SECONDS usage record
+    # and usage_records are never purged, so this count is deletion-proof.
     clips_produced = int(await db.scalar(
-        select(func.count(Clip.id)).where(Clip.created_at >= since)
+        select(func.count(UsageRecord.id)).where(
+            UsageRecord.metric_type == MetricType.RENDER_SECONDS.value,
+            UsageRecord.timestamp >= since,
+        )
     ) or 0)
+    # Approvals are read from the audit log, which also survives clip deletion.
     clips_approved = int(await db.scalar(
-        select(func.count(Clip.id)).where(
-            Clip.created_at >= since,
-            Clip.approval_status.in_([
-                ApprovalStatus.APPROVED.value,
-                ApprovalStatus.PUBLISHED.value,
-            ]),
+        select(func.count(AuditEvent.id)).where(
+            AuditEvent.action == "approve_clip",
+            AuditEvent.timestamp >= since,
         )
     ) or 0)
 
@@ -207,9 +212,13 @@ async def get_cost_report(
 
     clips_by_streamer: Dict[int, int] = {}
     crows = (await db.execute(
-        select(Clip.streamer_id, func.count(Clip.id))
-        .where(Clip.created_at >= since)
-        .group_by(Clip.streamer_id)
+        select(UsageRecord.streamer_id, func.count(UsageRecord.id))
+        .where(
+            UsageRecord.metric_type == MetricType.RENDER_SECONDS.value,
+            UsageRecord.timestamp >= since,
+            UsageRecord.streamer_id.isnot(None),
+        )
+        .group_by(UsageRecord.streamer_id)
     )).all()
     for sid, cnt in crows:
         if sid is not None:
