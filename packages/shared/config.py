@@ -108,6 +108,10 @@ class Settings(BaseSettings):
     # continue this many seconds into the next contiguous segment so the
     # sentence/thought can finish instead of being cut off mid-sentence.
     SEGMENT_CONTINUATION_SECONDS: float = 20.0
+    # A forced fallback clip is only surfaced when the scorer's best moment for a
+    # TikTok segment still clears this floor. Below it, no clip is produced —
+    # a moment the model itself judged weak is worse than no clip at all.
+    FALLBACK_MIN_SCORE: float = 65.0
 
     # Headline learning (learn the operator's headline style from re-render edits)
     HEADLINE_LEARNING_ENABLED: bool = True

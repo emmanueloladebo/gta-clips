@@ -260,6 +260,10 @@ class ClipApprovalRequest(BaseModel):
     custom_title: Optional[str] = None
     custom_description: Optional[str] = None
     custom_tags: Optional[str] = None
+    rejection_reason: Optional[str] = Field(
+        default=None,
+        description="Why the clip was rejected (used as feedback to improve future scoring)",
+    )
 
 
 class ClipReRenderRequest(BaseModel):

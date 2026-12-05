@@ -269,12 +269,18 @@ async def review_clip(
         ))
     elif payload.action == "reject":
         clip.approval_status = ApprovalStatus.REJECTED.value
+        reason = (payload.rejection_reason or "").strip() or None
         db.add(AuditEvent(
             actor=user.username,
             action="reject_clip",
             target_type="clip",
             target_id=str(clip.id),
-            details_json={"title": clip.title, "streamer_id": clip.streamer_id}
+            details_json={
+                "title": clip.title,
+                "streamer_id": clip.streamer_id,
+                "candidate_id": clip.candidate_id,
+                "rejection_reason": reason,
+            }
         ))
 
     await db.commit()

@@ -44,6 +44,16 @@ const FILTERS: { key: FilterKey; label: string }[] = [
   { key: 'all', label: 'All' },
 ];
 
+/** Quick pick reasons captured on reject; fed back to the scorer as feedback. */
+const REJECT_REASONS = [
+  'Not a good moment',
+  'Out of context',
+  'Cuts off mid-thought',
+  'Wrong speaker',
+  'No hook / boring',
+  'Poor audio',
+];
+
 /** Small layout sample rendered by the API on demand (fast, cached). */
 const LayoutPreviewThumb: React.FC<{ clipId: number; layout: string }> = ({ clipId, layout }) => {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -112,6 +122,9 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   const [refreshNonce, setRefreshNonce] = useState(Date.now());
   const [videoLoading, setVideoLoading] = useState(true);
   const [draftFailed, setDraftFailed] = useState(false);
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectNote, setRejectNote] = useState('');
 
   const counts = useMemo(() => {
     const base = { pending_review: 0, approved: 0, published: 0, rejected: 0, all: clips.length };
@@ -153,6 +166,9 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       setEditDescription(activeClip.description || '');
       setEditTags(activeClip.tags || '');
       setEditLayout((activeClip.clip_layout as ClipLayout) || 'square');
+      setRejectOpen(false);
+      setRejectReason('');
+      setRejectNote('');
     }
   }, [activeClip?.id, activeClip?.title]);
 
@@ -223,11 +239,16 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
     }
   };
 
-  const handleReject = async () => {
+  const submitReject = async (advance = false) => {
     if (!activeClip) return;
+    const reason = [rejectReason, rejectNote.trim()].filter(Boolean).join(' — ');
     setIsProcessing(true);
     try {
-      await onReviewClip(activeClip.id, 'reject');
+      await onReviewClip(activeClip.id, 'reject', { rejection_reason: reason || undefined });
+      setRejectOpen(false);
+      setRejectReason('');
+      setRejectNote('');
+      if (advance) goToNextClip();
     } catch (err: any) {
       alert(err.message || 'Rejection failed');
     } finally {
@@ -690,35 +711,104 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
               </div>
 
               {/* Sticky action bar */}
-              <div className="sticky bottom-0 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 px-5 py-4 border-t border-vice-border bg-vice-card/95 backdrop-blur">
-                <button
-                  onClick={handleReject}
-                  disabled={isProcessing}
-                  className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-transparent border border-vice-border text-slate-400 hover:text-rose-400 hover:border-rose-500/40 text-xs font-bold transition-all sm:w-auto"
-                >
-                  <X className="w-4 h-4" />
-                  Reject
-                </button>
+              <div className="sticky bottom-0 border-t border-vice-border bg-vice-card/95 backdrop-blur">
+                {rejectOpen && (
+                  <div className="px-5 pt-4 pb-3 space-y-3 border-b border-vice-border bg-rose-500/[0.04]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase tracking-[0.15em] text-rose-300">
+                        Why reject this clip?
+                      </span>
+                      <span className="text-[10px] text-slate-500">Teaches the AI to avoid repeats</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {REJECT_REASONS.map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setRejectReason((prev) => (prev === r ? '' : r))}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                            rejectReason === r
+                              ? 'bg-rose-500/20 border-rose-500/50 text-rose-200'
+                              : 'bg-vice-dark border-vice-border text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {r}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      value={rejectNote}
+                      onChange={(e) => setRejectNote(e.target.value)}
+                      placeholder="Optional note…"
+                      className="w-full px-3 py-2 rounded-lg bg-vice-dark border border-vice-border text-white text-xs focus:outline-none focus:border-rose-500/50"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => submitReject(true)}
+                        disabled={isProcessing}
+                        className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 hover:bg-rose-500/25 text-xs font-bold disabled:opacity-50 transition-all"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        Confirm reject &amp; next
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => submitReject(false)}
+                        disabled={isProcessing}
+                        className="px-3 py-2 rounded-xl bg-transparent border border-vice-border text-slate-400 hover:text-slate-200 text-xs font-bold disabled:opacity-50 transition-all"
+                      >
+                        Reject only
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRejectOpen(false);
+                          setRejectReason('');
+                          setRejectNote('');
+                        }}
+                        className="ml-auto text-[11px] text-slate-500 hover:text-slate-300 font-semibold"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 px-5 py-4">
+                  <button
+                    onClick={() => setRejectOpen((open) => !open)}
+                    disabled={isProcessing}
+                    className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-xs font-bold transition-all sm:w-auto ${
+                      rejectOpen
+                        ? 'bg-rose-500/15 border-rose-500/50 text-rose-300'
+                        : 'bg-transparent border-vice-border text-slate-400 hover:text-rose-400 hover:border-rose-500/40'
+                    }`}
+                  >
+                    <X className="w-4 h-4" />
+                    Reject
+                  </button>
 
-                <div className="flex-1" />
+                  <div className="flex-1" />
 
-                <button
-                  onClick={() => handleApprove(true)}
-                  disabled={isProcessing}
-                  className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-vice-dark border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 text-xs font-bold disabled:opacity-50 transition-all"
-                >
-                  <CheckCheck className="w-4 h-4" />
-                  Approve &amp; Next
-                </button>
+                  <button
+                    onClick={() => handleApprove(true)}
+                    disabled={isProcessing}
+                    className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-vice-dark border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 text-xs font-bold disabled:opacity-50 transition-all"
+                  >
+                    <CheckCheck className="w-4 h-4" />
+                    Approve &amp; Next
+                  </button>
 
-                <button
-                  onClick={() => handleApprove(false)}
-                  disabled={isProcessing}
-                  className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:opacity-95 text-white font-bold text-xs shadow-lg shadow-emerald-500/20 disabled:opacity-50 transition-all"
-                >
-                  <Check className="w-4 h-4" />
-                  Approve &amp; Queue
-                </button>
+                  <button
+                    onClick={() => handleApprove(false)}
+                    disabled={isProcessing}
+                    className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:opacity-95 text-white font-bold text-xs shadow-lg shadow-emerald-500/20 disabled:opacity-50 transition-all"
+                  >
+                    <Check className="w-4 h-4" />
+                    Approve &amp; Queue
+                  </button>
+                </div>
               </div>
             </div>
           )}

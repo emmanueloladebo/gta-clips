@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.config import settings
 from packages.shared.database import AsyncSessionLocal
-from packages.shared.models import Segment, Transcript, Candidate, Clip, UsageRecord, Streamer, StreamSession, SystemConfig
+from packages.shared.models import Segment, Transcript, Candidate, Clip, UsageRecord, Streamer, StreamSession, SystemConfig, AuditEvent
 from packages.shared.enums import SegmentStatus, CandidateStatus, MetricType, PlatformType
 from packages.shared.schemas import HighlightCandidateScoring, GroqScoringPayload, SpeakerLabel
 from packages.shared import headline_learning
@@ -134,14 +134,29 @@ def find_utterance_bounds(
             e = min(limit, s + min_sec)
 
     if e - s > max_sec:
-        trimmed = None
-        for _us, ue, _txt in spans:
-            if s < ue <= s + max_sec:
-                trimmed = ue
-        if trimmed is not None and (trimmed - s) >= min_sec:
-            e = trimmed
+        # Trim excess so the clip ends on a completed sentence/beat: keep the
+        # largest utterance boundary that still keeps the clip inside [MIN, MAX].
+        candidates = [ue for _us, ue, _txt in spans if s + min_sec <= ue <= s + max_sec]
+        if candidates:
+            e = max(candidates)
         else:
-            e = s + max_sec
+            # No whole-sentence ending fits while keeping this start. Keep the
+            # next real sentence end and trim the SETUP (front) forward instead —
+            # the payoff is never chopped mid-sentence.
+            following = sorted({ue for _us, ue, _txt in spans if ue > s})
+            if following:
+                e = following[0]
+            if e - s > max_sec:
+                kept_starts = sorted(
+                    us for us, _ue, _txt in spans
+                    if 0.0 <= us <= s and min_sec <= (e - us) <= max_sec
+                )
+                s = kept_starts[0] if kept_starts else max(0.0, e - max_sec)
+
+    if e - s < min_sec:
+        s = max(0.0, e - min_sec)
+        if e - s < min_sec:
+            e = min(limit, s + min_sec)
 
     if e <= s:
         e = min(limit, s + min_sec)
@@ -149,78 +164,38 @@ def find_utterance_bounds(
     return round(s, 1), round(e, 1)
 
 
-def build_tiktok_fallback_highlight(
-    transcript_text: str,
-    utterances: List[Dict[str, Any]],
-    segment_duration: float,
-    streamer_name: str,
-) -> Optional[HighlightCandidateScoring]:
-    """Choose a real speech-dense window when the scorer returns no highlights."""
-    duration = max(0.0, float(segment_duration))
-    if duration < 10.0 or not transcript_text.strip():
-        return None
+async def build_rejection_block(db: AsyncSession, limit: int = 12) -> str:
+    """
+    Recent operator rejection reasons, fed back into the scorer so it learns
+    which kinds of moments keep getting thrown away during review.
+    """
+    try:
+        rows = (await db.execute(
+            select(AuditEvent.details_json)
+            .where(AuditEvent.action == "reject_clip")
+            .order_by(AuditEvent.id.desc())
+            .limit(limit * 3)
+        )).scalars().all()
+    except Exception as exc:  # table may not exist yet in a fresh/test DB
+        logger.debug(f"Rejection reasons unavailable: {exc}")
+        return ""
 
-    window = min(45.0, duration)
-    latest_start = max(0.0, duration - window)
-    valid_utterances: List[Tuple[float, float, str]] = []
-    for item in utterances:
-        if not isinstance(item, dict) or not str(item.get("text", "")).strip():
-            continue
-        try:
-            start = max(0.0, float(item.get("start", 0.0)))
-            end = min(duration, float(item.get("end", start)))
-        except (TypeError, ValueError):
-            continue
-        if end >= start:
-            valid_utterances.append((start, end, str(item["text"]).strip()))
+    reasons: List[str] = []
+    for details in rows:
+        if isinstance(details, dict):
+            reason = str(details.get("rejection_reason") or "").strip()
+            if reason and reason not in reasons:
+                reasons.append(reason)
+        if len(reasons) >= limit:
+            break
 
-    if valid_utterances:
-        starts = {0.0, latest_start}
-        starts.update(float(value) for value in range(0, int(latest_start) + 1, 15))
-        starts.update(
-            max(0.0, min(latest_start, start - 2.0))
-            for start, _, _ in valid_utterances
-        )
-        start_second = max(
-            starts,
-            key=lambda start: sum(
-                len(text.split())
-                for utterance_start, utterance_end, text in valid_utterances
-                if utterance_start < start + window and utterance_end >= start
-            ),
-        )
-    else:
-        start_second = latest_start / 2.0
-    end_second = min(duration, start_second + window)
-    window_text = " ".join(
-        text
-        for utterance_start, utterance_end, text in valid_utterances
-        if utterance_start < end_second and utterance_end >= start_second
-    )
-    quote = re.sub(r"\s+", " ", window_text or transcript_text).strip()[:500]
-    if not quote:
-        return None
-
-    clean_name = streamer_name.strip() or "Host"
-    clean_quote = re.sub(r"\s+", " ", quote).strip()
-    snippet = clean_quote[:170].rstrip()
-    if len(clean_quote) > 170 and " " in snippet:
-        snippet = snippet[: snippet.rfind(" ")].rstrip(" ,;:-")
-    headline = f'{clean_name.upper()} ON LIVE: "{snippet.upper()}" 😭'[:200]
-    caption_quote = quote if len(quote) <= 220 else f"{quote[:217].rstrip()}..."
-    return HighlightCandidateScoring(
-        hook_summary="Automatically selected spoken moment",
-        headline=headline,
-        caption=f'"{clean_name}: {caption_quote}"',
-        start_second=round(start_second, 1),
-        end_second=round(end_second, 1),
-        duration_seconds=round(end_second - start_second, 1),
-        score=0.0,
-        excitement_score=0.0,
-        clarity_score=0.0,
-        why_highlight="Fallback clip selected from the live transcript because no scored moment cleared the highlight threshold.",
-        evidence_quote=quote,
-        safety_flags=[],
+    if not reasons:
+        return ""
+    bullets = "\n".join(f"- {r}" for r in reasons)
+    return (
+        "\nOPERATOR REJECTION FEEDBACK (moments recently thrown away during review — do NOT repeat these mistakes):\n"
+        f"{bullets}\n"
+        "Skip any moment that suffers from the same problem as the ones above.\n"
     )
 
 
@@ -672,8 +647,11 @@ Respond with valid JSON only."""
             # the scoring LLM resolve names from the conversation in the same call.
             speaker_stats = speaker_talk_stats(raw_utterances)
             speaker_directive = build_speaker_directive(raw_utterances, streamer_name)
-            # Global learned headline style (few-shot examples + distilled guide).
+            # Global learned headline style (few-shot examples + distilled guide)
+            # plus the operator's recent rejection reasons so weak moments stop
+            # being resurfaced.
             learning_block = await headline_learning.build_learning_block(db)
+            learning_block += await build_rejection_block(db)
 
             # Fetch recent headlines to actively prevent duplicate or repetitive titles across clips
             recent_cands = (await db.execute(select(Candidate.hook_summary).order_by(Candidate.id.desc()).limit(15))).scalars().all()
@@ -698,29 +676,27 @@ Respond with valid JSON only."""
                     speaker_stats, getattr(self, "last_speakers", []), streamer_name
                 )
 
-            # Strict Virality Gate: only moments meeting or exceeding the viral threshold are saved
+            # Strict Virality Gate: only moments meeting or exceeding the viral
+            # threshold are saved. TikTok no longer fabricates a clip when the
+            # scorer finds nothing — a forced clip the model itself judged weak
+            # just clutters the review queue, so it is dropped instead.
             viral_highlights = [h for h in deduped if h.score >= settings.VIRAL_SCORE_THRESHOLD]
             automatic_fallback = False
-            if not viral_highlights and streamer_platform == PlatformType.TIKTOK.value:
-                if deduped:
-                    viral_highlights = [deduped[0]]
-                else:
-                    fallback = build_tiktok_fallback_highlight(
-                        transcript_text=transcript.text,
-                        utterances=raw_utterances,
-                        segment_duration=float(segment.duration_seconds),
-                        streamer_name=streamer_name,
-                    )
-                    viral_highlights = [fallback] if fallback else []
-                automatic_fallback = bool(viral_highlights)
+            if not viral_highlights and streamer_platform == PlatformType.TIKTOK.value and deduped:
+                # Surface the single best below-threshold moment only when it is
+                # close to the bar; anything weaker is discarded.
+                best = max(deduped, key=lambda h: h.score)
+                if best.score >= settings.FALLBACK_MIN_SCORE:
+                    viral_highlights = [best]
+                    automatic_fallback = True
 
-            # Keep TikTok source footage until its automatic fallback has rendered.
             if automatic_fallback:
                 logger.info(
-                    f"Segment {segment.id} queued one transcript-backed TikTok fallback clip."
+                    f"Segment {segment.id} kept one borderline TikTok moment "
+                    f"(score {viral_highlights[0].score:.1f} >= floor {settings.FALLBACK_MIN_SCORE})."
                 )
             elif not viral_highlights:
-                logger.info(f"Segment {segment.id} has 0 viral highlights (score >= {settings.VIRAL_SCORE_THRESHOLD}). Purging raw video to save scratch disk.")
+                logger.info(f"Segment {segment.id} has 0 qualifying highlights (score >= {settings.VIRAL_SCORE_THRESHOLD}). Purging raw video to save scratch disk.")
                 raw_p = Path(segment.file_path)
                 if raw_p.exists():
                     try:

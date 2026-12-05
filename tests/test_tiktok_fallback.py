@@ -5,69 +5,29 @@ import pytest
 
 from packages.shared.enums import CandidateStatus, SegmentStatus, SessionStatus
 from packages.shared.models import Segment, Streamer, StreamSession, Transcript
-from workers.candidate_worker import (
-    GroqCandidateWorker,
-    build_tiktok_fallback_highlight,
-)
+from packages.shared.schemas import HighlightCandidateScoring
+from workers.candidate_worker import GroqCandidateWorker
 
 
-def test_tiktok_fallback_uses_a_real_speech_dense_window():
-    transcript = "Short opening. A detailed conversation about learning to trust someone again."
-    utterances = [
-        {"start": 10, "end": 12, "text": "Short opening."},
-        {
-            "start": 165,
-            "end": 190,
-            "text": "A detailed conversation about learning to trust someone again.",
-        },
-    ]
-
-    fallback = build_tiktok_fallback_highlight(
-        transcript_text=transcript,
-        utterances=utterances,
-        segment_duration=300,
-        streamer_name="Enzo",
+def _highlight(score: float) -> HighlightCandidateScoring:
+    return HighlightCandidateScoring(
+        hook_summary="A moment worth watching",
+        headline="THE BEST RELATIONSHIPS ARE BUILT ON TRUST 💬",
+        caption="He explained why trust has to be earned before anything else can work.",
+        start_second=30.0,
+        end_second=75.0,
+        duration_seconds=45.0,
+        score=score,
+        excitement_score=score,
+        clarity_score=score,
+        why_highlight="A clear, self-contained point about trust.",
+        evidence_quote="The best relationships are built on trust.",
+        safety_flags=[],
     )
 
-    assert fallback is not None
-    assert fallback.start_second <= 165
-    assert fallback.end_second - fallback.start_second <= 45
-    assert "trust someone again" in fallback.evidence_quote
-    assert fallback.score == 0
-    assert fallback.caption.startswith('"')
 
-
-def test_tiktok_fallback_skips_empty_transcripts():
-    assert build_tiktok_fallback_highlight("", [], 300, "Enzo") is None
-
-
-@pytest.mark.asyncio
-async def test_unconfigured_scorer_does_not_return_mock_highlights(monkeypatch):
-    class _UnavailableDatabase:
-        async def __aenter__(self):
-            raise RuntimeError("database unavailable in this unit test")
-
-        async def __aexit__(self, *_):
-            pass
-
-    worker = GroqCandidateWorker()
-    worker.router_api_key = ""
-    worker.groq_api_key = ""
-    monkeypatch.setattr(
-        "workers.candidate_worker.AsyncSessionLocal",
-        lambda: _UnavailableDatabase(),
-    )
-
-    assert await worker.score_transcript("Actual words from the live.", 300) == []
-
-
-@pytest.mark.asyncio
-async def test_tiktok_segment_gets_reviewable_fallback_when_ai_returns_none(
-    db_session,
-    mock_session_factory,
-    tmp_path,
-    monkeypatch,
-):
+async def _seed_tiktok_segment(db_session, tmp_path):
+    """Create a TikTok streamer/session/segment/transcript ready for scoring."""
     streamer = Streamer(
         platform="tiktok",
         channel_id="fallback-test",
@@ -97,13 +57,12 @@ async def test_tiktok_segment_gets_reviewable_fallback_when_ai_returns_none(
     db_session.add(segment)
     await db_session.flush()
 
-    transcript_text = (
-        "The best relationships are built on trust. "
-        "You have to listen to each other when things get difficult."
-    )
     db_session.add(Transcript(
         segment_id=segment.id,
-        text=transcript_text,
+        text=(
+            "The best relationships are built on trust. "
+            "You have to listen to each other when things get difficult."
+        ),
         sound_events_json=[
             {"start": 30, "end": 38, "text": "The best relationships are built on trust."},
             {"start": 38, "end": 48, "text": "You have to listen to each other when things get difficult."},
@@ -111,18 +70,87 @@ async def test_tiktok_segment_gets_reviewable_fallback_when_ai_returns_none(
         provider="test",
     ))
     await db_session.commit()
+    return segment, source_path
+
+
+@pytest.mark.asyncio
+async def test_unconfigured_scorer_does_not_return_mock_highlights(monkeypatch):
+    class _UnavailableDatabase:
+        async def __aenter__(self):
+            raise RuntimeError("database unavailable in this unit test")
+
+        async def __aexit__(self, *_):
+            pass
 
     worker = GroqCandidateWorker()
+    worker.router_api_key = ""
+    worker.groq_api_key = ""
     monkeypatch.setattr(
         "workers.candidate_worker.AsyncSessionLocal",
-        mock_session_factory,
+        lambda: _UnavailableDatabase(),
     )
+
+    assert await worker.score_transcript("Actual words from the live.", 300) == []
+
+
+@pytest.mark.asyncio
+async def test_tiktok_segment_without_highlights_produces_no_clip(
+    db_session,
+    mock_session_factory,
+    tmp_path,
+    monkeypatch,
+):
+    """When the scorer finds nothing, TikTok no longer fabricates a clip."""
+    segment, source_path = await _seed_tiktok_segment(db_session, tmp_path)
+
+    worker = GroqCandidateWorker()
+    monkeypatch.setattr("workers.candidate_worker.AsyncSessionLocal", mock_session_factory)
     monkeypatch.setattr(worker, "score_transcript", AsyncMock(return_value=[]))
+
+    candidates = await worker.process_segment_candidates(segment.id)
+
+    assert candidates == []
+    # No clip means the raw source is purged to reclaim scratch disk.
+    assert not source_path.exists()
+
+
+@pytest.mark.asyncio
+async def test_tiktok_below_floor_moment_is_dropped(
+    db_session,
+    mock_session_factory,
+    tmp_path,
+    monkeypatch,
+):
+    """A moment the model itself scored well below the floor is discarded."""
+    segment, source_path = await _seed_tiktok_segment(db_session, tmp_path)
+
+    worker = GroqCandidateWorker()
+    monkeypatch.setattr("workers.candidate_worker.AsyncSessionLocal", mock_session_factory)
+    monkeypatch.setattr(worker, "score_transcript", AsyncMock(return_value=[_highlight(40.0)]))
+
+    candidates = await worker.process_segment_candidates(segment.id)
+
+    assert candidates == []
+    assert not source_path.exists()
+
+
+@pytest.mark.asyncio
+async def test_tiktok_borderline_moment_is_kept_as_flagged_fallback(
+    db_session,
+    mock_session_factory,
+    tmp_path,
+    monkeypatch,
+):
+    """A below-threshold moment that still clears the floor is kept, but flagged."""
+    segment, source_path = await _seed_tiktok_segment(db_session, tmp_path)
+
+    worker = GroqCandidateWorker()
+    monkeypatch.setattr("workers.candidate_worker.AsyncSessionLocal", mock_session_factory)
+    monkeypatch.setattr(worker, "score_transcript", AsyncMock(return_value=[_highlight(70.0)]))
 
     candidates = await worker.process_segment_candidates(segment.id)
 
     assert len(candidates) == 1
     assert candidates[0].status == CandidateStatus.SHORTLISTED.value
-    assert candidates[0].score == 0
     assert candidates[0].safety_flags["automatic_fallback"] is True
     assert source_path.exists()
