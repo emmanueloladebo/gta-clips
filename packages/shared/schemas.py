@@ -208,13 +208,27 @@ class HighlightCandidateScoring(BaseModel):
     clarity_score: float = Field(..., ge=0, le=100, description="Speech and context clarity")
     why_highlight: str = Field(..., description="Natural explanation of why this moment stands out")
     evidence_quote: str = Field(..., description="Exact spoken words from transcript supporting the highlight")
+    spoken_by: Optional[str] = Field(
+        default=None,
+        description="Name of the person who actually said the highlight line (host or named guest), when identifiable",
+    )
     safety_flags: List[str] = Field(default=[], description="Any safety warnings, e.g. 'dmca_music', 'extreme_profanity'")
     visual_score: Optional[float] = Field(default=None, description="Visual action score if vision verified; null if text-only")
     visual_description: Optional[str] = Field(default=None, description="Visual description if vision verified; null if text-only")
 
 
+class SpeakerLabel(BaseModel):
+    """A diarized speaker resolved to a name/role for the segment."""
+    speaker_id: int = Field(..., description="Deepgram diarization speaker index within the segment")
+    name: str = Field(..., description="Resolved display name, or a role label such as 'Guest' when unknown")
+    role: str = Field(default="unknown", description="host | co_host | guest | unknown")
+    talk_seconds: float = Field(default=0.0, description="Total seconds this speaker talked in the segment")
+    share: float = Field(default=0.0, description="Fraction of total talk time (0-1)")
+
+
 class GroqScoringPayload(BaseModel):
     highlights: List[HighlightCandidateScoring] = []
+    speakers: List[SpeakerLabel] = Field(default_factory=list, description="Optional resolved speaker map for the segment")
 
 
 class CandidateResponse(BaseModel):

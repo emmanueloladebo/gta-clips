@@ -20,6 +20,7 @@ from packages.shared.models import Clip, Streamer, CreatorPermission, AuditEvent
 from packages.shared.enums import ApprovalStatus, PermissionStatus, ClipLayout
 from packages.shared.schemas import ClipResponse, ClipUpdate, ClipApprovalRequest, ClipReRenderRequest
 from packages.shared.storage import storage_manager
+from packages.shared import headline_learning
 from apps.api.auth import (
     require_current_user, require_admin_user, get_current_user,
     get_allowed_streamer_ids, ensure_streamer_access, resolve_user_from_token_str,
@@ -297,6 +298,11 @@ async def re_render_clip_endpoint(
         raise HTTPException(status_code=404, detail="Clip not found")
     await ensure_streamer_access(user, existing_clip.streamer_id, db)
 
+    # Snapshot the AI-authored headline/caption before re-render so a headline
+    # change can be captured as a learning example.
+    old_title = existing_clip.title or ""
+    old_caption = existing_clip.description or ""
+
     from workers.render_worker import render_worker
     layout_value = payload.layout.value if payload.layout else None
     re_rendered = await render_worker.re_render_clip(clip_id, payload.headline, layout_value)
@@ -317,6 +323,18 @@ async def re_render_clip_endpoint(
         clip.description = payload.caption
     if payload.tags is not None:
         clip.tags = payload.tags
+
+    # Learn from the operator's headline edit: store the AI draft vs. the final
+    # headline together with the clip transcript so future generations improve.
+    await headline_learning.capture_edit_for_clip(
+        db,
+        clip,
+        old_headline=old_title,
+        old_caption=old_caption,
+        new_headline=payload.headline or "",
+        new_caption=payload.caption,
+        actor=user.username,
+    )
 
     db.add(AuditEvent(
         actor=user.username,

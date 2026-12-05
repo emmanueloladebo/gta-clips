@@ -1,0 +1,142 @@
+"""
+Speaker attribution helpers for diarized livestream transcripts.
+
+Deepgram already returns per-utterance `speaker` indices (diarization is on), but
+the indices are anonymous and reset every segment. We combine two cheap signals
+so a headline is never attributed to the wrong person:
+
+1. Talk-time dominance — in a livestream the monitored creator is almost always
+   the person who talks the most, so the top speaker is a strong host candidate.
+2. Name inference — the LLM (in the scoring call it already makes) reads who is
+   addressed by whom and resolves real guest names.
+
+No extra API calls and no ML dependencies are required.
+"""
+from typing import Any, Dict, List, Optional
+
+
+def _valid_utterances(utterances: Optional[List[Dict[str, Any]]]) -> List[tuple]:
+    """Normalise raw diarized utterances into (speaker_id, start, end, text) rows."""
+    rows: List[tuple] = []
+    for u in utterances or []:
+        if not isinstance(u, dict):
+            continue
+        text = str(u.get("text", "")).strip()
+        if not text:
+            continue
+        try:
+            start = max(0.0, float(u.get("start", 0.0)))
+            end = float(u.get("end", start))
+            speaker = int(u.get("speaker", 0))
+        except (TypeError, ValueError):
+            continue
+        if end < start:
+            end = start
+        rows.append((speaker, start, end, text))
+    return rows
+
+
+def speaker_talk_stats(utterances: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """Per-speaker talk-time stats for a segment, sorted by talk time descending."""
+    rows = _valid_utterances(utterances)
+    if not rows:
+        return []
+
+    totals: Dict[int, float] = {}
+    turns: Dict[int, int] = {}
+    for speaker, start, end, _text in rows:
+        totals[speaker] = totals.get(speaker, 0.0) + max(0.0, end - start)
+        turns[speaker] = turns.get(speaker, 0) + 1
+
+    grand = sum(totals.values()) or 1.0
+    stats = [
+        {
+            "speaker_id": speaker,
+            "talk_seconds": round(seconds, 1),
+            "share": round(seconds / grand, 2),
+            "turns": turns.get(speaker, 0),
+        }
+        for speaker, seconds in totals.items()
+    ]
+    stats.sort(key=lambda item: item["talk_seconds"], reverse=True)
+    return stats
+
+
+def dominant_speaker_id(utterances: Optional[List[Dict[str, Any]]]) -> Optional[int]:
+    """The speaker with the largest talk share (best host guess), or None."""
+    stats = speaker_talk_stats(utterances)
+    return stats[0]["speaker_id"] if stats else None
+
+
+def build_speaker_directive(
+    utterances: Optional[List[Dict[str, Any]]],
+    host_name: str = "Host",
+) -> str:
+    """
+    A compact, token-cheap attribution directive for the scoring prompt: one line
+    per speaker with their talk share and a tentative identity to verify.
+    """
+    stats = speaker_talk_stats(utterances)
+    if not stats:
+        return ""
+
+    host = (host_name or "Host").strip() or "Host"
+    lines: List[str] = []
+    for idx, s in enumerate(stats):
+        pct = int(round(s["share"] * 100))
+        if idx == 0:
+            guess = f'most likely "{host}" (the main host — largest talk share)'
+        else:
+            guess = "a co-host / guest (name unknown — infer it if they are addressed by name)"
+        lines.append(f"- Speaker {s['speaker_id']}: ~{pct}% of talking time -> {guess}")
+
+    if len(stats) == 1:
+        lines.append("- Only one voice was detected, so treat every line as said by the host.")
+
+    return "\n".join(lines)
+
+
+def resolve_speaker_labels(
+    stats: List[Dict[str, Any]],
+    llm_speakers: Optional[List[Any]],
+    host_name: str = "Host",
+) -> List[Dict[str, Any]]:
+    """
+    Merge the LLM's resolved speaker names with the talk-time stats for persistence.
+    Falls back to host/guest role labels when the LLM did not name a speaker.
+    """
+    host = (host_name or "Host").strip() or "Host"
+    resolved_by_id: Dict[int, Dict[str, str]] = {}
+    for item in llm_speakers or []:
+        try:
+            if isinstance(item, dict):
+                sid = int(item.get("speaker_id"))
+                name = str(item.get("name") or "").strip()
+                role = str(item.get("role") or "unknown").strip()
+            else:
+                sid = int(getattr(item, "speaker_id"))
+                name = str(getattr(item, "name", "") or "").strip()
+                role = str(getattr(item, "role", "unknown") or "unknown").strip()
+        except (TypeError, ValueError, AttributeError):
+            continue
+        resolved_by_id[sid] = {"name": name, "role": role or "unknown"}
+
+    top_id = stats[0]["speaker_id"] if stats else None
+    labels: List[Dict[str, Any]] = []
+    for s in stats:
+        sid = s["speaker_id"]
+        info = resolved_by_id.get(sid)
+        if info and info["name"]:
+            name, role = info["name"], info["role"]
+        else:
+            is_top = sid == top_id
+            name = host if is_top else "Guest"
+            role = "host" if is_top else "guest"
+        labels.append({
+            "speaker_id": sid,
+            "name": name,
+            "role": role,
+            "talk_seconds": s["talk_seconds"],
+            "share": s["share"],
+        })
+    return labels

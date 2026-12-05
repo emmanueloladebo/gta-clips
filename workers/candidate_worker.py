@@ -19,7 +19,9 @@ from packages.shared.config import settings
 from packages.shared.database import AsyncSessionLocal
 from packages.shared.models import Segment, Transcript, Candidate, Clip, UsageRecord, Streamer, StreamSession, SystemConfig
 from packages.shared.enums import SegmentStatus, CandidateStatus, MetricType, PlatformType
-from packages.shared.schemas import HighlightCandidateScoring, GroqScoringPayload
+from packages.shared.schemas import HighlightCandidateScoring, GroqScoringPayload, SpeakerLabel
+from packages.shared import headline_learning
+from packages.shared.speakers import build_speaker_directive, dominant_speaker_id, resolve_speaker_labels, speaker_talk_stats
 
 logger = logging.getLogger(__name__)
 
@@ -245,7 +247,10 @@ class GroqCandidateWorker:
         duration_seconds: float,
         recent_headlines: Optional[List[str]] = None,
         streamer_name: str = "Host",
-        content_focus: str = ""
+        content_focus: str = "",
+        speaker_directive: str = "",
+        speaker_count: int = 0,
+        learning_block: str = ""
     ) -> str:
         """Construct a genre-neutral prompt for talk / IRL / desktop livestream moments."""
         banned_section = ""
@@ -269,16 +274,25 @@ CONTENT FOCUS (this creator's usual subject matter):
 - Prioritise moments that land within this theme, but only clip a moment if it genuinely stands out on its own.
 """
 
+        speaker_map_section = speaker_directive.strip() or f'- Speaker 0: ~100% of talking time -> most likely "{clean_name}" (the main host)'
+        speaker_rule = f"""SPEAKER ATTRIBUTION (MANDATORY — THIS IS THE MOST IMPORTANT RULE):
+- This broadcast has {max(1, speaker_count)} distinct speaker(s). The monitored creator's display name is "{clean_name}".
+- Each transcript line below is tagged with the diarized speaker it came from, e.g. "(Speaker 0):".
+- Talk-time speaker map for this segment:
+{speaker_map_section}
+- ATTRIBUTE EVERY STATEMENT TO THE PERSON WHO ACTUALLY SAID IT. If a co-host or guest speaks, do NOT credit their words to "{clean_name}". Misattributing a guest's words to the host is the worst possible error.
+- Resolve guest names from the conversation itself: when someone is addressed by name, or introduces themselves, use that name for that speaker.
+- If a guest's name is never stated, refer to them as "a guest" or "the co-host" — NEVER as "{clean_name}".
+- Only state that "{clean_name}" said or did something when {clean_name}'s speaker is the one who said it.
+- Never write the generic word "streamer". Never invent a name, quote, or person that was not present.
+- Put the name of whoever actually spoke the highlight line in the "spoken_by" field.
+"""
+
         return f"""You are a top short-form content curator for TikTok, Reels and Shorts.
 You are analysing a {duration_seconds:.0f}-second transcript from a live "talking" broadcast:
 a casual talking stream, a co-hosted chat, a podcast-style conversation, or an IRL stream.
 There is NO video game here. The value is in what the people SAY and how they say it.
-
-SPEAKER NAME RULE (MANDATORY):
-- The main host's display name is "{clean_name}".
-- NEVER write the generic word "streamer" in a headline or caption.
-- When you need a name, use "{clean_name}" (or "{clean_upper}") exactly as given.
-{focus_section}
+{speaker_rule}{focus_section}
 YOUR OBJECTIVE:
 Find the top 1 to 3 distinct, non-overlapping moments that would stop someone scrolling. Look for:
 - FUNNY moments: jokes, roasts, unexpected punchlines, chaotic banter, contagious laughter.
@@ -295,22 +309,22 @@ WHAT MAKES A GREAT MOMENT:
 HEADLINE ON-SCREEN RULES (CRITICAL — READ CAREFULLY):
 - Length: Write a catchy, story-rich headline that is **150 to 200 characters long** (about 22 to 34 words), in UPPERCASE, ending with 1-2 fitting emojis. Never write a short 4-8 word title.
 - Full Context & Concept: Read the whole transcript for this moment, understand what is really happening, what was said, and why it matters. Give the viewer the full setup and tension in plain, natural words.
-- Include Real Names: ALWAYS use "{clean_upper}" AND the name of any person "{clean_name}" is talking to, another streamer, guest, or anyone mentioned in the clip (e.g. "{clean_upper} TOLD NGOZI THAT...", "{clean_upper} CONFRONTED ANITA ABOUT...").
+- Correct Person & Real Names: Name the person who actually drove the moment. Use "{clean_upper}" only when {clean_name} really spoke; if a guest or co-host spoke, use THEIR name (or "A GUEST" when unnamed). You may also name anyone mentioned in the clip (e.g. "{clean_upper} TOLD NGOZI THAT...", "NGOZI CALLED OUT {clean_upper} FOR...").
 - Catchy & Conversational: Make people stop scrolling immediately. No robotic or big-grammar phrasing, no vague filler like "A MOMENT FROM LIVE" or the generic word "STREAMER". Never invent anything that was not said.
 - Good examples (150-200 characters):
   * "{clean_upper} TOLD NGOZI TO HER FACE WHY HE WOULD NEVER TRUST HER AGAIN AFTER SHE HID THE WHOLE TRUTH FROM THE GROUP CHAT ALL WEEK 😭💀"
-  * "{clean_upper} CONFRONTED ANITA IN FRONT OF EVERYONE ON LIVE AFTER SHE TRIED TO BLAME HIM FOR WHAT HAPPENED AT THE PARTY LAST NIGHT 😳🔥"
+  * "NGOZI EXPOSED {clean_upper} ON LIVE FOR SOMETHING HE SAID BEHIND HER BACK AT THE PARTY LAST NIGHT AND CHAT COULD NOT BELIEVE IT 😳🔥"
   * "{clean_upper} GOT REAL WITH CHAT ABOUT WHY PEOPLE ALWAYS PULL AWAY RIGHT WHEN THINGS START GETTING SERIOUS IN LONG DISTANCE ❤️😭"
 
 CAPTION RULES (this is the text a TikTok viewer reads — it must SELL the clip):
 - Write 2 to 4 full sentences (roughly 180 to 420 characters). Never a single short line.
-- Sentence 1: a scroll-stopping hook that names the exact situation in a curious, conversational way. Use "{clean_name}" naturally; never the word "streamer".
-- Middle sentence(s): give real CONTEXT — who said what, the setup, what is at stake, and why it is funny / shocking / relatable — so someone who never watched the stream instantly understands the moment.
+- Sentence 1: a scroll-stopping hook that names the exact situation in a curious, conversational way. Use the CORRECT speaker's name (the host or the guest who actually spoke); never the word "streamer".
+- Middle sentence(s): give real CONTEXT — who said what, the setup, what is at stake, and why it is funny / shocking / relatable — so someone who never watched the stream instantly understands the moment. Keep each person's words with the person who said them.
 - Final sentence: a light nudge that makes them want to press play (e.g. "Wait for the end 😭", "Who else can relate?", "Tell me I'm wrong.").
 - Write in the natural everyday voice the audience speaks; light Pidgin or slang is fine when it fits the moment.
 - Tease the moment — never spoil the exact punchline or the ending.
 - No hashtags. No "Post 1:" prefixes. Plain text, at most 1-2 emojis, no line breaks.
-{banned_section}
+{banned_section}{learning_block}
 CRITICAL TIMING & STORY RESOLUTION RULES (MANDATORY):
 - Every clip MUST start at a clean, natural setup stage (the start of the topic, question, or confrontation) and end at a clean, satisfying resolution stage (after the punchline, reaction, or payoff lands).
 - Aim for 45 to 90 seconds so the full story lands. NEVER shorter than 30 seconds and NEVER longer than 120 seconds.
@@ -326,7 +340,8 @@ JSON SCHEMA:
     {{
       "hook_summary": "Catchy 4-7 word internal note",
       "headline": "THE TRUTH ABOUT LONG DISTANCE ❤️",
-      "caption": "{clean_name} just explained why so many people pull away right when things start getting real. What began as a joke about dating apps turned into a full lesson on self-worth that hit way too close to home. Wait for the part where the whole chat goes silent — who else needed to hear this today?",
+      "caption": "Ngozi just explained why so many people pull away right when things start getting real. What began as a joke about dating apps turned into a full lesson on self-worth that hit way too close to home. Wait for the part where the whole chat goes silent — who else needed to hear this today?",
+      "spoken_by": "Ngozi",
       "start_second": 185.0,
       "end_second": 225.0,
       "duration_seconds": 40.0,
@@ -337,10 +352,14 @@ JSON SCHEMA:
       "evidence_quote": "Exact spoken words from the transcript",
       "safety_flags": []
     }}
+  ],
+  "speakers": [
+    {{"speaker_id": 0, "name": "{clean_name}", "role": "host"}},
+    {{"speaker_id": 1, "name": "Ngozi", "role": "guest"}}
   ]
 }}
 
-Transcript (with exact second timestamps):
+Transcript (each line tagged with its diarized speaker and exact second timestamps):
 \"\"\"{transcript_text}\"\"\"
 
 Respond with valid JSON only."""
@@ -352,10 +371,10 @@ Respond with valid JSON only."""
         model_id: str,
         prompt: str,
         provider_name: str = "LLM"
-    ) -> List[HighlightCandidateScoring]:
-        """Make an OpenAI-compatible /chat/completions call and parse JSON highlights."""
+    ) -> GroqScoringPayload:
+        """Make an OpenAI-compatible /chat/completions call and parse JSON highlights + speakers."""
         if not api_key:
-            return []
+            return GroqScoringPayload()
 
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -394,7 +413,7 @@ Respond with valid JSON only."""
                             clean_content = "\n".join(lines).strip()
                         payload = GroqScoringPayload.model_validate_json(clean_content)
                         logger.info(f"{provider_name} ({model_id}) extracted {len(payload.highlights)} highlights.")
-                        return payload.highlights
+                        return payload
                     elif resp.status_code in [429, 500, 502, 503]:
                         logger.warning(f"{provider_name} returned status {resp.status_code}, retrying...")
                         await asyncio.sleep(delay)
@@ -409,7 +428,7 @@ Respond with valid JSON only."""
                     raise
                 await asyncio.sleep(delay)
                 delay *= 2
-        return []
+        return GroqScoringPayload()
 
     async def score_transcript(
         self,
@@ -417,13 +436,19 @@ Respond with valid JSON only."""
         duration_seconds: float,
         recent_headlines: Optional[List[str]] = None,
         streamer_name: str = "Host",
-        content_focus: str = ""
+        content_focus: str = "",
+        speaker_directive: str = "",
+        speaker_count: int = 0,
+        learning_block: str = ""
     ) -> List[HighlightCandidateScoring]:
         """
         Extract viral highlight moments.
         Uses 9router (openai/gpt-6-luna) as primary engine.
         Falls back to Groq (openai/gpt-oss-120b) if 9router is unconfigured or fails.
+        The resolved diarized speaker map from the winning call is stashed on
+        `self.last_speakers` so the caller can persist it.
         """
+        self.last_speakers: List[SpeakerLabel] = []
         if not transcript_text or not transcript_text.strip():
             logger.info("Empty transcript text provided. No highlights to extract.")
             return []
@@ -433,7 +458,10 @@ Respond with valid JSON only."""
             duration_seconds,
             recent_headlines=recent_headlines,
             streamer_name=streamer_name,
-            content_focus=content_focus
+            content_focus=content_focus,
+            speaker_directive=speaker_directive,
+            speaker_count=speaker_count,
+            learning_block=learning_block,
         )
 
         # Query dynamic AI engine settings from system configuration
@@ -457,9 +485,9 @@ Respond with valid JSON only."""
         except Exception as e:
             logger.warning(f"Could not read dynamic system config: {e}")
 
-        async def call_router():
+        async def call_router() -> GroqScoringPayload:
             if not self.router_api_key or not router_enabled:
-                return []
+                return GroqScoringPayload()
             try:
                 return await self._call_llm(
                     base_url=self.router_base_url,
@@ -470,11 +498,11 @@ Respond with valid JSON only."""
                 )
             except Exception as e:
                 logger.warning(f"9router ({router_model}) failed: {e}")
-                return []
+                return GroqScoringPayload()
 
-        async def call_groq():
+        async def call_groq() -> GroqScoringPayload:
             if not self.groq_api_key:
-                return []
+                return GroqScoringPayload()
             try:
                 return await self._call_llm(
                     base_url=self.groq_base_url,
@@ -485,35 +513,39 @@ Respond with valid JSON only."""
                 )
             except Exception as e:
                 logger.error(f"Groq ({groq_model}) failed: {e}")
-                return []
+                return GroqScoringPayload()
+
+        def _accept(payload: GroqScoringPayload) -> bool:
+            if payload and payload.highlights:
+                self.last_speakers = list(payload.speakers or [])
+                return True
+            return False
 
         if primary_provider == "groq" or not router_enabled:
             # Groq primary
             logger.info(f"Evaluating with Groq ({groq_model}) [9router enabled: {router_enabled}]")
-            highlights = await call_groq()
-            if highlights:
-                return highlights
+            payload = await call_groq()
+            if _accept(payload):
+                return payload.highlights
             if router_enabled:
                 logger.info(f"Falling back to 9router ({router_model})")
-                highlights = await call_router()
-                if highlights:
-                    return highlights
+                payload = await call_router()
+                if _accept(payload):
+                    return payload.highlights
         else:
             # 9router primary
             logger.info(f"Evaluating with 9router ({router_model})")
-            highlights = await call_router()
-            if highlights:
-                return highlights
+            payload = await call_router()
+            if _accept(payload):
+                return payload.highlights
             logger.info(f"Falling back to Groq ({groq_model})")
-            highlights = await call_groq()
-            if highlights:
-                return highlights
+            payload = await call_groq()
+            if _accept(payload):
+                return payload.highlights
 
         # Do not fabricate highlights for production footage when no scorer is available.
         if not self.router_api_key and not self.groq_api_key:
             logger.warning("No LLM API keys configured. TikTok transcript fallback may still produce a clip.")
-            return []
-
         return []
 
     def _generate_mock_highlights(self, duration_seconds: float) -> List[HighlightCandidateScoring]:
@@ -625,6 +657,13 @@ Respond with valid JSON only."""
                 if dialogue_lines:
                     scoring_text = "\n".join(dialogue_lines)
 
+            # Speaker attribution: talk-time heuristic to guess the host, and let
+            # the scoring LLM resolve names from the conversation in the same call.
+            speaker_stats = speaker_talk_stats(raw_utterances)
+            speaker_directive = build_speaker_directive(raw_utterances, streamer_name)
+            # Global learned headline style (few-shot examples + distilled guide).
+            learning_block = await headline_learning.build_learning_block(db)
+
             # Fetch recent headlines to actively prevent duplicate or repetitive titles across clips
             recent_cands = (await db.execute(select(Candidate.hook_summary).order_by(Candidate.id.desc()).limit(15))).scalars().all()
             recent_clips = (await db.execute(select(Clip.title).order_by(Clip.id.desc()).limit(15))).scalars().all()
@@ -635,9 +674,18 @@ Respond with valid JSON only."""
                 segment.duration_seconds,
                 recent_headlines=all_recent,
                 streamer_name=streamer_name,
-                content_focus=content_focus
+                content_focus=content_focus,
+                speaker_directive=speaker_directive,
+                speaker_count=len(speaker_stats),
+                learning_block=learning_block,
             )
             deduped = self.deduplicate_candidates(raw_highlights)
+
+            # Persist the resolved speaker map so attribution stays reusable.
+            if speaker_stats:
+                transcript.speaker_labels_json = resolve_speaker_labels(
+                    speaker_stats, getattr(self, "last_speakers", []), streamer_name
+                )
 
             # Strict Virality Gate: only moments meeting or exceeding the viral threshold are saved
             viral_highlights = [h for h in deduped if h.score >= settings.VIRAL_SCORE_THRESHOLD]
@@ -721,6 +769,7 @@ Respond with valid JSON only."""
                         "flags": h.safety_flags if isinstance(h.safety_flags, list) else [],
                         "headline": hl,
                         "caption": cap,
+                        "spoken_by": (h.spoken_by or "").strip() or None,
                         "automatic_fallback": automatic_fallback,
                     },
                     visual_score=h.visual_score if self.vision_enabled else None,

@@ -102,6 +102,17 @@ class Settings(BaseSettings):
     # sentence/thought can finish instead of being cut off mid-sentence.
     SEGMENT_CONTINUATION_SECONDS: float = 20.0
 
+    # Headline learning (learn the operator's headline style from re-render edits)
+    HEADLINE_LEARNING_ENABLED: bool = True
+    # How many recent (transcript excerpt -> edited headline) examples to show the
+    # scorer as few-shot guidance. Kept small so prompt cost stays flat.
+    HEADLINE_FEWSHOT_EXAMPLES: int = 4
+    # A distilled "house style" guide is refreshed in the background once at least
+    # this many new edits have accumulated since the last distillation.
+    HEADLINE_STYLE_GUIDE_MIN_EDITS: int = 3
+    # Max characters kept for the transcript excerpt stored per edit / shown as context.
+    HEADLINE_EXAMPLE_TRANSCRIPT_CHARS: int = 240
+
     # Social Publishing (Zernio)
     ZERNIO_API_KEY: str = ""
     ZERNIO_BASE_URL: str = "https://api.zernio.com/v1"

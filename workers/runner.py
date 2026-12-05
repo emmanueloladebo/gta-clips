@@ -13,6 +13,7 @@ from packages.shared.config import settings
 from packages.shared.database import init_db, AsyncSessionLocal
 from packages.shared.models import Segment, Candidate, Clip
 from packages.shared.enums import SegmentStatus, CandidateStatus, ApprovalStatus
+from packages.shared import headline_learning
 from workers.capture_worker import capture_worker
 from workers.transcription_worker import transcription_worker
 from workers.candidate_worker import candidate_worker
@@ -116,6 +117,16 @@ async def cleanup_loop():
         await asyncio.sleep(3600)  # Hourly sweep
 
 
+async def learning_loop():
+    while not _shutdown_event.is_set():
+        try:
+            async with AsyncSessionLocal() as db:
+                await headline_learning.refresh_style_guide(db)
+        except Exception as e:
+            logger.error(f"Error in headline learning loop: {e}")
+        await asyncio.sleep(600)  # Distill new edits at most every 10 minutes
+
+
 async def main():
     logger.info("Starting Live Stream Clipping Platform Workers...")
     await init_db()
@@ -133,6 +144,7 @@ async def main():
         asyncio.create_task(render_loop()),
         asyncio.create_task(publish_loop()),
         asyncio.create_task(cleanup_loop()),
+        asyncio.create_task(learning_loop()),
     ]
 
     try:

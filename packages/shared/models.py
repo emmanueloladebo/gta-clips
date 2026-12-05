@@ -136,6 +136,8 @@ class Transcript(Base):
     text: Mapped[str] = mapped_column(Text, nullable=False)
     words_json: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
     sound_events_json: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    # Resolved diarization map: [{speaker_id, name, role, talk_seconds, share}].
+    speaker_labels_json: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
     provider: Mapped[str] = mapped_column(String(64), default="deepgram")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
@@ -274,3 +276,26 @@ class SystemConfig(Base):
     key: Mapped[str] = mapped_column(String(128), primary_key=True, index=True)
     value: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+
+class HeadlineEdit(Base):
+    """
+    One operator headline correction, captured when a clip is re-rendered with an
+    edited headline. Together these become the global "house style" training signal
+    that steers future headline generation.
+    """
+    __tablename__ = "headline_edits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    clip_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("clips.id", ondelete="SET NULL"), nullable=True, index=True)
+    streamer_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("streamers.id", ondelete="SET NULL"), nullable=True, index=True)
+    transcript_excerpt: Mapped[str] = mapped_column(Text, default="")
+    ai_headline: Mapped[str] = mapped_column(Text, default="")
+    user_headline: Mapped[str] = mapped_column(Text, default="")
+    ai_caption: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    user_caption: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    actor: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    # Set to the style-guide version that already incorporated this edit, so the
+    # distiller knows which edits are new.
+    distilled_version: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
