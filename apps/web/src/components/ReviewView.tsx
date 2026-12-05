@@ -18,6 +18,7 @@ import {
 import { Clip, ClipLayout, CLIP_LAYOUT_OPTIONS, clipLayoutLabel } from '../types';
 import { api } from '../api';
 import { scoreTone, ScoreFilterKey, SCORE_FILTERS, matchesScoreFilter } from '../score';
+import { PageHeader } from '../ui';
 
 interface ReviewViewProps {
   clips: Clip[];
@@ -319,18 +320,14 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* ── Header ───────────────────────────────────────────── */}
-      <div>
-        <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.2em] text-vice-cyan">
-          <Video className="w-3.5 h-3.5" />
-          Studio
-        </div>
-        <h1 className="mt-1 text-2xl font-black text-white tracking-tight">Clip Review Station</h1>
-        <p className="text-xs text-slate-400">
-          Frame, caption and approve your 9:16 highlights before they go live.
-        </p>
-      </div>
+      <PageHeader
+        icon={Video}
+        eyebrow="Studio"
+        title="Clip Review Station"
+        subtitle="Frame, caption and approve your 9:16 highlights before they go live."
+      />
 
       {/* ── Filters ──────────────────────────────────────────── */}
       <div className="rounded-2xl bg-vice-card border border-vice-border p-3 flex flex-col xl:flex-row xl:items-center gap-3">
@@ -371,7 +368,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       </div>
 
       {filteredClips.length === 0 ? (
-        <div className="p-16 rounded-3xl bg-vice-card border border-vice-border text-center space-y-3">
+        <div className="p-16 rounded-2xl bg-vice-card border border-vice-border text-center space-y-3">
           <div className="w-14 h-14 mx-auto rounded-2xl bg-vice-dark border border-vice-border flex items-center justify-center text-slate-500">
             <Inbox className="w-6 h-6" />
           </div>
@@ -387,7 +384,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)] gap-5 items-start">
           {/* ── Clip queue ─────────────────────────────────────── */}
-          <div className="rounded-3xl bg-vice-card border border-vice-border overflow-hidden">
+          <div className="rounded-2xl bg-vice-card border border-vice-border overflow-hidden">
             <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-vice-border">
               <label className="flex items-center gap-2 text-xs font-semibold text-slate-300 cursor-pointer">
                 <input
@@ -526,7 +523,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
 
           {/* ── Review studio ──────────────────────────────────── */}
           {activeClip && (
-            <div className="rounded-3xl bg-vice-card border border-vice-border overflow-hidden">
+            <div className="rounded-2xl bg-vice-card border border-vice-border overflow-hidden">
               {/* Studio header */}
               <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-vice-border bg-vice-dark/40">
                 <div className="min-w-0">

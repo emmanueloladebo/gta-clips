@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Plus, Radio, RefreshCw, Trash2, CheckCircle2, AlertCircle, Shield, ExternalLink, Flame, Edit3 } from 'lucide-react';
+import { Plus, Radio, Users, RefreshCw, Trash2, CheckCircle2, AlertCircle, Shield, ExternalLink, Flame, Edit3 } from 'lucide-react';
 import { Streamer, ClipLayout, CLIP_LAYOUT_OPTIONS } from '../types';
+import { PageHeader, btnPrimary } from '../ui';
 
 interface StreamersViewProps {
   streamers: Streamer[];
@@ -155,21 +156,18 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-black text-white">Streamer Allowlist</h1>
-          <p className="text-xs text-slate-400">
-            Monitor authorized TikTok and Twitch IRL channels for live talking streams.
-          </p>
-        </div>
-        <button
-          onClick={() => setShowAddModal(true)}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-vice-pink to-vice-orange hover:opacity-95 text-white font-bold text-xs shadow-lg shadow-vice-pink/20 transition-all"
-        >
-          <Plus className="w-4 h-4" />
-          Add Streamer
-        </button>
-      </div>
+      <PageHeader
+        icon={Users}
+        eyebrow="Monitored Channels"
+        title="Streamer Allowlist"
+        subtitle="Monitor authorized TikTok and Twitch IRL channels for live talking streams."
+        actions={
+          <button onClick={() => setShowAddModal(true)} className={btnPrimary}>
+            <Plus className="w-4 h-4" />
+            Add Streamer
+          </button>
+        }
+      />
 
       {/* Virality Modulation Info Banner */}
       <div className="p-4 rounded-2xl bg-vice-card border border-vice-border flex items-start gap-3 text-xs">

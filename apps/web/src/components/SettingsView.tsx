@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Sliders, Shield, CheckCircle2, AlertCircle, HardDrive, Key, Lock, Cpu, Zap, Power, ArrowRight, Users, UserPlus, Trash2 } from 'lucide-react';
 import { HealthStatus, AiModelSettings, Streamer, UserProfile } from '../types';
 import { api } from '../api';
+import { PageHeader } from '../ui';
 
 interface SettingsViewProps {
   health: HealthStatus | null;
@@ -160,12 +161,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-black text-white">System Settings & AI Controls</h1>
-        <p className="text-xs text-slate-400">
-          Control which AI model finds highlights, turn 9router on or off to save credits, and check provider health.
-        </p>
-      </div>
+      <PageHeader
+        icon={Sliders}
+        eyebrow="Configuration"
+        title="System Settings & AI Controls"
+        subtitle="Control which AI model finds highlights, turn 9router on or off to save credits, and check provider health."
+      />
 
       {/* AI Engine & Credit Control Section */}
       <div className="p-6 rounded-2xl bg-vice-card border border-vice-border space-y-5">

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { HardDrive, Trash2, Clock, AlertTriangle, ShieldCheck, RefreshCw } from 'lucide-react';
 import { StorageUsage } from '../types';
+import { PageHeader, btnGhost } from '../ui';
 
 interface StorageViewProps {
   storage: StorageUsage | null;
@@ -38,23 +39,18 @@ export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerClea
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-black text-white">Storage & Retention Limits</h1>
-          <p className="text-xs text-slate-400">
-            Monitors Cloudflare R2 bucket limits and enforces the strict 24-hour media retention rule.
-          </p>
-        </div>
-
-        <button
-          onClick={handleCleanup}
-          disabled={cleaning}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-vice-dark hover:bg-vice-hover border border-vice-border text-slate-200 hover:text-white text-xs font-semibold disabled:opacity-50 transition-colors"
-        >
-          <Trash2 className={`w-4 h-4 text-rose-400 ${cleaning ? 'animate-spin' : ''}`} />
-          Run 24h Purge Now
-        </button>
-      </div>
+      <PageHeader
+        icon={HardDrive}
+        eyebrow="Retention"
+        title="Storage & Retention Limits"
+        subtitle="Monitors Cloudflare R2 bucket limits and enforces the strict 24-hour media retention rule."
+        actions={
+          <button onClick={handleCleanup} disabled={cleaning} className={`${btnGhost} text-slate-200 hover:text-white`}>
+            <Trash2 className={`w-4 h-4 text-rose-400 ${cleaning ? 'animate-spin' : ''}`} />
+            Run 24h Purge Now
+          </button>
+        }
+      />
 
       {cleanupResult && (
         <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-semibold">

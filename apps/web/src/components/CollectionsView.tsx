@@ -15,6 +15,7 @@ import {
 import { Clip, Streamer, clipLayoutLabel } from '../types';
 import { api } from '../api';
 import { scoreTone, ScoreFilterKey, SCORE_FILTERS, matchesScoreFilter } from '../score';
+import { PageHeader, inputCls, selectCls } from '../ui';
 
 interface CollectionsViewProps {
   streamers: Streamer[];
@@ -110,9 +111,20 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
     return (
       <div className="space-y-6">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            {collections.length > 1 && (
+        <PageHeader
+          icon={FolderOpen}
+          eyebrow="Collection"
+          title={
+            <span className="inline-flex items-center gap-2">
+              {activeCollection.displayName}
+              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-vice-cyan/10 text-vice-cyan border border-vice-cyan/30">
+                {activeCollection.platform}
+              </span>
+            </span>
+          }
+          subtitle={`${activeCollection.clips.length} total clip${activeCollection.clips.length === 1 ? '' : 's'} in this collection`}
+          leading={
+            collections.length > 1 ? (
               <button
                 type="button"
                 onClick={() => {
@@ -122,62 +134,52 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                   setStatusFilter('all');
                   setScoreFilter('all');
                 }}
-                className="p-2 rounded-xl bg-vice-card border border-vice-border text-slate-300 hover:text-white hover:border-slate-600 transition-colors"
+                className="p-2 rounded-xl bg-vice-dark border border-vice-border text-slate-300 hover:text-white hover:border-slate-600 transition-colors shrink-0"
                 title="Back to all streamers"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
-            )}
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl font-black text-white">{activeCollection.displayName}</h1>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-vice-cyan/10 text-vice-cyan border border-vice-cyan/30">
-                  {activeCollection.platform}
-                </span>
+            ) : undefined
+          }
+          actions={
+            <>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search clip headlines..."
+                  className={`${inputCls} pl-8`}
+                />
               </div>
-              <p className="text-xs text-slate-400">
-                {activeCollection.clips.length} total clip{activeCollection.clips.length === 1 ? '' : 's'} in this collection
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search clip headlines..."
-                className="pl-8 pr-3 py-2 rounded-xl bg-vice-card border border-vice-border text-xs text-white placeholder-slate-500 focus:outline-none focus:border-vice-pink"
-              />
-            </div>
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-vice-card border border-vice-border text-xs text-slate-200 focus:outline-none focus:border-vice-pink"
-            >
-              <option value="all">All ({activeCollection.clips.length})</option>
-              <option value="pending_review">Pending ({activeCollection.pendingCount})</option>
-              <option value="approved">Approved</option>
-              <option value="published">Published</option>
-              <option value="rejected">Rejected</option>
-            </select>
-            <select
-              value={scoreFilter}
-              onChange={(e) => setScoreFilter(e.target.value as ScoreFilterKey)}
-              className="px-3 py-2 rounded-xl bg-vice-card border border-vice-border text-xs text-slate-200 focus:outline-none focus:border-vice-pink"
-              title="Filter by AI virality score"
-            >
-              {SCORE_FILTERS.map((s) => (
-                <option key={s.key} value={s.key}>{s.label}</option>
-              ))}
-            </select>
-            <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
-              {filteredClips.length} shown
-            </span>
-          </div>
-        </div>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className={selectCls}
+              >
+                <option value="all">All ({activeCollection.clips.length})</option>
+                <option value="pending_review">Pending ({activeCollection.pendingCount})</option>
+                <option value="approved">Approved</option>
+                <option value="published">Published</option>
+                <option value="rejected">Rejected</option>
+              </select>
+              <select
+                value={scoreFilter}
+                onChange={(e) => setScoreFilter(e.target.value as ScoreFilterKey)}
+                className={selectCls}
+                title="Filter by AI virality score"
+              >
+                {SCORE_FILTERS.map((s) => (
+                  <option key={s.key} value={s.key}>{s.label}</option>
+                ))}
+              </select>
+              <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+                {filteredClips.length} shown
+              </span>
+            </>
+          }
+        />
 
         {/* Clips Grid */}
         {filteredClips.length === 0 ? (
@@ -292,29 +294,24 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.2em] text-vice-cyan">
-            <FolderOpen className="w-3.5 h-3.5" />
-            Collections
+      <PageHeader
+        icon={FolderOpen}
+        eyebrow="Collections"
+        title="Clips by Streamer"
+        subtitle="Click any streamer to view and download all clips made from their streams."
+        actions={
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Find a streamer..."
+              className={`${inputCls} pl-8`}
+            />
           </div>
-          <h1 className="text-xl font-black text-white mt-0.5">Clips by Streamer</h1>
-          <p className="text-xs text-slate-400">
-            Click any streamer to view and download all clips made from their streams.
-          </p>
-        </div>
-
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Find a streamer..."
-            className="pl-8 pr-3 py-2 rounded-xl bg-vice-card border border-vice-border text-xs text-white placeholder-slate-500 focus:outline-none focus:border-vice-pink"
-          />
-        </div>
-      </div>
+        }
+      />
 
       {filteredCollections.length === 0 ? (
         <div className="p-12 rounded-2xl bg-vice-card border border-vice-border text-center text-slate-400 text-sm">

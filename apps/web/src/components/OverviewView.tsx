@@ -1,6 +1,7 @@
 import React from 'react';
-import { Radio, Film, CheckCircle, HardDrive, Zap, Play, Eye, ArrowUpRight } from 'lucide-react';
+import { Radio, Film, CheckCircle, HardDrive, Zap, Play, Eye, ArrowUpRight, LayoutDashboard } from 'lucide-react';
 import { Streamer, Clip, Candidate, SystemMetrics, CostReport, StorageUsage } from '../types';
+import { PageHeader, btnPrimary } from '../ui';
 
 interface OverviewViewProps {
   metrics: SystemMetrics | null;
@@ -69,6 +70,19 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   return (
     <div className="space-y-6">
+      <PageHeader
+        icon={LayoutDashboard}
+        eyebrow="Command Center"
+        title="Overview"
+        subtitle="Live capture health, review queue and pipeline spend at a glance."
+        actions={
+          <button onClick={() => onSelectTab('review')} className={btnPrimary}>
+            <Film className="w-3.5 h-3.5" />
+            Open Review Station
+          </button>
+        }
+      />
+
       {/* Stat Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {statCards.map((card, idx) => {
@@ -77,7 +91,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <div
               key={idx}
               onClick={card.action}
-              className="p-5 rounded-2xl bg-[#0f121b] border border-white/[0.08] hover:border-white/[0.18] transition-all cursor-pointer group space-y-3 relative overflow-hidden"
+              className="p-5 rounded-2xl bg-vice-card border border-vice-border hover:border-slate-700 transition-all cursor-pointer group space-y-3 relative overflow-hidden"
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-400">
@@ -89,7 +103,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </div>
               <div className="flex items-baseline justify-between">
                 <div className="text-2xl font-bold text-white tracking-tight">{card.value}</div>
-                <div className="p-2 rounded-xl bg-white/[0.03] text-slate-400 group-hover:text-white transition-colors">
+                <div className="p-2 rounded-xl bg-vice-dark text-slate-400 group-hover:text-white transition-colors">
                   <Icon className="w-4 h-4" />
                 </div>
               </div>
@@ -118,8 +132,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
 
           {liveStreamers.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-[#0f121b] border border-white/[0.08] text-center space-y-2">
-              <div className="w-10 h-10 mx-auto rounded-full bg-white/[0.04] flex items-center justify-center text-slate-400">
+            <div className="p-8 rounded-2xl bg-vice-card border border-vice-border text-center space-y-2">
+              <div className="w-10 h-10 mx-auto rounded-full bg-vice-dark flex items-center justify-center text-slate-400">
                 <Radio className="w-5 h-5" />
               </div>
               <h3 className="font-semibold text-white text-sm">No Streamers Live Right Now</h3>
@@ -132,7 +146,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               {liveStreamers.map((s) => (
                 <div
                   key={s.id}
-                  className="p-5 rounded-2xl bg-[#0f121b] border border-white/[0.08] hover:border-emerald-500/30 space-y-3 relative overflow-hidden transition-all"
+                  className="p-5 rounded-2xl bg-vice-card border border-vice-border hover:border-emerald-500/30 space-y-3 relative overflow-hidden transition-all"
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -146,7 +160,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   <p className="text-xs text-slate-300 font-medium line-clamp-1">
                     {s.stream_title || 'Grand Theft Auto VI Livestream'}
                   </p>
-                  <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-white/[0.06]">
+                  <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-vice-border">
                     <span className="capitalize">{s.platform}</span>
                     <span className="flex items-center gap-1.5 font-medium text-slate-200">
                       <Eye className="w-3.5 h-3.5 text-vice-cyan" />
@@ -176,7 +190,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
 
             {pendingClips.length === 0 ? (
-              <div className="p-6 rounded-2xl bg-[#0f121b] border border-white/[0.08] text-center text-xs text-slate-400">
+              <div className="p-6 rounded-2xl bg-vice-card border border-vice-border text-center text-xs text-slate-400">
                 No clips waiting for review right now.
               </div>
             ) : (
@@ -184,10 +198,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 {pendingClips.slice(0, 3).map((clip) => (
                   <div
                     key={clip.id}
-                    className="p-4 rounded-2xl bg-[#0f121b] border border-white/[0.08] flex items-center justify-between hover:border-white/[0.15] transition-all"
+                    className="p-4 rounded-2xl bg-vice-card border border-vice-border flex items-center justify-between hover:border-slate-700 transition-all"
                   >
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-white/[0.03] flex items-center justify-center text-vice-orange shrink-0">
+                      <div className="w-10 h-10 rounded-xl bg-vice-dark flex items-center justify-center text-vice-orange shrink-0">
                         <Play className="w-4 h-4 fill-current" />
                       </div>
                       <div>
@@ -199,7 +213,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     </div>
                     <button
                       onClick={() => onSelectTab('review')}
-                      className="px-3.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-white text-xs font-semibold cursor-pointer transition-all"
+                      className="px-3.5 py-1.5 rounded-xl bg-vice-dark hover:bg-vice-hover border border-vice-border text-white text-xs font-semibold cursor-pointer transition-all"
                     >
                       Review
                     </button>
@@ -217,7 +231,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             AI Highlight Radar
           </h2>
 
-          <div className="p-5 rounded-2xl bg-[#0f121b] border border-white/[0.08] space-y-3">
+          <div className="p-5 rounded-2xl bg-vice-card border border-vice-border space-y-3">
             <p className="text-xs text-slate-300 font-semibold">Live Scored Moments</p>
             {candidates.length === 0 ? (
               <p className="text-xs text-slate-400 py-4 text-center">
@@ -228,7 +242,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 {candidates.slice(0, 4).map((cand) => (
                   <div
                     key={cand.id}
-                    className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-1.5"
+                    className="p-3.5 rounded-xl bg-vice-dark border border-vice-border space-y-1.5"
                   >
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-bold text-white line-clamp-1">{cand.hook_summary}</span>
@@ -239,7 +253,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     <p className="text-[11px] text-slate-400 line-clamp-2 italic">
                       "{cand.evidence_quote}"
                     </p>
-                    <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1 border-t border-white/[0.04]">
+                    <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1 border-t border-vice-border">
                       <span>Excitement: {cand.excitement_score.toFixed(0)}%</span>
                       <span>Length: {cand.duration_seconds.toFixed(0)}s</span>
                     </div>
@@ -250,7 +264,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
 
           {/* Cost per Clip */}
-          <div className="p-5 rounded-2xl bg-[#0f121b] border border-white/[0.08] space-y-3 text-xs">
+          <div className="p-5 rounded-2xl bg-vice-card border border-vice-border space-y-3 text-xs">
             <div className="flex items-center justify-between">
               <h4 className="font-bold text-white">Cost per Clip</h4>
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-vice-cyan/20 bg-vice-cyan/10 text-vice-cyan">
@@ -278,7 +292,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
 
             {costReport && (
-              <div className="pt-2 border-t border-white/[0.06] space-y-1 text-[11px]">
+              <div className="pt-2 border-t border-vice-border space-y-1 text-[11px]">
                 <div className="flex justify-between">
                   <span className="text-slate-400">Deepgram audio</span>
                   <span className="text-slate-200 font-medium">{costReport.usage.deepgram_minutes.toLocaleString()} mins</span>

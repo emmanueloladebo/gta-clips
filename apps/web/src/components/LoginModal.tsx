@@ -27,7 +27,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin }) => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xl flex items-center justify-center p-4">
-      <div className="bg-[#11141f]/95 border border-white/[0.08] rounded-3xl w-full max-w-sm p-8 space-y-6 shadow-2xl shadow-black/80">
+      <div className="bg-vice-card/95 border border-vice-border rounded-2xl w-full max-w-sm p-8 space-y-6 shadow-2xl shadow-black/80">
         <div className="text-center space-y-2">
           <div className="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-tr from-vice-pink to-vice-orange flex items-center justify-center font-black text-white text-xl shadow-lg shadow-vice-pink/20">
             VI
@@ -51,7 +51,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin }) => {
               placeholder="Enter your username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full px-4 py-3 rounded-xl bg-white/[0.03] border border-white/[0.08] text-white placeholder-slate-500 text-sm focus:outline-none focus:border-vice-pink/70 transition-all"
+              className="w-full px-4 py-3 rounded-xl bg-vice-dark border border-vice-border text-white placeholder-slate-500 text-sm focus:outline-none focus:border-vice-pink/70 transition-all"
             />
           </div>
 
@@ -63,7 +63,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin }) => {
               placeholder="••••••••••••"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-4 py-3 rounded-xl bg-white/[0.03] border border-white/[0.08] text-white placeholder-slate-500 text-sm focus:outline-none focus:border-vice-pink/70 transition-all"
+              className="w-full px-4 py-3 rounded-xl bg-vice-dark border border-vice-border text-white placeholder-slate-500 text-sm focus:outline-none focus:border-vice-pink/70 transition-all"
             />
           </div>
 
