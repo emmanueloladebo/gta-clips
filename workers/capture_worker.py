@@ -72,17 +72,21 @@ class CaptureWorker:
             return settings.TIKTOK_SEGMENT_SECONDS
         return settings.SEGMENT_SECONDS
 
-    def _next_cookie(self, platform: str) -> Optional[str]:
+    def _next_cookie(self, platform: str) -> str:
         """
-        Reserve a free TikTok session cookie for a new capture.
+        Pick the TikTok session cookie for a new capture.
 
-        TikTok only serves playable streams to an authenticated session and a
-        single account cannot drive more than one concurrent capture, so each
-        active capture needs a distinct cookie. Returns:
+        Rewrites:
+          - TikTok does not enforce one concurrent stream per session; the real
+            limiter is IP-level rate limiting. So cookies are a resilience
+            pool, not a hard concurrency slot. We still prefer a *distinct*
+            cookie per capture (spreads load across accounts), but once every
+            cookie is reserved we reuse the least-loaded one instead of
+            blocking the capture.
+
+        Returns:
           - "" when no cookie is required (non-TikTok) or none are configured,
-          - a cookie string when a free account slot is reserved,
-          - None when every configured account is already in use (caller should
-            queue this streamer and retry on the next poll).
+          - a cookie string otherwise.
         """
         if (platform or "").lower() != PlatformType.TIKTOK.value:
             return ""
@@ -90,11 +94,13 @@ class CaptureWorker:
         if not pool:
             # Nothing configured: attempt unauthenticated rather than block all.
             return ""
-        in_use = {c for c in self.active_cookies.values() if c}
+        in_use = [c for c in self.active_cookies.values() if c]
         for cookie in pool:
             if cookie not in in_use:
                 return cookie
-        return None
+        # Every cookie is already reserved: reuse the least-loaded one so extra
+        # concurrent TikTok captures are not blocked.
+        return min(pool, key=lambda c: in_use.count(c))
 
     async def startup_reconciliation(self) -> None:
         """
@@ -163,10 +169,6 @@ class CaptureWorker:
                             if len(self.active_processes) >= settings.MAX_CONCURRENT_STREAMS:
                                 continue
                             cookie = self._next_cookie(streamer.platform)
-                            if cookie is None:
-                                # All capture accounts are busy: queue this
-                                # streamer and retry on the next poll.
-                                continue
                             await self.start_capture_session(db, streamer, cookie=cookie)
                     elif not is_now_live and (was_live or streamer.id in self.active_processes):
                         await self.stop_capture_session(db, streamer)
@@ -480,11 +482,6 @@ class CaptureWorker:
         Captures an immediate test slice (default 60s) of a live stream.
         """
         cookie = self._next_cookie(streamer.platform)
-        if cookie is None:
-            # Every account is busy; reuse the first configured cookie as a
-            # best-effort for this manual one-off capture.
-            pool = settings.tiktok_cookie_pool
-            cookie = pool[0] if pool else ""
 
         stmt = select(StreamSession).where(
             (StreamSession.streamer_id == streamer.id) &

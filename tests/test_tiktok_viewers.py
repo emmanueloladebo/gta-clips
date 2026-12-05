@@ -161,7 +161,7 @@ def test_build_streamlink_args_puts_url_before_quality():
     assert twitch_cmd.index("https://twitch.tv/x") < twitch_cmd.index("720p60,720p,best")
 
 
-def test_cookie_pool_assigns_a_distinct_account_per_capture(monkeypatch):
+def test_cookie_pool_prefers_distinct_then_reuses(monkeypatch):
     monkeypatch.setattr(settings, "TIKTOK_COOKIE", "")
     monkeypatch.setattr(settings, "TIKTOK_COOKIE_1", "account-one")
     monkeypatch.setattr(settings, "TIKTOK_COOKIE_2", "account-two")
@@ -181,8 +181,14 @@ def test_cookie_pool_assigns_a_distinct_account_per_capture(monkeypatch):
         assert second == "account-two"
         capture_worker.active_cookies[2] = second
 
-        # Pool exhausted: caller must queue and retry later.
-        assert capture_worker._next_cookie("tiktok") is None
+        # Pool exhausted: reuse the least-loaded cookie instead of blocking, so
+        # extra concurrent TikTok captures are still allowed.
+        third = capture_worker._next_cookie("tiktok")
+        assert third == "account-one"
+        capture_worker.active_cookies[3] = third
+
+        # account-two now has fewer active captures, so it is reused next.
+        assert capture_worker._next_cookie("tiktok") == "account-two"
     finally:
         capture_worker.active_cookies.clear()
         capture_worker.active_cookies.update(original)

@@ -88,7 +88,7 @@ class Settings(BaseSettings):
     MEDIA_TTL_HOURS: int = 24  # Hard 24h retention policy
     SEGMENT_SECONDS: int = 600  # 10 minutes per segment
     TIKTOK_SEGMENT_SECONDS: int = 300  # 5 minutes per TikTok segment
-    MAX_CONCURRENT_STREAMS: int = 3
+    MAX_CONCURRENT_STREAMS: int = 10
     AUTO_POST_ENABLED: bool = False  # Review-before-post default
     VIRAL_SCORE_THRESHOLD: float = 75.0  # Quality threshold: only genuinely funny, insightful, or emotional moments are saved (0-100)
 
