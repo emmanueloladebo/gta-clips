@@ -10,9 +10,11 @@ import {
   ExternalLink,
   CheckCircle2,
   ChevronRight,
+  Sparkles,
 } from 'lucide-react';
 import { Clip, Streamer, clipLayoutLabel } from '../types';
 import { api } from '../api';
+import { scoreTone, ScoreFilterKey, SCORE_FILTERS, matchesScoreFilter } from '../score';
 
 interface CollectionsViewProps {
   streamers: Streamer[];
@@ -37,6 +39,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [scoreFilter, setScoreFilter] = useState<ScoreFilterKey>('all');
   const [playingClipId, setPlayingClipId] = useState<number | null>(null);
 
   const collections = useMemo(() => {
@@ -55,6 +58,10 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
     return Array.from(map.entries())
       .map(([streamerId, { streamer, clips: sClips }]) => {
         const sorted = [...sClips].sort((a, b) => b.id - a.id);
+        const scored = sorted.filter((c) => typeof c.score === 'number');
+        const avgScore = scored.length
+          ? Math.round(scored.reduce((sum, c) => sum + (c.score || 0), 0) / scored.length)
+          : null;
         return {
           streamerId,
           displayName: streamer?.display_name || `Streamer #${streamerId}`,
@@ -62,6 +69,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
           platform: streamer?.platform || 'tiktok',
           liveStatus: streamer?.live_status || 'offline',
           clips: sorted,
+          avgScore,
           pendingCount: sorted.filter((c) => c.approval_status === 'pending_review').length,
           approvedCount: sorted.filter((c) => c.approval_status === 'approved' || c.approval_status === 'published').length,
           latestClip: sorted[0] || null,
@@ -90,12 +98,13 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return activeCollection.clips.filter((c) => {
       if (statusFilter !== 'all' && c.approval_status !== statusFilter) return false;
+      if (!matchesScoreFilter(c.score, scoreFilter)) return false;
       if (q && !(c.title || '').toLowerCase().includes(q) && !(c.description || '').toLowerCase().includes(q)) {
         return false;
       }
       return true;
     });
-  }, [activeCollection, searchQuery, statusFilter]);
+  }, [activeCollection, searchQuery, statusFilter, scoreFilter]);
 
   if (activeCollection) {
     return (
@@ -110,6 +119,8 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                   setSelectedStreamerId(null);
                   setPlayingClipId(null);
                   setSearchQuery('');
+                  setStatusFilter('all');
+                  setScoreFilter('all');
                 }}
                 className="p-2 rounded-xl bg-vice-card border border-vice-border text-slate-300 hover:text-white hover:border-slate-600 transition-colors"
                 title="Back to all streamers"
@@ -152,6 +163,19 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
               <option value="published">Published</option>
               <option value="rejected">Rejected</option>
             </select>
+            <select
+              value={scoreFilter}
+              onChange={(e) => setScoreFilter(e.target.value as ScoreFilterKey)}
+              className="px-3 py-2 rounded-xl bg-vice-card border border-vice-border text-xs text-slate-200 focus:outline-none focus:border-vice-pink"
+              title="Filter by AI virality score"
+            >
+              {SCORE_FILTERS.map((s) => (
+                <option key={s.key} value={s.key}>{s.label}</option>
+              ))}
+            </select>
+            <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+              {filteredClips.length} shown
+            </span>
           </div>
         </div>
 
@@ -208,6 +232,15 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                         {clip.approval_status.replace('_', ' ')}
                       </span>
                     </div>
+                    {typeof clip.score === 'number' && (
+                      <div
+                        className={`absolute top-2.5 right-2.5 inline-flex items-center gap-1 text-[10px] font-black tabular-nums px-2 py-0.5 rounded-full border backdrop-blur-md ${scoreTone(clip.score)}`}
+                        title={`AI virality score ${Math.round(clip.score)}/100`}
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        {Math.round(clip.score)}
+                      </div>
+                    )}
                     <div className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/75 text-[10px] font-bold text-white flex items-center gap-1">
                       <Clock className="w-3 h-3" />
                       {Math.round(clip.duration_seconds)}s
@@ -297,6 +330,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                 setSelectedStreamerId(col.streamerId);
                 setSearchQuery('');
                 setStatusFilter('all');
+                setScoreFilter('all');
               }}
               className="text-left rounded-2xl bg-vice-card border border-vice-border hover:border-vice-pink/50 p-4 space-y-4 transition-all group"
             >
@@ -311,6 +345,15 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                       <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-vice-dark text-slate-300 border border-vice-border">
                         {col.platform}
                       </span>
+                      {col.avgScore !== null && (
+                        <span
+                          className={`inline-flex items-center gap-0.5 text-[10px] font-black tabular-nums px-1.5 py-0.5 rounded-full border ${scoreTone(col.avgScore)}`}
+                          title="Average clip score"
+                        >
+                          <Sparkles className="w-2.5 h-2.5" />
+                          {col.avgScore}
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-slate-400 truncate">@{col.channelId || 'channel'}</p>
                   </div>

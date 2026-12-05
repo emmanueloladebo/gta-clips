@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Clip, ClipLayout, CLIP_LAYOUT_OPTIONS, clipLayoutLabel } from '../types';
 import { api } from '../api';
+import { scoreTone, ScoreFilterKey, SCORE_FILTERS, matchesScoreFilter } from '../score';
 
 interface ReviewViewProps {
   clips: Clip[];
@@ -54,16 +55,6 @@ const REJECT_REASONS = [
   'No hook / boring',
   'Poor audio',
 ];
-
-/** Colour tone for an AI virality score (0–100): green = strong, amber = borderline, rose = weak. */
-const scoreTone = (score: number): string =>
-  score >= 85
-    ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-    : score >= 75
-      ? 'bg-lime-500/10 text-lime-300 border-lime-500/30'
-      : score >= 65
-        ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-        : 'bg-rose-500/10 text-rose-300 border-rose-500/30';
 
 /** Small layout sample rendered by the API on demand (fast, cached). */
 const LayoutPreviewThumb: React.FC<{ clipId: number; layout: string }> = ({ clipId, layout }) => {
@@ -120,6 +111,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   const [selectedClipId, setSelectedClipId] = useState<number | null>(initialClipId || clips[0]?.id || null);
   const [selectedClipIds, setSelectedClipIds] = useState<number[]>([]);
   const [filter, setFilter] = useState<FilterKey>(initialClipId ? 'all' : 'pending_review');
+  const [scoreFilter, setScoreFilter] = useState<ScoreFilterKey>('all');
   const [editTitle, setEditTitle] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editTags, setEditTags] = useState('');
@@ -145,9 +137,11 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
     return base;
   }, [clips]);
 
-  const filteredClips = clips.filter((c) => (filter === 'all' ? true : c.approval_status === filter));
+  const filteredClips = clips.filter(
+    (c) => (filter === 'all' ? true : c.approval_status === filter) && matchesScoreFilter(c.score, scoreFilter)
+  );
 
-  const activeClip = clips.find((c) => c.id === selectedClipId) || filteredClips[0];
+  const activeClip = filteredClips.find((c) => c.id === selectedClipId) || filteredClips[0];
   const activeStatus = (activeClip?.approval_status ?? 'pending_review') as Exclude<FilterKey, 'all'>;
   const visibleClipIds = filteredClips.map((clip) => clip.id);
   const allVisibleSelected = visibleClipIds.length > 0 && visibleClipIds.every((id) => selectedClipIds.includes(id));
@@ -169,7 +163,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
 
   useEffect(() => {
     setSelectedClipIds([]);
-  }, [filter]);
+  }, [filter, scoreFilter]);
 
   useEffect(() => {
     if (activeClip) {
@@ -327,19 +321,19 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   return (
     <div className="space-y-5">
       {/* ── Header ───────────────────────────────────────────── */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.2em] text-vice-cyan">
-            <Video className="w-3.5 h-3.5" />
-            Studio
-          </div>
-          <h1 className="mt-1 text-2xl font-black text-white tracking-tight">Clip Review Station</h1>
-          <p className="text-xs text-slate-400">
-            Frame, caption and approve your 9:16 highlights before they go live.
-          </p>
+      <div>
+        <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.2em] text-vice-cyan">
+          <Video className="w-3.5 h-3.5" />
+          Studio
         </div>
+        <h1 className="mt-1 text-2xl font-black text-white tracking-tight">Clip Review Station</h1>
+        <p className="text-xs text-slate-400">
+          Frame, caption and approve your 9:16 highlights before they go live.
+        </p>
+      </div>
 
-        {/* Status filters with counts */}
+      {/* ── Filters ──────────────────────────────────────────── */}
+      <div className="rounded-2xl bg-vice-card border border-vice-border p-3 flex flex-col xl:flex-row xl:items-center gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {FILTERS.map((f) => {
             const meta = f.key === 'all' ? null : STATUS_META[f.key];
@@ -355,6 +349,25 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
             );
           })}
         </div>
+
+        <div className="xl:ml-auto flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            <Sparkles className="w-3 h-3 text-vice-pink" />
+            Score
+          </label>
+          <select
+            value={scoreFilter}
+            onChange={(e) => setScoreFilter(e.target.value as ScoreFilterKey)}
+            className="px-3 py-1.5 rounded-xl bg-vice-dark border border-vice-border text-xs text-slate-200 focus:outline-none focus:border-vice-pink"
+          >
+            {SCORE_FILTERS.map((s) => (
+              <option key={s.key} value={s.key}>{s.label}</option>
+            ))}
+          </select>
+          <span className="text-[11px] font-semibold text-slate-400 tabular-nums pl-1">
+            {filteredClips.length} shown
+          </span>
+        </div>
       </div>
 
       {filteredClips.length === 0 ? (
@@ -364,9 +377,11 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
           </div>
           <h3 className="font-bold text-white">No clips here</h3>
           <p className="text-xs text-slate-400 max-w-sm mx-auto">
-            {filter === 'pending_review'
-              ? 'All caught up. New highlights land here the moment a capture segment is scored.'
-              : `Nothing in the ${filter.replace('_', ' ')} list yet.`}
+            {scoreFilter !== 'all'
+              ? 'No clips clear the selected score bar. Lower the score filter to see more.'
+              : filter === 'pending_review'
+                ? 'All caught up. New highlights land here the moment a capture segment is scored.'
+                : `Nothing in the ${filter.replace('_', ' ')} list yet.`}
           </p>
         </div>
       ) : (
