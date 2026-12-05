@@ -6,7 +6,7 @@ import os
 import shutil
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from typing import Optional, Dict, Any, Tuple
+from typing import Optional, Dict, Any, Tuple, Iterable
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
@@ -27,6 +27,11 @@ class StorageManager:
         self.scratch_dir = Path(settings.SCRATCH_DIR)
         self.scratch_limit = settings.SCRATCH_LIMIT_BYTES
         self.media_ttl_hours = settings.MEDIA_TTL_HOURS
+        self.raw_ttl_hours = settings.RAW_SEGMENT_TTL_HOURS
+        # Headroom kept free on the scratch volume for rendering temp files,
+        # Postgres, Docker layers and logs. Captures pause once free space drops
+        # to this reserve (and the disk-pressure alert warns at the same point).
+        self.scratch_reserve_bytes = int(settings.DISK_ALERT_FREE_GB * (1024 ** 3))
 
         # Mock R2 directory if credentials not set
         self.mock_mode = not bool(settings.R2_ACCESS_KEY_ID and settings.R2_SECRET_ACCESS_KEY and settings.R2_ENDPOINT_URL)
@@ -45,7 +50,19 @@ class StorageManager:
             )
 
     def get_scratch_usage(self) -> Tuple[int, int]:
-        """Returns (used_bytes, total_limit_bytes) for scratch disk."""
+        """
+        Returns (used_bytes, usable_limit_bytes) for the scratch volume.
+
+        ``used_bytes`` is how much the scratch directory currently holds.
+        ``usable_limit_bytes`` is how much scratch data we may accumulate before
+        new captures are paused: the lower of the configured soft cap and the
+        room actually left on the volume (real free space minus the safety
+        reserve). Because ``used + free`` is conserved, a guard like
+        ``used >= limit`` therefore trips when *free space* drops to the reserve
+        rather than when the volume's total size is reached. Always counting the
+        total disk size (as before) let the guard sit above the free space and
+        only fire once the disk was already full.
+        """
         total_size = 0
         if self.scratch_dir.exists():
             for p in self.scratch_dir.rglob("*"):
@@ -54,10 +71,10 @@ class StorageManager:
                         total_size += p.stat().st_size
                     except OSError:
                         pass
-        # Dynamically inspect disk filesystem capacity (matching 60 GB EBS volume)
         try:
-            total_disk = shutil.disk_usage(str(self.scratch_dir)).total
-            limit = max(self.scratch_limit, total_disk)
+            free = shutil.disk_usage(str(self.scratch_dir)).free
+            room_left = max(free - self.scratch_reserve_bytes, 0)
+            limit = min(self.scratch_limit, total_size + room_left)
         except Exception:
             limit = self.scratch_limit
         return total_size, limit
@@ -181,10 +198,17 @@ class StorageManager:
         except ClientError:
             return False
 
-    def cleanup_expired_scratch_files(self, ttl_hours: Optional[int] = None) -> int:
+    def cleanup_expired_scratch_files(
+        self,
+        ttl_hours: Optional[int] = None,
+        exclude_paths: Optional[Iterable[Path]] = None,
+    ) -> int:
         """
-        Deletes local scratch files older than TTL (24 hours default).
-        Returns number of deleted files.
+        Deletes local scratch files older than TTL (MEDIA_TTL_HOURS default).
+
+        ``exclude_paths`` are subtrees left untouched, e.g. rendered clips under
+        scratch/clips which follow the longer 24h clip-expiry policy instead of
+        the shorter raw-segment TTL. Returns the number of deleted files.
         """
         ttl = ttl_hours if ttl_hours is not None else self.media_ttl_hours
         cutoff_time = datetime.now(timezone.utc) - timedelta(hours=ttl)
@@ -193,15 +217,18 @@ class StorageManager:
         if not self.scratch_dir.exists():
             return 0
 
+        excluded = [str(self.mock_r2_dir)] + [str(p) for p in (exclude_paths or [])]
+
         for p in self.scratch_dir.rglob("*"):
-            if p.is_file() and not str(p).startswith(str(self.mock_r2_dir)):
-                try:
-                    mtime = datetime.fromtimestamp(p.stat().st_mtime, timezone.utc)
-                    if mtime < cutoff_time:
-                        p.unlink()
-                        deleted_count += 1
-                except OSError:
-                    pass
+            if not p.is_file() or any(str(p).startswith(e) for e in excluded):
+                continue
+            try:
+                mtime = datetime.fromtimestamp(p.stat().st_mtime, timezone.utc)
+                if mtime < cutoff_time:
+                    p.unlink()
+                    deleted_count += 1
+            except OSError:
+                pass
 
         return deleted_count
 

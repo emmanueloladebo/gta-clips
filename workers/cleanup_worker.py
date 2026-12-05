@@ -1,6 +1,9 @@
 """
-Cleanup Worker: 24-Hour Strict Retention Enforcer & Orphan Reconciler.
-Deletes all raw scratch segments, temp audio, and R2 media older than 24 hours.
+Cleanup Worker: Retention Enforcer & Orphan Reconciler.
+Purges R2 objects and finished clips after MEDIA_TTL_HOURS (24h), and sweeps raw
+scratch capture segments / temp audio after RAW_SEGMENT_TTL_HOURS (4h) so the
+small capture volume does not fill up. Rendered clips on scratch follow the 24h
+clip-expiry policy so they can still be re-rendered locally.
 """
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,12 +21,13 @@ from packages.shared.storage import storage_manager
 class MediaRetentionWorker:
     def __init__(self):
         self.storage = storage_manager
-        self.ttl_hours = settings.MEDIA_TTL_HOURS
+        self.ttl_hours = settings.MEDIA_TTL_HOURS            # clips + R2 objects
+        self.raw_ttl_hours = settings.RAW_SEGMENT_TTL_HOURS  # raw scratch segments
 
     async def execute_retention_sweep(self) -> Dict[str, Any]:
         """
-        Execute scheduled 24-hour TTL purge across R2 cloud storage
-        and local scratch disks.
+        Execute the scheduled TTL purge: 24h for R2 storage objects and finished
+        clips, but only RAW_SEGMENT_TTL_HOURS for raw scratch capture segments.
         """
         now = datetime.now(timezone.utc)
         r2_deleted_count = 0
@@ -65,19 +69,25 @@ class MediaRetentionWorker:
                     except OSError:
                         pass
 
-            # 3. Purge scratch files older than TTL
-            scratch_deleted_count = self.storage.cleanup_expired_scratch_files(ttl_hours=self.ttl_hours)
+            # 3. Purge raw scratch segments / temp audio older than the short TTL.
+            #    Rendered clips (scratch/clips) are excluded so they survive until
+            #    their own 24h clip-expiry reconciliation above.
+            scratch_deleted_count = self.storage.cleanup_expired_scratch_files(
+                ttl_hours=self.raw_ttl_hours,
+                exclude_paths=[self.storage.scratch_dir / "clips"],
+            )
 
             # 4. Log audit event
             db.add(AuditEvent(
                 actor="cleanup_worker",
-                action="24h_retention_purge",
+                action="retention_purge",
                 target_type="storage",
                 details_json={
                     "r2_deleted_count": r2_deleted_count,
                     "r2_freed_bytes": r2_freed_bytes,
                     "scratch_deleted_count": scratch_deleted_count,
-                    "ttl_hours": self.ttl_hours
+                    "media_ttl_hours": self.ttl_hours,
+                    "raw_ttl_hours": self.raw_ttl_hours
                 }
             ))
 
@@ -87,7 +97,8 @@ class MediaRetentionWorker:
             "r2_deleted_count": r2_deleted_count,
             "r2_freed_bytes": r2_freed_bytes,
             "scratch_deleted_count": scratch_deleted_count,
-            "ttl_hours": self.ttl_hours
+            "ttl_hours": self.ttl_hours,
+            "raw_ttl_hours": self.raw_ttl_hours
         }
 
     async def orphan_reconciliation(self) -> int:

@@ -13,7 +13,7 @@ from packages.shared.config import settings
 from packages.shared.database import init_db, AsyncSessionLocal
 from packages.shared.models import Segment, Candidate, Clip
 from packages.shared.enums import SegmentStatus, CandidateStatus, ApprovalStatus
-from packages.shared import headline_learning
+from packages.shared import headline_learning, notifications
 from workers.capture_worker import capture_worker
 from workers.transcription_worker import transcription_worker
 from workers.candidate_worker import candidate_worker
@@ -109,7 +109,7 @@ async def publish_loop():
 async def cleanup_loop():
     while not _shutdown_event.is_set():
         try:
-            logger.info("Executing 24-hour media retention sweep...")
+            logger.info("Executing retention sweep (raw segments 4h, clips/R2 24h)...")
             await cleanup_worker.execute_retention_sweep()
             await cleanup_worker.orphan_reconciliation()
         except Exception as e:
@@ -125,6 +125,19 @@ async def learning_loop():
         except Exception as e:
             logger.error(f"Error in headline learning loop: {e}")
         await asyncio.sleep(600)  # Distill new edits at most every 10 minutes
+
+
+async def alerts_loop():
+    """Watch for capture/cookie failures, stalled clipping, and low disk; email the operator."""
+    while not _shutdown_event.is_set():
+        try:
+            async with AsyncSessionLocal() as db:
+                fired = await notifications.evaluate_alerts(db)
+                if fired:
+                    logger.warning(f"Operational alerts sent: {fired}")
+        except Exception as e:
+            logger.error(f"Error in alerts loop: {e}")
+        await asyncio.sleep(300)  # Check every 5 minutes
 
 
 async def main():
@@ -145,6 +158,7 @@ async def main():
         asyncio.create_task(publish_loop()),
         asyncio.create_task(cleanup_loop()),
         asyncio.create_task(learning_loop()),
+        asyncio.create_task(alerts_loop()),
     ]
 
     try:

@@ -558,10 +558,10 @@ class FFmpegRenderWorker:
             await db.commit()
             await db.refresh(clip)
 
-            # NOTE: the raw capture is intentionally kept on scratch disk here so
-            # clips can be re-rendered into a different layout from their source.
-            # The 24h retention sweep (cleanup_worker) purges it after the clip
-            # itself expires.
+            # NOTE: the raw capture is kept on scratch disk here so clips can be
+            # re-rendered into a different layout from their source. It is swept
+            # after RAW_SEGMENT_TTL_HOURS (4h) by cleanup_worker, so after that a
+            # layout re-render falls back to the rendered clip pulled from R2.
             return clip
 
     async def re_render_clip(self, clip_id: int, new_headline: str, new_layout: Optional[str] = None) -> Optional[Clip]:

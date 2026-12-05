@@ -6,10 +6,13 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.shared import notifications
 from packages.shared.config import settings
 from packages.shared.database import get_db
+from packages.shared.models import User
 from packages.shared.schemas import HealthStatusResponse
 from packages.shared.storage import storage_manager
+from apps.api.auth import require_admin_user
 
 router = APIRouter(prefix="/api/health", tags=["health"])
 
@@ -63,4 +66,26 @@ async def list_blockers():
         "blockers": get_credentials_blockers(),
         "ready_for_production": len(get_credentials_blockers()) == 0,
         "instructions": "Add required credentials in cloud .env to switch from mock mode to live production."
+    }
+
+
+@router.post("/alerts/test")
+async def send_test_alert(user: User = Depends(require_admin_user)):
+    """Send a test email through Resend to verify operational alerting is configured."""
+    html = notifications.render_email(
+        "Alerts are wired up",
+        "This is a test notification. If you received it, the platform will email you "
+        "here when a stream stops clipping (capture/cookie failure, stalled pipeline) "
+        "or the scratch disk runs low.",
+        [
+            ("Recipient", settings.ALERT_EMAIL_TO or "(not set)"),
+            ("Environment", settings.APP_ENV),
+        ],
+        accent="#16a34a",
+    )
+    sent = await notifications.send_email("Clipping alerts test", html)
+    return {
+        "sent": sent,
+        "recipient": settings.ALERT_EMAIL_TO or None,
+        "configured": bool(settings.RESEND_API_KEY and settings.ALERT_EMAIL_TO),
     }

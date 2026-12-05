@@ -85,7 +85,14 @@ class Settings(BaseSettings):
     SCRATCH_LIMIT_BYTES: int = 55 * 1024 * 1024 * 1024  # 55 GiB (matching ~60 GiB EBS volume)
 
     # Retention & Capture Rules
-    MEDIA_TTL_HOURS: int = 24  # Hard 24h retention policy
+    # MEDIA_TTL_HOURS keeps finished clips and their R2 objects for 24h.
+    MEDIA_TTL_HOURS: int = 24  # Hard 24h retention policy (clips + R2 objects)
+    # Raw capture segments on scratch disk are swept on a much shorter clock.
+    # At full concurrency (5 TikTok + 5 Twitch ~= 11 GB/h) the box would need
+    # ~260 GB for 24h but only has ~29 GB free, so raw segments are purged a few
+    # hours after processing. Clips already leave scratch for R2 within minutes,
+    # so this only shortens the window for re-rendering from the source capture.
+    RAW_SEGMENT_TTL_HOURS: int = 4  # Raw scratch segment/temp-audio retention
     SEGMENT_SECONDS: int = 600  # 10 minutes per segment
     TIKTOK_SEGMENT_SECONDS: int = 300  # 5 minutes per TikTok segment
     MAX_CONCURRENT_STREAMS: int = 10
@@ -117,6 +124,30 @@ class Settings(BaseSettings):
     ZERNIO_API_KEY: str = ""
     ZERNIO_BASE_URL: str = "https://api.zernio.com/v1"
     ZERNIO_ACCOUNT_IDS: str = ""
+
+    # Operational Alerts (Resend email notifications)
+    # The worker emails the operator when something breaks: a live stream stops
+    # producing capture segments (expired TikTok cookie / IP rate-limit), a
+    # recorded segment gets stuck unprocessed (transcription or scoring down),
+    # or the scratch disk is about to fill up.
+    ALERTS_ENABLED: bool = True
+    RESEND_API_KEY: str = ""
+    # Resend "from" must use a domain verified in Resend; onboarding@resend.dev
+    # works for test sends to the account owner's own address.
+    ALERT_EMAIL_FROM: str = "Clipping Alerts <clips@emmanueloladebo.com>"
+    ALERT_EMAIL_TO: str = ""
+    # Minimum gap between repeats of the *same* alert so a persistent fault
+    # emails once per window instead of every check.
+    ALERT_COOLDOWN_MINUTES: int = 60
+    # A live stream with no new segment for the greater of 2x its segment length
+    # or this many minutes is presumed to have a broken capture.
+    CAPTURE_STALL_MINUTES: int = 20
+    # A recorded segment left unprocessed for longer than this means the
+    # transcription/scoring pipeline is stalled.
+    PIPELINE_STALL_MINUTES: int = 20
+    # Send a warning when free disk space on the scratch filesystem drops below
+    # this many gigabytes.
+    DISK_ALERT_FREE_GB: float = 8.0
 
     # Video Rendering Options
     WATERMARK_TEXT: str = ""
