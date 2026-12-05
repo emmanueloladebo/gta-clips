@@ -298,6 +298,9 @@ class ClipResponse(BaseModel):
     resolution: str
     aspect_ratio: str
     clip_layout: Optional[str] = None
+    score: Optional[float] = None
+    excitement_score: Optional[float] = None
+    clarity_score: Optional[float] = None
     approval_status: str
     auto_post_eligible: bool
     created_at: datetime

@@ -13,6 +13,7 @@ import {
   Inbox,
   ChevronRight,
   Download,
+  Sparkles,
 } from 'lucide-react';
 import { Clip, ClipLayout, CLIP_LAYOUT_OPTIONS, clipLayoutLabel } from '../types';
 import { api } from '../api';
@@ -53,6 +54,16 @@ const REJECT_REASONS = [
   'No hook / boring',
   'Poor audio',
 ];
+
+/** Colour tone for an AI virality score (0–100): green = strong, amber = borderline, rose = weak. */
+const scoreTone = (score: number): string =>
+  score >= 85
+    ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+    : score >= 75
+      ? 'bg-lime-500/10 text-lime-300 border-lime-500/30'
+      : score >= 65
+        ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+        : 'bg-rose-500/10 text-rose-300 border-rose-500/30';
 
 /** Small layout sample rendered by the API on demand (fast, cached). */
 const LayoutPreviewThumb: React.FC<{ clipId: number; layout: string }> = ({ clipId, layout }) => {
@@ -478,7 +489,18 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                       </div>
                       <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1.5">
                         <span className="truncate">{clipLayoutLabel(clip.clip_layout)}</span>
-                        <ChevronRight className={`w-3.5 h-3.5 shrink-0 transition-opacity ${isActive ? 'text-vice-pink opacity-100' : 'opacity-0 group-hover:opacity-60'}`} />
+                        <span className="flex items-center gap-1.5 shrink-0 pl-2">
+                          {typeof clip.score === 'number' && (
+                            <span
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full border font-black tabular-nums ${scoreTone(clip.score)}`}
+                              title={`AI virality score ${Math.round(clip.score)}/100`}
+                            >
+                              <Sparkles className="w-2.5 h-2.5" />
+                              {Math.round(clip.score)}
+                            </span>
+                          )}
+                          <ChevronRight className={`w-3.5 h-3.5 shrink-0 transition-opacity ${isActive ? 'text-vice-pink opacity-100' : 'opacity-0 group-hover:opacity-60'}`} />
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -501,6 +523,15 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                     <span className="text-[10px] text-slate-500 flex items-center gap-1">
                       <Clock className="w-3 h-3" /> media TTL 24h
                     </span>
+                    {typeof activeClip.score === 'number' && (
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-black tabular-nums px-2 py-0.5 rounded-full border ${scoreTone(activeClip.score)}`}
+                        title={`AI virality score ${Math.round(activeClip.score)}/100 · excitement ${Math.round(activeClip.excitement_score ?? 0)} · clarity ${Math.round(activeClip.clarity_score ?? 0)}`}
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        Score {Math.round(activeClip.score)}
+                      </span>
+                    )}
                   </div>
                   <p className="mt-1 text-xs text-slate-400 truncate" title={activeClip.title}>
                     {activeClip.title}

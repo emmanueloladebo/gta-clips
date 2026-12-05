@@ -189,6 +189,11 @@ class Clip(Base):
     resolution: Mapped[str] = mapped_column(String(32), default="1080x1920")
     aspect_ratio: Mapped[str] = mapped_column(String(16), default="9:16")
     clip_layout: Mapped[str] = mapped_column(String(32), default=ClipLayout.SQUARE.value)
+    # AI virality scores copied from the source candidate at render time, so the
+    # score stays attached to the clip even if the candidate row is later removed.
+    score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    excitement_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    clarity_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     approval_status: Mapped[str] = mapped_column(String(32), default=ApprovalStatus.PENDING_REVIEW.value, index=True)
     auto_post_eligible: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

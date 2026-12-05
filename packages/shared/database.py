@@ -55,8 +55,22 @@ def _ensure_sqlite_streamer_columns(conn) -> None:
             conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN content_focus VARCHAR(255)")
 
     clip_existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(clips)").fetchall()}
-    if clip_existing and "clip_layout" not in clip_existing:
-        conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN clip_layout VARCHAR(32) DEFAULT 'square'")
+    if clip_existing:
+        if "clip_layout" not in clip_existing:
+            conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN clip_layout VARCHAR(32) DEFAULT 'square'")
+        if "score" not in clip_existing:
+            conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN score FLOAT")
+        if "excitement_score" not in clip_existing:
+            conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN excitement_score FLOAT")
+        if "clarity_score" not in clip_existing:
+            conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN clarity_score FLOAT")
+        conn.exec_driver_sql(
+            "UPDATE clips SET "
+            "score = (SELECT score FROM candidates WHERE candidates.id = clips.candidate_id), "
+            "excitement_score = (SELECT excitement_score FROM candidates WHERE candidates.id = clips.candidate_id), "
+            "clarity_score = (SELECT clarity_score FROM candidates WHERE candidates.id = clips.candidate_id) "
+            "WHERE score IS NULL AND candidate_id IS NOT NULL"
+        )
 
     transcript_existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(transcripts)").fetchall()}
     if transcript_existing and "speaker_labels_json" not in transcript_existing:
@@ -68,6 +82,13 @@ def _ensure_postgres_streamer_columns(conn) -> None:
     conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN IF NOT EXISTS clip_layout VARCHAR(32) DEFAULT 'square'")
     conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN IF NOT EXISTS content_focus VARCHAR(255)")
     conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN IF NOT EXISTS clip_layout VARCHAR(32) DEFAULT 'square'")
+    conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN IF NOT EXISTS score DOUBLE PRECISION")
+    conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN IF NOT EXISTS excitement_score DOUBLE PRECISION")
+    conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN IF NOT EXISTS clarity_score DOUBLE PRECISION")
+    conn.exec_driver_sql(
+        "UPDATE clips SET score = c.score, excitement_score = c.excitement_score, clarity_score = c.clarity_score "
+        "FROM candidates c WHERE clips.candidate_id = c.id AND clips.score IS NULL"
+    )
     conn.exec_driver_sql("ALTER TABLE transcripts ADD COLUMN IF NOT EXISTS speaker_labels_json JSON")
 
 

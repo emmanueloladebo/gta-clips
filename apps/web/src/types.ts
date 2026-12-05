@@ -69,6 +69,9 @@ export interface Clip {
   resolution: string;
   aspect_ratio: string;
   clip_layout?: ClipLayout;
+  score?: number;
+  excitement_score?: number;
+  clarity_score?: number;
   approval_status: 'pending_review' | 'approved' | 'rejected' | 'published';
   auto_post_eligible: boolean;
   created_at: string;
