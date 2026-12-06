@@ -101,6 +101,8 @@ def select_twitch_facecam_track(
     if len(samples) < 2:
         return None
 
+    # A webcam face is small next to people in the watched video. Larger faces
+    # are usually someone in the stream content, not the corner webcam.
     max_face_area = 0.05
     track_radius = 0.12
     min_support = max(2, math.ceil(len(samples) * 0.25))
@@ -141,12 +143,16 @@ def select_twitch_facecam_track(
             area = sorted(point[2] for point in points)[support // 2]
             spread = sum(math.hypot(point[0] - cx, point[1] - cy) for point in points) / support
 
-            # Persistence is primary; stable location and a small face break ties.
+            # Persistence is primary. Among equally persistent tracks, prefer the
+            # most prominent face: in a co-host grid the host is usually the
+            # largest webcam, while a tiny face (a thumbnail, a poster) is noise.
             rank = (
-                support / len(samples) * 3.0 + max(0.0, 1.0 - spread / track_radius),
+                support / len(samples) * 3.0
+                + max(0.0, 1.0 - spread / track_radius)
+                + min(area / max_face_area, 1.0) * 0.75,
                 support,
                 -spread,
-                -area,
+                area,
             )
             if best_rank is None or rank > best_rank:
                 best_rank = rank
@@ -512,13 +518,25 @@ class FacecamDetector:
         cx_frac, cy_frac, size_frac, zone = track
         w_frac = math.sqrt(max(size_frac, 1e-6))
 
-        crop_w = int(round(W * min(0.48, max(0.12, w_frac * 3.8))))
+        # A webcam sits in a fixed corner square framing the head, shoulders and
+        # some room, and the face is roughly a quarter of that square's width.
+        # Sizing the crop from the face keeps the framing head-and-shoulders
+        # instead of a tight mugshot, and at the panel aspect ratio the square
+        # fills the panel with almost no extra cropping.
+        face_w = w_frac * W
+        crop_w = int(round(face_w * 4.2))
+        # About four face widths frames the head and shoulders with a little
+        # room. Cap the square at half the stream width so a co-host or stacked
+        # layout never drags the neighbouring person into the streamer's panel.
+        crop_w = max(int(W * 0.14), min(int(W * 0.50), crop_w))
         crop_h = int(round(crop_w / max(0.5, target_ratio)))
         crop_w = min(crop_w, W)
         crop_h = min(crop_h, H)
 
+        # Keep a little headroom above the face and slightly more room below it,
+        # so the framing shows the head, shoulders and chest instead of a mugshot.
         x = max(0, min(W - crop_w, int(round(cx_frac * W - crop_w / 2.0))))
-        y = max(0, min(H - crop_h, int(round(cy_frac * H - crop_h / 2.0))))
+        y = max(0, min(H - crop_h, int(round(cy_frac * H - crop_h * 0.48))))
 
         # yuv420p needs even crop geometry.
         crop_w -= crop_w % 2

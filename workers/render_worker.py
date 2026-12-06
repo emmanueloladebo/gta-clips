@@ -54,11 +54,13 @@ HEADLINE_BAND_H = 380
 HEADLINE_PLATE_ALPHA = 1.0
 HEADLINE_PLATE_COLOR = "0x080A0F"
 
-# Twitch desktop layout geometry: the wide 16:9 gameplay fills the lower panel
-# and the streamer's webcam face fills the panel above it. The reserved top band
-# (HEADLINE_BAND_H) stays for the headline plate + badge, as in every layout, so
-# the badge never covers the face.
-TWITCH_FACE_PANEL_H = 680
+# Twitch desktop layout geometry: the wide gameplay fills the lower panel and
+# the streamer's webcam face fills the panel above it. The face panel takes about
+# a third of the canvas so the face is the first thing a viewer sees, and the
+# gameplay keeps the remaining half. The reserved top band (HEADLINE_BAND_H)
+# stays for the headline plate + badge, as in every layout, so the badge never
+# covers the face.
+TWITCH_FACE_PANEL_H = 600
 TWITCH_GAME_PANEL_H = OUTPUT_H - HEADLINE_BAND_H - TWITCH_FACE_PANEL_H
 
 # Fast, low-resolution previews shown in the Review screen before a full render.
@@ -67,7 +69,7 @@ PREVIEW_H = 960
 PREVIEW_SECONDS = 4.0
 # Bump whenever the headline badge or layout geometry changes so stale cached
 # previews on scratch disk are automatically bypassed.
-PREVIEW_STYLE_VERSION = "v7"
+PREVIEW_STYLE_VERSION = "v8"
 
 # Lightweight playback proxy: the in-app player streams this instead of the
 # full 1080x1920 master, cutting mobile data per view by roughly 6-8x. The
@@ -215,9 +217,13 @@ class FFmpegRenderWorker:
             target_ratio=OUTPUT_W / float(TWITCH_FACE_PANEL_H),
         )
         if face_crop:
+            # The webcam square is small, so it is upscaled with Lanczos and a
+            # light sharpen to keep the face crisp on the full-width panel.
             face_chain = (
-                f"[0:v]{face_crop},scale={OUTPUT_W}:{TWITCH_FACE_PANEL_H}:"
-                f"force_original_aspect_ratio=increase,crop={OUTPUT_W}:{TWITCH_FACE_PANEL_H},"
+                f"[0:v]{face_crop},"
+                f"scale={OUTPUT_W}:{TWITCH_FACE_PANEL_H}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"crop={OUTPUT_W}:{TWITCH_FACE_PANEL_H},"
+                f"unsharp=5:5:0.6:5:5:0.0,"
                 f"setsar=1[facepanel];"
             )
         else:
