@@ -10,7 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.models import Streamer, StreamSession, Segment, Candidate, Clip
 from packages.shared.enums import PlatformType, SegmentStatus, CandidateStatus, ApprovalStatus
-from workers.render_worker import FFmpegRenderWorker
+from workers.render_worker import (
+    FFmpegRenderWorker,
+    TWITCH_FACE_PANEL_H,
+    TWITCH_GAME_PANEL_H,
+)
 
 
 def test_ffmpeg_filter_construction():
@@ -28,6 +32,21 @@ def test_ffmpeg_filter_construction():
     assert "crop=w=606:h=1080" in follow
     assert "scale=1080:1920" in follow
     assert "[final_v]" in follow
+
+
+def test_twitch_desktop_filter_construction():
+    worker = FFmpegRenderWorker()
+
+    # No real source: the facecam crop falls back to the full frame in the panel.
+    layout = worker._build_filter_for_layout(
+        "twitch_desktop", "does_not_exist.mp4", start_sec=0.0, duration_sec=10.0, badge_y=100
+    )
+    assert "vstack=inputs=3" in layout
+    assert f"crop=1080:{TWITCH_FACE_PANEL_H}" in layout
+    assert f"crop=1080:{TWITCH_GAME_PANEL_H}" in layout
+    # Bands must exactly fill the 1920px canvas (380 headline backdrop + face + game).
+    assert 380 + TWITCH_FACE_PANEL_H + TWITCH_GAME_PANEL_H == 1920
+    assert "[final_v]" in layout
 
 
 @pytest.mark.asyncio

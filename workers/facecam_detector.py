@@ -377,5 +377,70 @@ class FacecamDetector:
         logger.info(f"Auto-speaker hard-cut crop ({len(times)} control points): {crop_filter[:160]}...")
         return crop_filter, "auto_x"
 
+    def build_facecam_crop(
+        self,
+        video_path: str,
+        start_sec: float = 0.0,
+        duration_sec: float = 30.0,
+        sample_fps: float = 1.0,
+        target_ratio: float = 1.6,
+    ) -> Tuple[Optional[str], str]:
+        """
+        Build a static crop around the streamer's webcam face for the Twitch
+        desktop layout's face panel.
+
+        A desktop facecam sits in a fixed corner for the whole stream, so the
+        sample centres are reduced to a single median-centred crop rather than a
+        time-varying track. The crop width scales with the detected face size so
+        the framing stays head-and-shoulders instead of a tight close-up.
+
+        Returns (crop_filter_or_None, reason). Returns (None, reason) when the
+        source cannot be read or no face is found; the caller then fills the
+        panel with the full frame.
+        """
+        if not os.path.exists(video_path):
+            return None, "unavailable"
+
+        W, H = self.probe_dimensions(video_path)
+        if W <= 0 or H <= 0:
+            return None, "no_dimensions"
+
+        raw = self._sample_all_faces(video_path, start_sec, duration_sec, sample_fps)
+        centers: List[Tuple[float, float]] = []
+        widths: List[float] = []
+        for _t, faces in raw:
+            if not faces:
+                continue
+            # The largest face is the streamer's webcam; rendered game characters
+            # are not detected by the Haar cascade.
+            cx, cy, size_frac = max(faces, key=lambda f: f[2])
+            centers.append((cx, cy))
+            widths.append(math.sqrt(max(size_frac, 1e-6)))
+
+        if not centers:
+            return None, "no_faces"
+
+        cx_frac = sorted(c[0] for c in centers)[len(centers) // 2]
+        cy_frac = sorted(c[1] for c in centers)[len(centers) // 2]
+        w_frac = sorted(widths)[len(widths) // 2]
+
+        crop_w = int(round(W * min(0.60, max(0.22, w_frac * 3.2))))
+        crop_h = int(round(crop_w / max(0.5, target_ratio)))
+        crop_w = min(crop_w, W)
+        crop_h = min(crop_h, H)
+
+        x = max(0, min(W - crop_w, int(round(cx_frac * W - crop_w / 2.0))))
+        y = max(0, min(H - crop_h, int(round(cy_frac * H - crop_h / 2.0))))
+
+        # yuv420p needs even crop geometry.
+        crop_w -= crop_w % 2
+        crop_h -= crop_h % 2
+        x -= x % 2
+        y -= y % 2
+
+        crop_filter = f"crop=w={crop_w}:h={crop_h}:x={x}:y={y}"
+        logger.info(f"Facecam panel crop ({len(centers)} samples): {crop_filter}")
+        return crop_filter, "facecam"
+
 
 facecam_detector = FacecamDetector()

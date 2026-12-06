@@ -18,6 +18,7 @@ class ClipLayout(str, Enum):
     PUNCH_IN = "punch_in"                # sharp, static center portrait crop (no tracking)
     SPLIT_SCREEN = "split_screen"        # two stacked panels: wide frame over a zoom-crop
     AUTO_SPEAKER = "auto_speaker"        # dynamic: hard-cuts to the active speaker, frames both when together
+    TWITCH_DESKTOP = "twitch_desktop"    # Twitch desktop: streamer facecam on top, main gameplay on the bottom
 
 
 class StreamerStatus(str, Enum):

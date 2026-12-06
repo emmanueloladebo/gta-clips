@@ -15,6 +15,8 @@ overridden per clip at review time:
   - PUNCH_IN: a sharp, static center portrait crop (no tracking).
   - SPLIT_SCREEN: two stacked panels — a wide frame over a zoom-crop.
   - AUTO_SPEAKER: hard-cuts between speakers for two-person IRL scenes.
+  - TWITCH_DESKTOP: main gameplay at the bottom, the streamer's webcam face on
+    top (desktop game streams).
 
 Hashtags and "Post N:" prefixes are intentionally not added; the operator adds
 their own tags at publish time.
@@ -42,13 +44,20 @@ OUTPUT_H = 1920
 HEADLINE_BAND_H = 380
 HEADLINE_PLATE_ALPHA = 0.35
 
+# Twitch desktop layout geometry: the wide 16:9 gameplay fills the lower panel
+# and the streamer's webcam face fills the panel above it. The reserved top band
+# (HEADLINE_BAND_H) stays for the headline plate + badge, as in every layout, so
+# the badge never covers the face.
+TWITCH_FACE_PANEL_H = 680
+TWITCH_GAME_PANEL_H = OUTPUT_H - HEADLINE_BAND_H - TWITCH_FACE_PANEL_H
+
 # Fast, low-resolution previews shown in the Review screen before a full render.
 PREVIEW_W = 540
 PREVIEW_H = 960
 PREVIEW_SECONDS = 4.0
 # Bump whenever the headline badge or layout geometry changes so stale cached
 # previews on scratch disk are automatically bypassed.
-PREVIEW_STYLE_VERSION = "v4"
+PREVIEW_STYLE_VERSION = "v5"
 
 # Cap concurrent preview renders so a burst of thumbnail requests cannot thrash the CPU.
 _PREVIEW_SEMAPHORE: Optional["asyncio.Semaphore"] = None
@@ -170,6 +179,38 @@ class FFmpegRenderWorker:
         )
         return chain + self._headline_tail("composed", badge_y)
 
+    def _twitch_desktop_filter(
+        self, input_file: str, start_sec: float, duration_sec: float, badge_y: int
+    ) -> str:
+        """
+        Three stacked bands: a blurred headline backdrop, the streamer's webcam
+        facecam, then the main gameplay filling the bottom.
+
+        The face band is cropped around the detected webcam face (falling back to
+        the full frame when no face is found), so a desktop game stream shows the
+        streamer on top and the action below on a 9:16 canvas.
+        """
+        face_crop, _reason = facecam_detector.build_facecam_crop(
+            video_path=input_file,
+            start_sec=start_sec,
+            duration_sec=duration_sec,
+            target_ratio=OUTPUT_W / float(TWITCH_FACE_PANEL_H),
+        )
+        face_src = f"[0:v]{face_crop}," if face_crop else "[0:v]"
+        chain = (
+            # Headline backdrop: a blurred slice of the source behind the plate.
+            f"[0:v]scale={OUTPUT_W}:{HEADLINE_BAND_H}:force_original_aspect_ratio=increase,"
+            f"crop={OUTPUT_W}:{HEADLINE_BAND_H},gblur=sigma=30,setsar=1[head];"
+            # Streamer's webcam face on top.
+            f"{face_src}scale={OUTPUT_W}:{TWITCH_FACE_PANEL_H}:force_original_aspect_ratio=increase,"
+            f"crop={OUTPUT_W}:{TWITCH_FACE_PANEL_H},setsar=1[facepanel];"
+            # Main gameplay at the bottom, edge to edge.
+            f"[0:v]scale={OUTPUT_W}:{TWITCH_GAME_PANEL_H}:force_original_aspect_ratio=increase,"
+            f"crop={OUTPUT_W}:{TWITCH_GAME_PANEL_H},setsar=1[game];"
+            "[head][facepanel][game]vstack=inputs=3[composed];"
+        )
+        return chain + self._headline_tail("composed", badge_y)
+
     def _build_filter_for_layout(
         self,
         layout_key: str,
@@ -198,6 +239,8 @@ class FFmpegRenderWorker:
             return self._punch_in_filter(badge_y)
         if layout_key == ClipLayout.SPLIT_SCREEN.value:
             return self._split_screen_filter(badge_y)
+        if layout_key == ClipLayout.TWITCH_DESKTOP.value:
+            return self._twitch_desktop_filter(input_file, start_sec, duration_sec, badge_y)
         return self._square_filter(badge_y)
 
     def _run_ffmpeg(

@@ -5,7 +5,8 @@ export type ClipLayout =
   | 'letterbox_blur'
   | 'punch_in'
   | 'split_screen'
-  | 'auto_speaker';
+  | 'auto_speaker'
+  | 'twitch_desktop';
 
 export const CLIP_LAYOUT_OPTIONS: { value: ClipLayout; label: string; short: string; desc: string }[] = [
   { value: 'square', label: 'Square Frame — full frame, all co-hosts visible', short: 'Square Frame', desc: 'Whole frame over a blurred fill — everyone stays visible' },
@@ -15,6 +16,7 @@ export const CLIP_LAYOUT_OPTIONS: { value: ClipLayout; label: string; short: str
   { value: 'punch_in', label: 'Punch-In Portrait — sharp static center crop', short: 'Punch-In', desc: 'Sharp, static center portrait crop' },
   { value: 'split_screen', label: 'Split Screen — two stacked panels', short: 'Split Screen', desc: 'Wide frame on top, zoom-crop below' },
   { value: 'auto_speaker', label: 'Auto Speaker Switch — cuts between two speakers', short: 'Auto Speaker', desc: 'Cuts to whoever is talking, frames both when together' },
+  { value: 'twitch_desktop', label: 'Twitch Desktop — gameplay on the bottom, facecam on top', short: 'Twitch Desktop', desc: 'Streamer facecam on top, main gameplay filling the bottom' },
 ];
 
 export const clipLayoutLabel = (value?: string): string =>
