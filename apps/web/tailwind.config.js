@@ -12,27 +12,29 @@ export default {
         mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
       },
       colors: {
-        // Warm editorial surfaces: paper canvas, porcelain panels, soft stone controls.
-        ink: '#F2F0EA',
-        panel: '#FFFDF9',
-        panel2: '#F7F4EE',
-        raise: '#EEEAE2',
-        line: 'rgba(35,46,49,0.10)',
-        lineS: 'rgba(35,46,49,0.18)',
+        // Surfaces and text are driven by CSS variables so the same utility
+        // classes render the light paper theme and the dark studio theme.
+        // Values live in src/index.css (:root = light, .dark = dark).
+        ink: 'rgb(var(--c-ink) / <alpha-value>)',
+        panel: 'rgb(var(--c-panel) / <alpha-value>)',
+        panel2: 'rgb(var(--c-panel2) / <alpha-value>)',
+        raise: 'rgb(var(--c-raise) / <alpha-value>)',
+        line: 'var(--c-line)',
+        lineS: 'var(--c-lineS)',
         tally: {
-          DEFAULT: '#D9573D',
-          dim: '#B94431',
+          DEFAULT: 'rgb(var(--c-tally) / <alpha-value>)',
+          dim: 'rgb(var(--c-tally-dim) / <alpha-value>)',
         },
         accent: {
-          DEFAULT: '#197C78',
-          dim: '#126864',
+          DEFAULT: 'rgb(var(--c-accent) / <alpha-value>)',
+          dim: 'rgb(var(--c-accent-dim) / <alpha-value>)',
         },
         tiktok: '#25F4EE',
         tiktokpink: '#FE2C55',
         twitch: '#9146FF',
-        dim: '#596367',
-        faint: '#858C8E',
-        foreground: '#202A2D',
+        dim: 'rgb(var(--c-dim) / <alpha-value>)',
+        faint: 'rgb(var(--c-faint) / <alpha-value>)',
+        foreground: 'rgb(var(--c-fg) / <alpha-value>)',
       },
       borderRadius: {
         '4xl': '1.75rem',

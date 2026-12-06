@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import { LogIn, Scissors, Radio, Sparkles, Wand2, ShieldCheck, Loader2 } from 'lucide-react';
 import { inputCls, labelCls, btnPrimary } from '../ui';
+import { ThemeToggle, Theme } from './ThemeToggle';
 
 interface LoginModalProps {
   onLogin: (user: string, pass: string) => Promise<void>;
+  theme: Theme;
+  onToggleTheme: () => void;
 }
 
 const FEATURES = [
@@ -12,7 +15,7 @@ const FEATURES = [
   { icon: Wand2, title: 'Frame & caption', desc: 'Eight broadcast layouts with burned-in, on-brand headlines.' },
 ];
 
-export const LoginModal: React.FC<LoginModalProps> = ({ onLogin }) => {
+export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, theme, onToggleTheme }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -91,7 +94,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin }) => {
       </aside>
 
       {/* ── Sign-in form ──────────────────────────────────────── */}
-      <main className="flex items-center justify-center px-5 py-12 sm:px-8">
+      <main className="relative flex items-center justify-center px-5 py-12 sm:px-8">
+        <div className="absolute right-5 top-5 sm:right-8 sm:top-8">
+          <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+        </div>
         <div className="w-full max-w-sm">
           {/* Compact brand for mobile */}
           <div className="mb-8 flex items-center gap-3 lg:hidden">

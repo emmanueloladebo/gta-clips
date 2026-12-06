@@ -11,9 +11,21 @@ import { PublishingView } from './components/PublishingView';
 import { StorageView } from './components/StorageView';
 import { SettingsView } from './components/SettingsView';
 import { LoginModal } from './components/LoginModal';
+import { ThemeToggle, Theme } from './components/ThemeToggle';
 import { Badge } from './ui';
 
+const THEME_KEY = 'clipstudio.theme';
+
+const readTheme = (): Theme => {
+  try {
+    return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+};
+
 export const App: React.FC = () => {
+  const [theme, setTheme] = useState<Theme>(readTheme);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(Boolean(getAuthToken()));
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [currentTab, setCurrentTab] = useState<string>('overview');
@@ -32,6 +44,17 @@ export const App: React.FC = () => {
   const [costReport, setCostReport] = useState<CostReport | null>(null);
   const [autoPostEnabled, setAutoPostEnabled] = useState<boolean>(false);
   const [aiSettings, setAiSettings] = useState<AiModelSettings | null>(null);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', theme === 'dark');
+    root.style.colorScheme = theme;
+    try {
+      localStorage.setItem(THEME_KEY, theme);
+    } catch {
+      /* private mode — theme still applies for this session */
+    }
+  }, [theme]);
 
   const fetchData = async () => {
     if (!isAuthenticated) return;
@@ -212,7 +235,13 @@ export const App: React.FC = () => {
   };
 
   if (!isAuthenticated) {
-    return <LoginModal onLogin={handleLogin} />;
+    return (
+      <LoginModal
+        onLogin={handleLogin}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+      />
+    );
   }
 
   const pendingClipsCount = clips.filter((c) => c.approval_status === 'pending_review').length;
@@ -253,6 +282,8 @@ export const App: React.FC = () => {
           mobileMenuOpen={mobileMenuOpen}
           onToggleMobileMenu={() => setMobileMenuOpen((v) => !v)}
           liveCount={liveStreamersCount}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         />
 
         <header className="hidden h-[72px] shrink-0 items-center justify-between border-b border-line bg-panel px-8 lg:flex xl:px-10">
@@ -268,6 +299,10 @@ export const App: React.FC = () => {
             >
               {liveStreamersCount > 0 ? `${liveStreamersCount} live` : 'Monitoring'}
             </Badge>
+            <ThemeToggle
+              theme={theme}
+              onToggle={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            />
           </div>
         </header>
 

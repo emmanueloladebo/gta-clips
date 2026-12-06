@@ -2,8 +2,66 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ─────────────────────────────────────────────────────────────
+   Theme tokens
+   :root = warm paper (light) · .dark = studio night (default)
+   Values are "R G B" triplets so Tailwind can add opacity.
+   ───────────────────────────────────────────────────────────── */
 :root {
   color-scheme: light;
+
+  --c-ink: 242 240 234;
+  --c-panel: 255 253 249;
+  --c-panel2: 247 244 238;
+  --c-raise: 238 234 226;
+  --c-line: rgba(35, 46, 49, 0.10);
+  --c-lineS: rgba(35, 46, 49, 0.18);
+  --c-fg: 32 42 45;
+  --c-dim: 89 99 103;
+  --c-faint: 133 140 142;
+  --c-accent: 25 124 120;
+  --c-accent-dim: 18 104 100;
+  --c-tally: 217 87 61;
+  --c-tally-dim: 185 68 49;
+
+  /* Status text colours used by the legacy slate/emerald/amber remaps. */
+  --c-ok: 4 120 87;
+  --c-warn: 146 64 14;
+  --c-danger: 190 18 60;
+  --c-info: 3 105 161;
+
+  --shadow-card: 0 1px 2px rgba(31, 42, 45, 0.04), 0 8px 24px -18px rgba(31, 42, 45, 0.18);
+  --shadow-pop: 0 18px 48px -28px rgba(31, 42, 45, 0.28);
+  --scroll-thumb: rgba(35, 46, 49, 0.18);
+  --scroll-thumb-hover: rgba(35, 46, 49, 0.3);
+}
+
+.dark {
+  color-scheme: dark;
+
+  --c-ink: 11 14 15;
+  --c-panel: 19 23 25;
+  --c-panel2: 23 28 30;
+  --c-raise: 29 35 37;
+  --c-line: rgba(233, 231, 225, 0.10);
+  --c-lineS: rgba(233, 231, 225, 0.22);
+  --c-fg: 233 231 225;
+  --c-dim: 162 171 173;
+  --c-faint: 124 133 135;
+  --c-accent: 58 175 168;
+  --c-accent-dim: 44 145 139;
+  --c-tally: 228 103 75;
+  --c-tally-dim: 198 80 58;
+
+  --c-ok: 111 219 172;
+  --c-warn: 240 192 112;
+  --c-danger: 244 154 168;
+  --c-info: 124 198 240;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.45), 0 10px 28px -20px rgba(0, 0, 0, 0.75);
+  --shadow-pop: 0 20px 52px -28px rgba(0, 0, 0, 0.85);
+  --scroll-thumb: rgba(233, 231, 225, 0.16);
+  --scroll-thumb-hover: rgba(233, 231, 225, 0.28);
 }
 
 html,
@@ -15,20 +73,21 @@ body,
 body {
   margin: 0;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'system-ui', sans-serif;
-  color: #202a2d;
-  background-color: #f2f0ea;
+  color: rgb(var(--c-fg));
+  background-color: rgb(var(--c-ink));
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 ::selection {
-  background: rgba(25, 124, 120, 0.2);
-  color: #202a2d;
+  background: rgb(var(--c-accent) / 0.22);
+  color: rgb(var(--c-fg));
 }
 
 :focus-visible {
-  outline: 2px solid rgba(25, 124, 120, 0.55);
+  outline: 2px solid rgb(var(--c-accent) / 0.55);
   outline-offset: 2px;
 }
 
@@ -41,42 +100,52 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(35, 46, 49, 0.18);
+  background: var(--scroll-thumb);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(35, 46, 49, 0.3);
+  background: var(--scroll-thumb-hover);
 }
 
 @layer utilities {
   .app-canvas {
-    background-color: #f2f0ea;
-    color: #202a2d;
+    background-color: rgb(var(--c-ink));
+    color: rgb(var(--c-fg));
   }
+
+  /* Panels need their own dark shadow recipe. */
+  .app-canvas .shadow-card {
+    box-shadow: var(--shadow-card);
+  }
+  .app-canvas .shadow-pop {
+    box-shadow: var(--shadow-pop);
+  }
+
+  /* Legacy palette remaps so both themes read correctly. */
   .app-canvas .text-white,
   .app-canvas .text-slate-100,
   .app-canvas .text-slate-200,
   .app-canvas .text-slate-300 {
-    color: #202a2d;
+    color: rgb(var(--c-fg));
   }
   .app-canvas .text-slate-400 {
-    color: #596367;
+    color: rgb(var(--c-dim));
   }
   .app-canvas .text-slate-500,
   .app-canvas .text-slate-600 {
-    color: #858c8e;
+    color: rgb(var(--c-faint));
   }
   .app-canvas .text-emerald-300 {
-    color: #047857;
+    color: rgb(var(--c-ok));
   }
   .app-canvas .text-amber-300 {
-    color: #92400e;
+    color: rgb(var(--c-warn));
   }
   .app-canvas .text-rose-300 {
-    color: #be123c;
+    color: rgb(var(--c-danger));
   }
   .app-canvas .text-sky-300 {
-    color: #0369a1;
+    color: rgb(var(--c-info));
   }
   .app-canvas .media-contrast .text-white {
     color: #fff;
@@ -88,6 +157,124 @@ body {
   .app-canvas .brand-story .text-white {
     color: #fff;
   }
+
+  /* On the deep canvas the coral button reads better with near-black type. */
+  .dark .app-canvas .bg-tally.button-contrast,
+  .dark .app-canvas .bg-tally.text-white {
+    color: #120d0b;
+  }
+
+  /* A 40%-opacity coral button turns muddy brown on the dark canvas. */
+  .dark .app-canvas .bg-tally.text-white:disabled,
+  .dark .app-canvas .bg-tally.button-contrast:disabled {
+    background-color: rgb(var(--c-raise));
+    color: rgb(var(--c-faint));
+    opacity: 1;
+  }
+
+  /* The sign-in story panel sits on a deep teal instead of a full-bleed bright one. */
+  .dark .brand-story {
+    background-color: #0f3b38;
+  }
+
+  /* Tinted badges: light shades are unreadable on a dark canvas. */
+  .dark .bg-slate-100 {
+    background-color: rgba(233, 231, 225, 0.07);
+  }
+  .dark .border-slate-200 {
+    border-color: rgba(233, 231, 225, 0.16);
+  }
+  .dark .text-slate-700 {
+    color: #c7cfd0;
+  }
+
+  .dark .bg-orange-50 {
+    background-color: rgba(251, 146, 60, 0.14);
+  }
+  .dark .border-orange-200 {
+    border-color: rgba(251, 146, 60, 0.28);
+  }
+  .dark .text-orange-800 {
+    color: #f6b07a;
+  }
+
+  .dark .bg-amber-50 {
+    background-color: rgba(245, 185, 66, 0.14);
+  }
+  .dark .border-amber-200 {
+    border-color: rgba(245, 185, 66, 0.28);
+  }
+  .dark .text-amber-800,
+  .dark .text-amber-700 {
+    color: #f3c878;
+  }
+
+  .dark .bg-emerald-50 {
+    background-color: rgba(52, 211, 153, 0.12);
+  }
+  .dark .border-emerald-200 {
+    border-color: rgba(52, 211, 153, 0.28);
+  }
+  .dark .text-emerald-800,
+  .dark .text-emerald-700 {
+    color: #7fe3b4;
+  }
+
+  .dark .bg-teal-50 {
+    background-color: rgba(45, 212, 191, 0.12);
+  }
+  .dark .border-teal-200 {
+    border-color: rgba(45, 212, 191, 0.28);
+  }
+  .dark .text-teal-800 {
+    color: #6fdcd4;
+  }
+
+  .dark .bg-cyan-50 {
+    background-color: rgba(34, 211, 238, 0.12);
+  }
+  .dark .border-cyan-200 {
+    border-color: rgba(34, 211, 238, 0.28);
+  }
+  .dark .text-cyan-800 {
+    color: #7bddeb;
+  }
+
+  .dark .bg-sky-50 {
+    background-color: rgba(56, 189, 248, 0.12);
+  }
+  .dark .border-sky-200 {
+    border-color: rgba(56, 189, 248, 0.28);
+  }
+  .dark .text-sky-700 {
+    color: #8cc9f2;
+  }
+
+  .dark .bg-rose-50 {
+    background-color: rgba(244, 114, 140, 0.12);
+  }
+  .dark .border-rose-200 {
+    border-color: rgba(244, 114, 140, 0.28);
+  }
+  .dark .text-rose-800,
+  .dark .text-rose-700 {
+    color: #f49ba9;
+  }
+
+  .dark .bg-violet-50 {
+    background-color: rgba(167, 139, 250, 0.14);
+  }
+  .dark .border-violet-200 {
+    border-color: rgba(167, 139, 250, 0.3);
+  }
+  .dark .text-violet-800 {
+    color: #c3b2f7;
+  }
+
+  .dark .text-lime-800 {
+    color: #c6e88a;
+  }
+
   .text-balance {
     text-wrap: balance;
   }
