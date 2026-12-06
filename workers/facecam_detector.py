@@ -528,7 +528,12 @@ class FacecamDetector:
         # About four face widths frames the head and shoulders with a little
         # room. Cap the square at half the stream width so a co-host or stacked
         # layout never drags the neighbouring person into the streamer's panel.
-        crop_w = max(int(W * 0.14), min(int(W * 0.50), crop_w))
+        half_w = int(W * 0.50)
+        crop_w = max(int(W * 0.14), min(half_w, crop_w))
+        # A close-up webcam can leave the face taller than the capped crop, which
+        # would slice off the forehead and chin. Never go below ~2.9 face widths;
+        # that keeps the whole head in frame even when it costs a little width.
+        crop_w = max(crop_w, int(round(face_w * 2.9)))
         crop_h = int(round(crop_w / max(0.5, target_ratio)))
         crop_w = min(crop_w, W)
         crop_h = min(crop_h, H)
