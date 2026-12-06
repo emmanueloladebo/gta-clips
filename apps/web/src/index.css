@@ -2,27 +2,68 @@
 @tailwind components;
 @tailwind utilities;
 
-body {
-  margin: 0;
-  font-family: 'Manrope', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  background-color: #080a0f;
-  color: #f1f5f9;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+:root {
+  color-scheme: dark;
 }
 
-/* Apple-style sleek scrollbars */
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'system-ui', sans-serif;
+  color: #f4f4f5;
+  background-color: #0a0a0b;
+  background-image:
+    radial-gradient(1100px 520px at 100% -6%, rgba(255, 74, 45, 0.07), transparent 62%),
+    radial-gradient(900px 480px at -8% 106%, rgba(110, 168, 254, 0.05), transparent 58%);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: rgba(255, 74, 45, 0.3);
+  color: #fff;
+}
+
+:focus-visible {
+  outline: 2px solid rgba(255, 74, 45, 0.55);
+  outline-offset: 2px;
+}
+
+/* Sleek hairline scrollbars */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.1);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.22);
+}
+
+@layer utilities {
+  /* Fine dotted / grid texture for hero surfaces. */
+  .bg-grid {
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+  .text-balance {
+    text-wrap: balance;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
 }

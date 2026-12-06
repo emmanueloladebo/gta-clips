@@ -41,8 +41,15 @@ from workers.facecam_detector import facecam_detector
 OUTPUT_W = 1080
 OUTPUT_H = 1920
 # Vertical band at the top of the canvas reserved for the headline badge.
+# The band is painted with a fully OPAQUE plate so the headline card never lets
+# the underlying video bleed through. This is essential for correctness: when a
+# clip is re-rendered with a new headline and its raw source is already gone we
+# can only re-burn over the already-rendered clip, and an opaque band is the only
+# way to fully erase the previously burned headline (previously a 35%-opacity
+# plate left the old white headline card visible beneath the new one).
 HEADLINE_BAND_H = 380
-HEADLINE_PLATE_ALPHA = 0.35
+HEADLINE_PLATE_ALPHA = 1.0
+HEADLINE_PLATE_COLOR = "0x080A0F"
 
 # Twitch desktop layout geometry: the wide 16:9 gameplay fills the lower panel
 # and the streamer's webcam face fills the panel above it. The reserved top band
@@ -57,7 +64,15 @@ PREVIEW_H = 960
 PREVIEW_SECONDS = 4.0
 # Bump whenever the headline badge or layout geometry changes so stale cached
 # previews on scratch disk are automatically bypassed.
-PREVIEW_STYLE_VERSION = "v5"
+PREVIEW_STYLE_VERSION = "v6"
+
+# Lightweight playback proxy: the in-app player streams this instead of the
+# full 1080x1920 master, cutting mobile data per view by roughly 6-8x. The
+# full-quality master is still served for download / publishing.
+PLAYBACK_PROXY_W = 540
+PLAYBACK_PROXY_H = 960
+PLAYBACK_PROXY_CRF = 30
+PLAYBACK_PROXY_VERSION = "v1"
 
 # Cap concurrent preview renders so a burst of thumbnail requests cannot thrash the CPU.
 _PREVIEW_SEMAPHORE: Optional["asyncio.Semaphore"] = None
@@ -110,7 +125,7 @@ class FFmpegRenderWorker:
         """Paint the headline plate over the top band and overlay the badge."""
         return (
             f"[{composed}]drawbox=x=0:y=0:w={OUTPUT_W}:h={HEADLINE_BAND_H}:"
-            f"color=black@{HEADLINE_PLATE_ALPHA}:t=fill[plated];"
+            f"color={HEADLINE_PLATE_COLOR}@{HEADLINE_PLATE_ALPHA}:t=fill[plated];"
             f"[plated][1:v]overlay=x=0:y={badge_y}[final_v]"
         )
 
@@ -271,6 +286,10 @@ class FFmpegRenderWorker:
             "-c:a", "aac",
             "-b:a", "192k",
             "-ar", "48000",
+            # Put the moov atom at the front so the browser can read duration and
+            # start playing/seeking from a tiny range request instead of pulling
+            # the whole file down (critical for mobile data usage).
+            "-movflags", "+faststart",
             output_file
         ]
         try:
@@ -688,15 +707,26 @@ class FFmpegRenderWorker:
                 if probed > 0.0:
                     duration_sec = round(probed, 1)
             elif old_clip_exists and layout_changed:
-                # No raw source available: re-frame straight from the rendered clip.
+                # No raw source available: re-frame from the rendered clip, but
+                # first crop off the old headline band so the previously burned
+                # headline cannot ride along into the new framing.
+                clean_src = str(self.output_dir / f"clean_{cand_id_tag}_{ts}.mp4")
+                frame_src = clip.portrait_video_path
+                if self._strip_headline_band(clip.portrait_video_path, clean_src):
+                    frame_src = clean_src
                 rendered = self.render_clip(
-                    input_file=clip.portrait_video_path,
+                    input_file=frame_src,
                     start_sec=0.0,
                     duration_sec=clip.duration_seconds,
                     output_file=new_clip_path,
                     headline_text=new_headline,
                     layout=layout,
                 )
+                if clean_src != frame_src or Path(clean_src).exists():
+                    try:
+                        Path(clean_src).unlink()
+                    except Exception:
+                        pass
             elif old_clip_exists:
                 # Layout unchanged: fast re-burn of the headline band only.
                 rendered = self._reburn_headline(clip.portrait_video_path, new_clip_path, new_headline)
@@ -904,6 +934,90 @@ class FFmpegRenderWorker:
         """Fast ~4s low-res MP4 of the clip in `layout`, to preview before a full render."""
         return await self._preview_layout(clip_id, layout, as_still=False)
 
+    def _playback_proxy_dir(self) -> Path:
+        d = Path(settings.SCRATCH_DIR) / "proxies"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _playback_proxy_path(self, clip_id: int, source_path: str) -> Path:
+        try:
+            sig = int(Path(source_path).stat().st_mtime)
+        except Exception:
+            sig = 0
+        return self._playback_proxy_dir() / f"proxy_{PLAYBACK_PROXY_VERSION}_{clip_id}_{sig}.mp4"
+
+    def _render_playback_proxy_sync(self, source_path: str, out_path: Path) -> Optional[Path]:
+        """Downscale a rendered clip to a small, data-light 540x960 H.264 rendition."""
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", source_path,
+            "-vf", (
+                f"scale={PLAYBACK_PROXY_W}:{PLAYBACK_PROXY_H}:force_original_aspect_ratio=decrease,"
+                f"pad={PLAYBACK_PROXY_W}:{PLAYBACK_PROXY_H}:(ow-iw)/2:(oh-ih)/2"
+            ),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", str(PLAYBACK_PROXY_CRF),
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "96k", "-ac", "2",
+            "-movflags", "+faststart",
+            str(out_path),
+        ]
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+            if res.returncode == 0 and out_path.exists() and out_path.stat().st_size > 20000:
+                return out_path
+        except Exception:
+            pass
+        return None
+
+    async def ensure_playback_proxy(self, clip_id: int) -> Optional[Path]:
+        """
+        Return a cached low-bitrate 540x960 rendition of a clip for in-app
+        playback, building it on first request. Returns None when no local master
+        is available, in which case the endpoint falls back to the full file.
+        """
+        async with AsyncSessionLocal() as db:
+            clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
+        if not clip or not clip.portrait_video_path:
+            return None
+        source = clip.portrait_video_path
+        if not Path(source).exists():
+            return None
+
+        cache = self._playback_proxy_path(clip_id, source)
+        if cache.exists() and cache.stat().st_size > 20000:
+            return cache
+
+        async with _preview_semaphore():
+            if cache.exists() and cache.stat().st_size > 20000:
+                return cache
+            return await asyncio.to_thread(self._render_playback_proxy_sync, source, cache)
+
+    def _strip_headline_band(self, source_clip: str, output_file: str) -> bool:
+        """
+        Produce a copy of an already-rendered clip with the top headline band
+        cropped away. Used when a layout re-render has no raw source: cropping the
+        old band off guarantees the previously burned headline cannot survive into
+        the re-framed clip (a re-frame would otherwise carry the old headline card
+        along at a new position).
+        """
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", source_clip,
+            "-vf", f"crop={OUTPUT_W}:{OUTPUT_H - HEADLINE_BAND_H}:0:{HEADLINE_BAND_H}",
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-crf", "20",
+            "-c:a", "copy",
+            "-movflags", "+faststart",
+            output_file,
+        ]
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+            return res.returncode == 0 and Path(output_file).exists() and Path(output_file).stat().st_size > 50000
+        except Exception:
+            return False
+
     def _reburn_headline(self, source_clip: str, output_file: str, headline_text: str) -> bool:
         """Overlay a fresh headline badge over a rendered clip in place of the old one."""
         from packages.shared.badge_generator import generate_headline_badge_png
@@ -927,7 +1041,7 @@ class FFmpegRenderWorker:
             "-i", str(badge_file),
             "-filter_complex",
             f"[0:v]drawbox=x=0:y=0:w={OUTPUT_W}:h={HEADLINE_BAND_H}:"
-            f"color=black@{HEADLINE_PLATE_ALPHA}:t=fill[cleaned];"
+            f"color={HEADLINE_PLATE_COLOR}@{HEADLINE_PLATE_ALPHA}:t=fill[cleaned];"
             f"[cleaned][1:v]overlay=x=0:y={badge_y}[v]",
             "-map", "[v]",
             "-map", "0:a?",
@@ -935,6 +1049,7 @@ class FFmpegRenderWorker:
             "-preset", "ultrafast",
             "-crf", "20",
             "-c:a", "copy",
+            "-movflags", "+faststart",
             output_file
         ]
         try:

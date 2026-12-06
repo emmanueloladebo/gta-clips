@@ -113,6 +113,13 @@ export const api = {
     `${API_BASE}/clips/${id}/layout-preview/${layout}/frame`,
   clipLayoutPreviewClipUrl: (id: number, layout: string) =>
     `${API_BASE}/clips/${id}/layout-preview/${layout}/clip`,
+  // Low-bitrate playback proxy for in-app viewing (data-light); `v` busts the
+  // browser cache when a clip is re-rendered.
+  clipPreviewUrl: (id: number, v?: number | string) =>
+    `${API_BASE}/clips/${id}/preview${v !== undefined ? `?v=${v}` : ''}`,
+  // Small grid-sized thumbnail (downscaled server-side).
+  clipThumbUrl: (id: number, width = 320, v?: number | string) =>
+    `${API_BASE}/clips/${id}/thumbnail?w=${width}${v !== undefined ? `&v=${v}` : ''}`,
   clipDownloadUrl: (id: number) => {
     const token = getAuthToken();
     return `${API_BASE}/clips/${id}/download${token ? `?token=${encodeURIComponent(token)}` : ''}`;

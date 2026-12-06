@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { HardDrive, Trash2, Clock, AlertTriangle, ShieldCheck, RefreshCw } from 'lucide-react';
+import { HardDrive, Trash2, Clock, AlertTriangle } from 'lucide-react';
 import { StorageUsage } from '../types';
-import { PageHeader, btnGhost } from '../ui';
+import { PageHeader, SectionTitle, StatCard, cardCls, btnGhost } from '../ui';
 
 interface StorageViewProps {
   storage: StorageUsage | null;
@@ -38,117 +38,149 @@ export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerClea
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7">
       <PageHeader
         icon={HardDrive}
         eyebrow="Retention"
         title="Storage & Retention Limits"
         subtitle="Monitors Cloudflare R2 bucket limits and enforces the strict 24-hour media retention rule."
         actions={
-          <button onClick={handleCleanup} disabled={cleaning} className={`${btnGhost} text-slate-200 hover:text-white`}>
-            <Trash2 className={`w-4 h-4 text-rose-400 ${cleaning ? 'animate-spin' : ''}`} />
+          <button onClick={handleCleanup} disabled={cleaning} className={btnGhost}>
+            <Trash2 className={`h-4 w-4 text-rose-400 ${cleaning ? 'animate-spin' : ''}`} />
             Run 24h Purge Now
           </button>
         }
       />
 
       {cleanupResult && (
-        <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-semibold">
+        <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3.5 text-xs font-semibold text-emerald-300">
           {cleanupResult}
         </div>
       )}
 
-      {/* R2 Cloud Budget Card */}
-      <div className="p-6 rounded-2xl bg-vice-card border border-vice-border space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-vice-dark flex items-center justify-center text-vice-orange">
-              <HardDrive className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-bold text-white text-sm">Cloudflare R2 Storage Budget</h3>
-              <p className="text-xs text-slate-400">
-                10 GiB hard application ceiling with an 8 GiB soft warning threshold.
-              </p>
-            </div>
-          </div>
-          <span className="font-mono text-base font-black text-white">
-            {r2UsedGb} / {r2HardGb} GiB
+      {/* ── Top-level metrics ────────────────────────────────── */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <StatCard
+          label="Cloudflare R2 archive"
+          value={`${r2UsedGb} GiB`}
+          hint={`${r2Percent}% of ${r2HardGb} GiB hard cap`}
+          icon={HardDrive}
+          tone={
+            storage?.r2_hard_limit_exceeded
+              ? 'danger'
+              : storage?.r2_soft_limit_exceeded
+              ? 'warn'
+              : 'ok'
+          }
+        />
+        <StatCard
+          label="VPS scratch disk"
+          value={`${scratchUsedGb} GiB`}
+          hint={`${scratchPercent}% of ${scratchLimitGb} GiB workspace`}
+          icon={HardDrive}
+          tone={storage?.scratch_limit_exceeded ? 'danger' : 'ok'}
+        />
+      </div>
+
+      {/* ── R2 cloud budget ──────────────────────────────────── */}
+      <section className="space-y-3">
+        <SectionTitle
+          right={
+            <span className="font-mono text-sm font-bold text-white">
+              {r2UsedGb} / {r2HardGb} GiB
+            </span>
+          }
+        >
+          <span className="inline-flex items-center gap-2">
+            <HardDrive className="h-3.5 w-3.5 text-tally" />
+            Cloudflare R2 Storage Budget
           </span>
-        </div>
+        </SectionTitle>
 
-        {/* Multi-tier progress bar */}
-        <div className="space-y-1">
-          <div className="w-full h-3 bg-vice-dark rounded-full overflow-hidden p-0.5 border border-vice-border relative">
-            {/* Soft limit marker line at 80% */}
-            <div
-              className="absolute top-0 bottom-0 w-0.5 bg-amber-400/80 z-10"
-              style={{ left: '80%' }}
-              title="8 GiB Soft Limit"
-            />
-            <div
-              className={`h-full rounded-full transition-all ${
-                storage?.r2_hard_limit_exceeded
-                  ? 'bg-rose-500'
-                  : storage?.r2_soft_limit_exceeded
-                  ? 'bg-amber-400'
-                  : 'bg-gradient-to-r from-vice-pink to-vice-orange'
-              }`}
-              style={{ width: `${r2Percent}%` }}
-            />
-          </div>
-          <div className="flex justify-between text-[11px] text-slate-400 pt-1">
-            <span>0 GiB</span>
-            <span className="text-amber-400 font-semibold">8 GiB Soft Threshold</span>
-            <span className="text-rose-400 font-semibold">10 GiB Hard Cap</span>
-          </div>
-        </div>
+        <div className={`${cardCls} space-y-4 p-6`}>
+          <p className="text-xs leading-relaxed text-dim">
+            10 GiB hard application ceiling with an 8 GiB soft warning threshold.
+          </p>
 
-        {storage?.r2_soft_limit_exceeded && (
-          <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2 text-xs text-amber-400 font-medium">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>Storage has reached the 8 GiB warning limit. Older clips will be prioritized for cleanup.</span>
-          </div>
-        )}
-      </div>
-
-      {/* VPS Scratch Storage Card */}
-      <div className="p-6 rounded-2xl bg-vice-card border border-vice-border space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-vice-dark flex items-center justify-center text-vice-cyan">
-              <HardDrive className="w-5 h-5" />
+          {/* Multi-tier progress bar */}
+          <div className="space-y-1">
+            <div className="relative h-3 w-full overflow-hidden rounded-full border border-line bg-ink p-0.5">
+              {/* Soft limit marker line at 80% */}
+              <div
+                className="absolute bottom-0 top-0 z-10 w-0.5 bg-amber-400/80"
+                style={{ left: '80%' }}
+                title="8 GiB Soft Limit"
+              />
+              <div
+                className={`h-full rounded-full transition-all ${
+                  storage?.r2_hard_limit_exceeded
+                    ? 'bg-rose-500'
+                    : storage?.r2_soft_limit_exceeded
+                    ? 'bg-amber-400'
+                    : 'bg-tally'
+                }`}
+                style={{ width: `${r2Percent}%` }}
+              />
             </div>
-            <div>
-              <h3 className="font-bold text-white text-sm">VPS Scratch Disk (Captures & Temp Files)</h3>
-              <p className="text-xs text-slate-400">
-                Temporary workspace for 10-minute stream segments and FFmpeg renders.
-              </p>
+            <div className="flex justify-between pt-1 text-[11px] text-faint">
+              <span>0 GiB</span>
+              <span className="font-semibold text-amber-400">8 GiB Soft Threshold</span>
+              <span className="font-semibold text-rose-400">10 GiB Hard Cap</span>
             </div>
           </div>
-          <span className="font-mono text-base font-black text-white">
-            {scratchUsedGb} / {scratchLimitGb} GiB
+
+          {storage?.r2_soft_limit_exceeded && (
+            <div className="flex items-center gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-xs font-medium text-amber-300">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>Storage has reached the 8 GiB warning limit. Older clips will be prioritized for cleanup.</span>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* ── VPS scratch storage ──────────────────────────────── */}
+      <section className="space-y-3">
+        <SectionTitle
+          right={
+            <span className="font-mono text-sm font-bold text-white">
+              {scratchUsedGb} / {scratchLimitGb} GiB
+            </span>
+          }
+        >
+          <span className="inline-flex items-center gap-2">
+            <HardDrive className="h-3.5 w-3.5 text-tally" />
+            VPS Scratch Disk (Captures & Temp Files)
           </span>
-        </div>
+        </SectionTitle>
 
-        <div className="w-full h-3 bg-vice-dark rounded-full overflow-hidden p-0.5 border border-vice-border">
-          <div
-            className="h-full rounded-full bg-vice-cyan transition-all"
-            style={{ width: `${scratchPercent}%` }}
-          />
+        <div className={`${cardCls} space-y-4 p-6`}>
+          <p className="text-xs leading-relaxed text-dim">
+            Temporary workspace for 10-minute stream segments and FFmpeg renders.
+          </p>
+          <div className="h-3 w-full overflow-hidden rounded-full border border-line bg-ink p-0.5">
+            <div
+              className="h-full rounded-full bg-tally transition-all"
+              style={{ width: `${scratchPercent}%` }}
+            />
+          </div>
         </div>
-      </div>
+      </section>
 
-      {/* 24-Hour Retention Rules Detail */}
-      <div className="p-6 rounded-2xl bg-vice-card border border-vice-border space-y-3">
-        <div className="flex items-center gap-2 text-white font-bold text-sm">
-          <Clock className="w-4 h-4 text-emerald-400" />
-          Strict 24-Hour Media Retention Policy
+      {/* ── Retention policy ─────────────────────────────────── */}
+      <section className="space-y-3">
+        <SectionTitle>
+          <span className="inline-flex items-center gap-2">
+            <Clock className="h-3.5 w-3.5 text-emerald-400" />
+            Strict 24-Hour Media Retention Policy
+          </span>
+        </SectionTitle>
+
+        <div className={`${cardCls} p-6`}>
+          <p className="text-xs leading-relaxed text-dim">
+            To comply with creator guidelines and avoid unnecessary cloud hosting fees, all media files are tagged with a 24-hour expiration timestamp on creation. The background cleanup worker runs an hourly automated sweep to permanently delete expired video segments, temporary audio extractions, and Cloudflare R2 objects.
+          </p>
         </div>
-        <p className="text-xs text-slate-400 leading-relaxed">
-          To comply with creator guidelines and avoid unnecessary cloud hosting fees, all media files are tagged with a 24-hour expiration timestamp on creation. The background cleanup worker runs an hourly automated sweep to permanently delete expired video segments, temporary audio extractions, and Cloudflare R2 objects.
-        </p>
-      </div>
+      </section>
     </div>
   );
 };

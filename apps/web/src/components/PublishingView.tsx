@@ -1,7 +1,21 @@
 import React, { useState } from 'react';
-import { Send, Plus, RefreshCw, CheckCircle2, Clock, AlertTriangle, ShieldCheck, ExternalLink, Trash2 } from 'lucide-react';
+import { Send, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { DestinationAccount, PublishJob, Clip } from '../types';
-import { PageHeader, btnPrimary, btnGhost } from '../ui';
+import {
+  PageHeader,
+  btnPrimary,
+  btnGhost,
+  btnDanger,
+  iconBtnCls,
+  cardCls,
+  cardHoverCls,
+  SectionTitle,
+  Badge,
+  Modal,
+  inputCls,
+  selectCls,
+  labelCls,
+} from '../ui';
 
 interface PublishingViewProps {
   destinations: DestinationAccount[];
@@ -113,7 +127,7 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
               <button
                 onClick={handleSyncZernio}
                 disabled={isSyncing}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-vice-dark hover:bg-vice-hover border border-vice-cyan/40 text-xs font-semibold text-vice-cyan disabled:opacity-50 transition-all"
+                className={btnGhost}
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
                 {isSyncing ? 'Syncing...' : 'Sync Zernio Accounts'}
@@ -138,27 +152,27 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
       />
 
       {/* Safety Banner */}
-      <div className="p-4 rounded-2xl bg-vice-card border border-vice-border flex items-start gap-3 text-xs">
-        <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+      <div className={`${cardCls} p-4 flex items-start gap-3 text-xs`}>
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-emerald-500/25 bg-emerald-500/10">
+          <ShieldCheck className="w-5 h-5 text-emerald-400" />
+        </span>
         <div className="space-y-1">
           <div className="font-bold text-white">Review-Before-Post Guard Active</div>
-          <p className="text-slate-400">
+          <p className="text-dim">
             Auto-post is disabled by default. Every clip must have confirmed creator rights and explicit approval before submission to social networks.
           </p>
         </div>
       </div>
 
       {/* Connected Accounts Bar */}
-      <div>
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
-          Connected Social Accounts ({destinations.length})
-        </h3>
+      <div className="space-y-3">
+        <SectionTitle>Connected Social Accounts ({destinations.length})</SectionTitle>
         {destinations.length === 0 ? (
-          <div className="p-6 rounded-2xl bg-vice-card border border-vice-border text-center text-xs text-slate-400 space-y-2">
+          <div className={`${cardCls} p-6 text-center text-xs text-dim space-y-2`}>
             <p>No publishing accounts connected yet.</p>
             <button
               onClick={() => setShowAddModal(true)}
-              className="font-semibold text-vice-pink hover:underline"
+              className="font-semibold text-tally hover:underline transition-colors"
             >
               Connect YouTube Shorts, TikTok, or Instagram Reels &rarr;
             </button>
@@ -168,14 +182,12 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
             {destinations.map((dest) => (
               <div
                 key={dest.id}
-                className="p-4 rounded-2xl bg-vice-card border border-vice-border space-y-2 relative group"
+                className={`${cardCls} ${cardHoverCls} p-4 space-y-2 relative group`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-vice-dark text-slate-400 border border-vice-border">
-                    {dest.platform.replace('_', ' ')}
-                  </span>
+                  <Badge tone="neutral">{dest.platform.replace('_', ' ')}</Badge>
                   <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                    <span className="w-2 h-2 rounded-full bg-emerald-400" title="Active" />
                     {onDeleteDestination && (
                       <button
                         onClick={() => {
@@ -183,7 +195,7 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
                             onDeleteDestination(dest.id);
                           }
                         }}
-                        className="text-slate-500 hover:text-rose-400 p-1 rounded transition-colors"
+                        className={iconBtnCls}
                         title="Remove destination"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -191,8 +203,8 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
                     )}
                   </div>
                 </div>
-                <h4 className="font-bold text-white text-sm">{dest.account_name}</h4>
-                <p className="text-[11px] text-slate-400">ID: {dest.external_account_id}</p>
+                <h4 className="font-display font-bold text-white text-sm">{dest.account_name}</h4>
+                <p className="text-[11px] text-faint">ID: {dest.external_account_id}</p>
               </div>
             ))}
           </div>
@@ -201,12 +213,10 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
 
       {/* Publishing Jobs List */}
       <div className="space-y-3">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-          Publish Queue & History ({jobs.length})
-        </h3>
+        <SectionTitle>Publish Queue &amp; History ({jobs.length})</SectionTitle>
 
         {jobs.length === 0 ? (
-          <div className="p-8 rounded-2xl bg-vice-card border border-vice-border text-center text-xs text-slate-400">
+          <div className={`${cardCls} p-8 text-center text-xs text-dim`}>
             No publish jobs yet. Approve a clip in the review station to send it here.
           </div>
         ) : (
@@ -218,31 +228,23 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
               return (
                 <div
                   key={job.id}
-                  className="p-4 rounded-2xl bg-vice-card border border-vice-border flex items-center justify-between gap-4 text-xs"
+                  className={`${cardCls} p-4 flex items-center justify-between gap-4 text-xs`}
                 >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <span
-                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
-                          isPublished
-                            ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                            : isFailed
-                            ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                            : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                        }`}
-                      >
+                      <Badge tone={isPublished ? 'ok' : isFailed ? 'danger' : 'warn'}>
                         {job.status}
-                      </span>
+                      </Badge>
                       <span className="font-bold text-white">Clip #{job.clip_id}</span>
-                      <span className="text-slate-400">&bull; {job.platform.replace('_', ' ')}</span>
+                      <span className="text-dim">&bull; {job.platform.replace('_', ' ')}</span>
                     </div>
                     {job.external_post_id && (
-                      <p className="text-[11px] text-slate-400">
-                        Zernio ID: <span className="font-mono text-slate-300">{job.external_post_id}</span>
+                      <p className="text-[11px] text-faint">
+                        Zernio ID: <span className="font-mono text-white">{job.external_post_id}</span>
                       </p>
                     )}
                     {job.error_message && (
-                      <p className="text-[11px] text-rose-400">{job.error_message}</p>
+                      <p className="text-[11px] text-rose-300">{job.error_message}</p>
                     )}
                   </div>
 
@@ -250,7 +252,7 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
                     <button
                       onClick={() => handleRetry(job.id)}
                       disabled={retryingId === job.id}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 font-semibold"
+                      className={btnDanger}
                     >
                       <RefreshCw className={`w-3 h-3 ${retryingId === job.id ? 'animate-spin' : ''}`} />
                       Retry
@@ -264,126 +266,124 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
       </div>
 
       {/* Connect Account Modal */}
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-vice-card border border-vice-border rounded-2xl w-full max-w-md p-6 space-y-4">
-            <h2 className="text-base font-bold text-white">Connect Publishing Destination</h2>
-            <form onSubmit={handleAddSubmit} className="space-y-4 text-xs">
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">Platform</label>
-                <select
-                  value={platform}
-                  onChange={(e) => setPlatform(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white focus:outline-none focus:border-vice-pink"
-                >
-                  <option value="youtube_shorts">YouTube Shorts</option>
-                  <option value="tiktok">TikTok</option>
-                  <option value="instagram_reels">Instagram Reels</option>
-                  <option value="x">X (Twitter)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">Account Name</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. @LiveClipsDaily"
-                  value={accountName}
-                  onChange={(e) => setAccountName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white focus:outline-none focus:border-vice-pink"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">External Account ID</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. UC12345678 or tiktok_handle"
-                  value={externalId}
-                  onChange={(e) => setExternalId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white focus:outline-none focus:border-vice-pink"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-vice-border">
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 rounded-xl bg-vice-dark hover:bg-vice-hover text-slate-300 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-vice-pink to-vice-orange text-white font-bold disabled:opacity-50"
-                >
-                  {isSubmitting ? 'Connecting...' : 'Connect Account'}
-                </button>
-              </div>
-            </form>
+      <Modal
+        open={showAddModal}
+        onClose={() => setShowAddModal(false)}
+        title="Connect Publishing Destination"
+      >
+        <form onSubmit={handleAddSubmit} className="space-y-4">
+          <div>
+            <label className={labelCls}>Platform</label>
+            <select
+              value={platform}
+              onChange={(e) => setPlatform(e.target.value)}
+              className={`${selectCls} w-full`}
+            >
+              <option value="youtube_shorts">YouTube Shorts</option>
+              <option value="tiktok">TikTok</option>
+              <option value="instagram_reels">Instagram Reels</option>
+              <option value="x">X (Twitter)</option>
+            </select>
           </div>
-        </div>
-      )}
+
+          <div>
+            <label className={labelCls}>Account Name</label>
+            <input
+              type="text"
+              required
+              placeholder="e.g. @LiveClipsDaily"
+              value={accountName}
+              onChange={(e) => setAccountName(e.target.value)}
+              className={inputCls}
+            />
+          </div>
+
+          <div>
+            <label className={labelCls}>External Account ID</label>
+            <input
+              type="text"
+              required
+              placeholder="e.g. UC12345678 or tiktok_handle"
+              value={externalId}
+              onChange={(e) => setExternalId(e.target.value)}
+              className={inputCls}
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-4 border-t border-line">
+            <button
+              type="button"
+              onClick={() => setShowAddModal(false)}
+              className={btnGhost}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className={btnPrimary}
+            >
+              {isSubmitting ? 'Connecting...' : 'Connect Account'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Manual Publish Modal */}
-      {showPublishModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-vice-card border border-vice-border rounded-2xl w-full max-w-md p-6 space-y-4">
-            <h2 className="text-base font-bold text-white">Publish Approved Clip</h2>
-            <form onSubmit={handleManualPublish} className="space-y-4 text-xs">
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">Select Approved Clip</label>
-                <select
-                  value={selectedClipId}
-                  onChange={(e) => setSelectedClipId(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white focus:outline-none focus:border-vice-pink"
-                >
-                  {approvedClips.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      #{c.id}: {c.title} ({c.duration_seconds.toFixed(0)}s)
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-slate-300 font-semibold mb-1">Select Destination</label>
-                <select
-                  value={selectedDestId}
-                  onChange={(e) => setSelectedDestId(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-white focus:outline-none focus:border-vice-pink"
-                >
-                  {destinations.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.account_name} ({d.platform.replace('_', ' ')})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-vice-border">
-                <button
-                  type="button"
-                  onClick={() => setShowPublishModal(false)}
-                  className="px-4 py-2 rounded-xl bg-vice-dark hover:bg-vice-hover text-slate-300 font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-vice-pink to-vice-orange text-white font-bold disabled:opacity-50"
-                >
-                  {isSubmitting ? 'Publishing...' : 'Publish Now'}
-                </button>
-              </div>
-            </form>
+      <Modal
+        open={showPublishModal}
+        onClose={() => setShowPublishModal(false)}
+        title="Publish Approved Clip"
+      >
+        <form onSubmit={handleManualPublish} className="space-y-4">
+          <div>
+            <label className={labelCls}>Select Approved Clip</label>
+            <select
+              value={selectedClipId}
+              onChange={(e) => setSelectedClipId(Number(e.target.value))}
+              className={`${selectCls} w-full`}
+            >
+              {approvedClips.map((c) => (
+                <option key={c.id} value={c.id}>
+                  #{c.id}: {c.title} ({c.duration_seconds.toFixed(0)}s)
+                </option>
+              ))}
+            </select>
           </div>
-        </div>
-      )}
+
+          <div>
+            <label className={labelCls}>Select Destination</label>
+            <select
+              value={selectedDestId}
+              onChange={(e) => setSelectedDestId(Number(e.target.value))}
+              className={`${selectCls} w-full`}
+            >
+              {destinations.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.account_name} ({d.platform.replace('_', ' ')})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-4 border-t border-line">
+            <button
+              type="button"
+              onClick={() => setShowPublishModal(false)}
+              className={btnGhost}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className={btnPrimary}
+            >
+              {isSubmitting ? 'Publishing...' : 'Publish Now'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

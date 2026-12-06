@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Sliders, Shield, CheckCircle2, AlertCircle, HardDrive, Key, Lock, Cpu, Zap, Power, ArrowRight, Users, UserPlus, Trash2 } from 'lucide-react';
+import { Sliders, Shield, CheckCircle2, Key, Cpu, Zap, Users, UserPlus, Trash2 } from 'lucide-react';
 import { HealthStatus, AiModelSettings, Streamer, UserProfile } from '../types';
 import { api } from '../api';
-import { PageHeader } from '../ui';
+import { PageHeader, SectionTitle, Badge, Toggle, cardCls, insetCls, inputCls, btnPrimary } from '../ui';
 
 interface SettingsViewProps {
   health: HealthStatus | null;
@@ -160,7 +160,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7">
       <PageHeader
         icon={Sliders}
         eyebrow="Configuration"
@@ -168,361 +168,331 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         subtitle="Control which AI model finds highlights, turn 9router on or off to save credits, and check provider health."
       />
 
-      {/* AI Engine & Credit Control Section */}
-      <div className="p-6 rounded-2xl bg-vice-card border border-vice-border space-y-5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-vice-dark flex items-center justify-center text-vice-cyan">
-              <Cpu className="w-5 h-5" />
+      {/* ── AI Engine & Credit Control ───────────────────────── */}
+      <section className="space-y-3">
+        <SectionTitle>
+          <span className="inline-flex items-center gap-2">
+            <Cpu className="h-3.5 w-3.5 text-tally" />
+            AI Highlight Engine Control
+          </span>
+        </SectionTitle>
+
+        <div className={`${cardCls} space-y-5 p-6`}>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="max-w-xl text-xs leading-relaxed text-dim">
+              Switch or pause models whenever you want to cut down on API usage and save credits.
+            </p>
+            <div className="flex items-center gap-3">
+              <span className={`text-xs font-semibold ${isRouterActive ? 'text-emerald-400' : 'text-amber-400'}`}>
+                {toggling
+                  ? 'Switching...'
+                  : isRouterActive
+                  ? '9router is ON (Click to turn off)'
+                  : '9router is OFF (Click to turn on)'}
+              </span>
+              <Toggle
+                checked={isRouterActive}
+                onChange={() => handleToggle()}
+                disabled={toggling}
+                label="9router AI engine"
+              />
             </div>
-            <div>
-              <h3 className="font-bold text-white text-sm">AI Highlight Engine Control</h3>
-              <p className="text-xs text-slate-400">
-                Switch or pause models whenever you want to cut down on API usage and save credits.
+          </div>
+
+          {/* Status Comparison Cards */}
+          <div className="grid grid-cols-1 gap-4 pt-1 md:grid-cols-2">
+            {/* 9router Card */}
+            <div
+              className={`space-y-3 rounded-xl border p-4 transition-colors ${
+                isRouterActive ? 'border-tally/40 bg-ink' : 'border-line bg-ink opacity-60'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-white">9router Gateway</span>
+                  <span className="rounded-md border border-line bg-ink px-2 py-0.5 font-mono text-[10px] text-dim">
+                    openai/gpt-6-luna
+                  </span>
+                </div>
+                {isRouterActive ? <Badge tone="ok">In use</Badge> : <Badge tone="neutral">Paused</Badge>}
+              </div>
+              <p className="text-xs leading-relaxed text-dim">
+                Finds viral clips, relationship drama, and funny moments using GPT-6 Luna. Turn this off when you want to avoid high credit charges.
               </p>
-            </div>
-          </div>
-
-          <button
-            onClick={handleToggle}
-            disabled={toggling}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all border ${
-              isRouterActive
-                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20'
-                : 'bg-amber-500/10 text-amber-400 border-amber-500/30 hover:bg-amber-500/20'
-            }`}
-          >
-            <Power className={`w-4 h-4 ${toggling ? 'animate-spin' : ''}`} />
-            {toggling
-              ? 'Switching...'
-              : isRouterActive
-              ? '9router is ON (Click to turn off)'
-              : '9router is OFF (Click to turn on)'}
-          </button>
-        </div>
-
-        {/* Status Comparison Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-          {/* 9router Card */}
-          <div
-            className={`p-4 rounded-xl border transition-all space-y-3 ${
-              isRouterActive
-                ? 'bg-vice-dark/80 border-vice-cyan/40 shadow-lg shadow-vice-cyan/5'
-                : 'bg-vice-dark/40 border-slate-800 opacity-60'
-            }`}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-white text-sm">9router Gateway</span>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-vice-dark border border-slate-700 text-slate-300">
-                  openai/gpt-6-luna
+              <div className="flex items-center justify-between border-t border-line pt-1 text-[11px] text-dim">
+                <span>Cost tier: Higher</span>
+                <span className={isRouterActive ? 'font-semibold text-emerald-400' : 'text-faint'}>
+                  {isRouterActive ? 'Active in clip detection' : '0 credits being used'}
                 </span>
               </div>
-              <span
-                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                  isRouterActive
-                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                    : 'bg-slate-800 text-slate-400 border-slate-700'
-                }`}
-              >
-                {isRouterActive ? 'IN USE' : 'PAUSED'}
-              </span>
             </div>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Finds viral clips, relationship drama, and funny moments using GPT-6 Luna. Turn this off when you want to avoid high credit charges.
-            </p>
-            <div className="text-[11px] text-slate-400 flex items-center justify-between pt-1 border-t border-vice-border/60">
-              <span>Cost tier: Higher</span>
-              <span className={isRouterActive ? 'text-emerald-400 font-semibold' : 'text-slate-500'}>
-                {isRouterActive ? 'Active in clip detection' : '0 credits being used'}
-              </span>
+
+            {/* Groq Card */}
+            <div
+              className={`space-y-3 rounded-xl border p-4 transition-colors ${
+                !isRouterActive ? 'border-tally/40 bg-ink' : 'border-line bg-ink'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-white">Groq GPT-OSS</span>
+                  <span className="rounded-md border border-line bg-ink px-2 py-0.5 font-mono text-[10px] text-dim">
+                    openai/gpt-oss-120b
+                  </span>
+                </div>
+                {!isRouterActive ? (
+                  <Badge tone="tally" dot="bg-tally animate-pulse-soft">Active primary</Badge>
+                ) : (
+                  <Badge tone="neutral">Fallback ready</Badge>
+                )}
+              </div>
+              <p className="text-xs leading-relaxed text-dim">
+                Ultra-fast model with strict highlight extraction. When 9router is paused, Groq immediately handles 100% of highlight detection.
+              </p>
+              <div className="flex items-center justify-between border-t border-line pt-1 text-[11px] text-dim">
+                <span>Cost tier: Low cost</span>
+                <span className="font-semibold text-emerald-400">Always available</span>
+              </div>
             </div>
           </div>
 
-          {/* Groq Card */}
-          <div
-            className={`p-4 rounded-xl border transition-all space-y-3 ${
-              !isRouterActive
-                ? 'bg-vice-dark/80 border-vice-pink/40 shadow-lg shadow-vice-pink/5'
-                : 'bg-vice-dark/80 border-vice-border'
-            }`}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-white text-sm">Groq GPT-OSS</span>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-vice-dark border border-slate-700 text-slate-300">
-                  openai/gpt-oss-120b
-                </span>
-              </div>
-              <span
-                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                  !isRouterActive
-                    ? 'bg-vice-pink/15 text-vice-pink border-vice-pink/30 animate-pulse'
-                    : 'bg-slate-800 text-slate-400 border-slate-700'
-                }`}
-              >
-                {!isRouterActive ? 'ACTIVE PRIMARY' : 'FALLBACK READY'}
-              </span>
-            </div>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Ultra-fast model with strict highlight extraction. When 9router is paused, Groq immediately handles 100% of highlight detection.
+          {/* Helpful Explanation Note */}
+          <div className="flex items-start gap-3 rounded-xl border border-line bg-ink p-3.5 text-xs">
+            <Zap className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <p className="leading-relaxed text-dim">
+              <strong className="text-white">Credit-Saving Mode: </strong>
+              Whenever you turn off 9router, the worker completely stops calling 9router. No extra setup is needed — Groq takes over right away to score transcripts and generate clips without spending your 9router balance.
             </p>
-            <div className="text-[11px] text-slate-400 flex items-center justify-between pt-1 border-t border-vice-border/60">
-              <span>Cost tier: Low cost</span>
-              <span className="text-emerald-400 font-semibold">Always available</span>
-            </div>
           </div>
         </div>
+      </section>
 
-        {/* Helpful Explanation Note */}
-        <div className="p-3.5 rounded-xl bg-vice-dark border border-vice-border flex items-start gap-3 text-xs">
-          <Zap className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-          <p className="text-slate-300 leading-relaxed">
-            <strong className="text-white">Credit-Saving Mode: </strong>
-            Whenever you turn off 9router, the worker completely stops calling 9router. No extra setup is needed — Groq takes over right away to score transcripts and generate clips without spending your 9router balance.
+      {/* ── Connected services ───────────────────────────────── */}
+      <section className="space-y-3">
+        <SectionTitle>
+          <span className="inline-flex items-center gap-2">
+            <Key className="h-3.5 w-3.5 text-tally" />
+            Connected Services & API Status
+          </span>
+        </SectionTitle>
+
+        <div className={`${cardCls} space-y-4 p-6`}>
+          <p className="text-xs leading-relaxed text-dim">
+            All cloud connections and services powering the background pipeline.
           </p>
-        </div>
-      </div>
 
-      {/* Cloud Blockers / Live Status Section */}
-      <div className="p-6 rounded-2xl bg-vice-card border border-vice-border space-y-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-vice-dark flex items-center justify-center text-vice-pink">
-            <Key className="w-5 h-5" />
-          </div>
-          <div>
-            <h3 className="font-bold text-white text-sm">Connected Services & API Status</h3>
-            <p className="text-xs text-slate-400">
-              All cloud connections and services powering the background pipeline.
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
-          {providers.map((p, idx) => (
-            <div key={idx} className="p-3.5 rounded-xl bg-vice-dark border border-vice-border space-y-1 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-white">{p.name}</span>
-                <span
-                  className={`text-[10px] font-semibold px-2 py-0.5 rounded border ${
-                    p.isActive
-                      ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
-                      : 'text-amber-400 bg-amber-500/10 border-amber-500/20'
-                  }`}
-                >
-                  {p.status}
-                </span>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {providers.map((p, idx) => (
+              <div key={idx} className="space-y-1 rounded-xl border border-line bg-ink p-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-white">{p.name}</span>
+                  <Badge tone={p.isActive ? 'ok' : 'warn'}>{p.status}</Badge>
+                </div>
+                <p className="text-[11px] text-dim">{p.description}</p>
+                <p className="pt-1 font-mono text-[10px] text-faint">Env: {p.envVar}</p>
               </div>
-              <p className="text-slate-400 text-[11px]">{p.description}</p>
-              <p className="text-[10px] font-mono text-slate-500 pt-1">Env: {p.envVar}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Safety Policy & Guardrails */}
-      <div className="p-6 rounded-2xl bg-vice-card border border-vice-border space-y-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-vice-dark flex items-center justify-center text-emerald-400">
-            <Shield className="w-5 h-5" />
-          </div>
-          <div>
-            <h3 className="font-bold text-white text-sm">Rules & Content Safety</h3>
-            <p className="text-xs text-slate-400">
-              Protections built into the system to keep clips clean and costs controlled.
-            </p>
+            ))}
           </div>
         </div>
+      </section>
 
-        <div className="space-y-3 text-xs text-slate-300">
-          <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-bold text-white">Review Before Posting: </span>
-              Clips must be approved by you in the dashboard before posting. Auto-posting is turned off by default.
+      {/* ── Rules & Content Safety ───────────────────────────── */}
+      <section className="space-y-3">
+        <SectionTitle>
+          <span className="inline-flex items-center gap-2">
+            <Shield className="h-3.5 w-3.5 text-emerald-400" />
+            Rules & Content Safety
+          </span>
+        </SectionTitle>
+
+        <div className={`${cardCls} space-y-4 p-6`}>
+          <p className="text-xs leading-relaxed text-dim">
+            Protections built into the system to keep clips clean and costs controlled.
+          </p>
+
+          <div className="space-y-3 text-xs text-dim">
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+              <div>
+                <span className="font-bold text-white">Review Before Posting: </span>
+                Clips must be approved by you in the dashboard before posting. Auto-posting is turned off by default.
+              </div>
             </div>
-          </div>
 
-          <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-bold text-white">Streamer Permission Check: </span>
-              Clips cannot be approved or published unless the streamer is marked as Granted in the dashboard.
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+              <div>
+                <span className="font-bold text-white">Streamer Permission Check: </span>
+                Clips cannot be approved or published unless the streamer is marked as Granted in the dashboard.
+              </div>
             </div>
-          </div>
 
-          <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-bold text-white">24-Hour Storage Cleanup: </span>
-              Raw footage, audio, and old media files are cleared after 24 hours to keep disk usage low and avoid extra fees.
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+              <div>
+                <span className="font-bold text-white">24-Hour Storage Cleanup: </span>
+                Raw footage, audio, and old media files are cleared after 24 hours to keep disk usage low and avoid extra fees.
+              </div>
             </div>
-          </div>
 
-          <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-bold text-white">Runs 100% in the Cloud: </span>
-              All recording, transcribing, AI scoring, video editing, and social posting run in Docker containers on the cloud server. Your computer never has to do the heavy lifting.
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+              <div>
+                <span className="font-bold text-white">Runs 100% in the Cloud: </span>
+                All recording, transcribing, AI scoring, video editing, and social posting run in Docker containers on the cloud server. Your computer never has to do the heavy lifting.
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* Team & Clipper Access */}
-      <div className="p-6 rounded-2xl bg-vice-card border border-vice-border space-y-5">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-vice-dark flex items-center justify-center text-vice-pink">
-            <Users className="w-5 h-5" />
-          </div>
-          <div>
-            <h3 className="font-bold text-white text-sm">Team & Clipper Access</h3>
-            <p className="text-xs text-slate-400">
-              Create login accounts for other clippers and choose exactly which streamer(s) they can view and download clips for.
-            </p>
-          </div>
-        </div>
+      {/* ── Team & Clipper Access ────────────────────────────── */}
+      <section className="space-y-3">
+        <SectionTitle>
+          <span className="inline-flex items-center gap-2">
+            <Users className="h-3.5 w-3.5 text-tally" />
+            Team & Clipper Access
+          </span>
+        </SectionTitle>
 
-        <form onSubmit={handleCreateClipper} className="p-4 rounded-xl bg-vice-dark border border-vice-border space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <input
-              type="text"
-              required
-              minLength={3}
-              value={newUsername}
-              onChange={(e) => setNewUsername(e.target.value)}
-              placeholder="Clipper username (e.g. john)"
-              className="px-3 py-2 rounded-xl bg-vice-card border border-vice-border text-xs text-white placeholder-slate-500 focus:outline-none focus:border-vice-pink"
-            />
-            <input
-              type="email"
-              required
-              value={newEmail}
-              onChange={(e) => setNewEmail(e.target.value)}
-              placeholder="Email (e.g. john@example.com)"
-              className="px-3 py-2 rounded-xl bg-vice-card border border-vice-border text-xs text-white placeholder-slate-500 focus:outline-none focus:border-vice-pink"
-            />
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Password (min 6 chars)"
-              className="px-3 py-2 rounded-xl bg-vice-card border border-vice-border text-xs text-white placeholder-slate-500 focus:outline-none focus:border-vice-pink"
-            />
-          </div>
+        <div className={`${cardCls} space-y-5 p-6`}>
+          <p className="text-xs leading-relaxed text-dim">
+            Create login accounts for other clippers and choose exactly which streamer(s) they can view and download clips for.
+          </p>
 
-          <div className="space-y-2">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Allow access to these streamers:
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {streamers.map((s) => {
-                const checked = newStreamerIds.includes(s.id);
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => toggleNewStreamer(s.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-                      checked
-                        ? 'bg-vice-pink/20 border-vice-pink text-white'
-                        : 'bg-vice-card border-vice-border text-slate-400 hover:text-white'
-                    }`}
+          <form onSubmit={handleCreateClipper} className={`${insetCls} space-y-4 p-4`}>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <input
+                type="text"
+                required
+                minLength={3}
+                value={newUsername}
+                onChange={(e) => setNewUsername(e.target.value)}
+                placeholder="Clipper username (e.g. john)"
+                className={inputCls}
+              />
+              <input
+                type="email"
+                required
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                placeholder="Email (e.g. john@example.com)"
+                className={inputCls}
+              />
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Password (min 6 chars)"
+                className={inputCls}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-faint">
+                Allow access to these streamers:
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {streamers.map((s) => {
+                  const checked = newStreamerIds.includes(s.id);
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => toggleNewStreamer(s.id)}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        checked
+                          ? 'border-tally bg-tally/20 text-white'
+                          : 'border-line bg-panel2 text-dim hover:text-white'
+                      }`}
+                    >
+                      {s.display_name} ({s.platform})
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={creatingUser}
+              className={btnPrimary}
+            >
+              <UserPlus className="h-4 w-4" />
+              {creatingUser ? 'Creating...' : 'Create Clipper Account'}
+            </button>
+          </form>
+
+          <div className="space-y-3">
+            {users.filter((u) => !u.is_admin).length === 0 ? (
+              <p className="text-xs text-faint">No clipper accounts added yet.</p>
+            ) : (
+              users
+                .filter((u) => !u.is_admin)
+                .map((u) => (
+                  <div
+                    key={u.id}
+                    className="flex flex-col gap-3 rounded-xl border border-line bg-ink p-4"
                   >
-                    {s.display_name} ({s.platform})
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={creatingUser}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-vice-pink to-vice-orange text-white text-xs font-bold hover:opacity-95 disabled:opacity-50"
-          >
-            <UserPlus className="w-4 h-4" />
-            {creatingUser ? 'Creating...' : 'Create Clipper Account'}
-          </button>
-        </form>
-
-        <div className="space-y-3">
-          {users.filter((u) => !u.is_admin).length === 0 ? (
-            <p className="text-xs text-slate-500">No clipper accounts added yet.</p>
-          ) : (
-            users
-              .filter((u) => !u.is_admin)
-              .map((u) => (
-                <div
-                  key={u.id}
-                  className="p-4 rounded-xl bg-vice-dark border border-vice-border flex flex-col gap-3"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-white text-sm">{u.username}</span>
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                            u.is_active
-                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
-                              : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                          }`}
-                        >
-                          {u.is_active ? 'Active' : 'Paused'}
-                        </span>
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold text-white">{u.username}</span>
+                          {u.is_active ? <Badge tone="ok">Active</Badge> : <Badge tone="danger">Paused</Badge>}
+                        </div>
+                        <p className="text-xs text-dim">{u.email}</p>
                       </div>
-                      <p className="text-xs text-slate-400">{u.email}</p>
-                    </div>
 
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={savingUserId === u.id}
-                        onClick={() => handleToggleUserActive(u)}
-                        className="px-2.5 py-1.5 rounded-lg bg-vice-card border border-vice-border text-[11px] font-semibold text-slate-300 hover:text-white"
-                      >
-                        {u.is_active ? 'Pause' : 'Activate'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteUser(u)}
-                        className="p-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 hover:bg-rose-500/20"
-                        title="Remove clipper"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] text-slate-500 mr-1">Assigned streamers:</span>
-                    {streamers.map((s) => {
-                      const hasAccess = u.streamer_ids.includes(s.id);
-                      return (
+                      <div className="flex items-center gap-2">
                         <button
-                          key={s.id}
                           type="button"
                           disabled={savingUserId === u.id}
-                          onClick={() => handleToggleUserStreamer(u, s.id)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all ${
-                            hasAccess
-                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                              : 'bg-vice-card border-vice-border text-slate-500 hover:text-slate-300'
-                          }`}
+                          onClick={() => handleToggleUserActive(u)}
+                          className="inline-flex items-center justify-center rounded-lg border border-line bg-panel2 px-2.5 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:border-lineS hover:text-white disabled:opacity-40"
                         >
-                          {hasAccess ? '✓ ' : '+ '}
-                          {s.display_name}
+                          {u.is_active ? 'Pause' : 'Activate'}
                         </button>
-                      );
-                    })}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteUser(u)}
+                          className="inline-flex items-center justify-center rounded-lg border border-rose-500/25 bg-rose-500/10 p-1.5 text-rose-300 transition-colors hover:bg-rose-500/20"
+                          title="Remove clipper"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="mr-1 text-[11px] text-faint">Assigned streamers:</span>
+                      {streamers.map((s) => {
+                        const hasAccess = u.streamer_ids.includes(s.id);
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            disabled={savingUserId === u.id}
+                            onClick={() => handleToggleUserStreamer(u, s.id)}
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-40 ${
+                              hasAccess
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                : 'border-line bg-panel2 text-faint hover:text-dim'
+                            }`}
+                          >
+                            {hasAccess ? '✓ ' : '+ '}
+                            {s.display_name}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))
-          )}
+                ))
+            )}
+          </div>
         </div>
-      </div>
+      </section>
     </div>
   );
 };

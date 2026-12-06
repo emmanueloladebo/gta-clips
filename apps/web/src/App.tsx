@@ -81,11 +81,22 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    if (isAuthenticated) {
-      fetchData();
-      const interval = setInterval(fetchData, 10000); // 10s auto refresh
-      return () => clearInterval(interval);
-    }
+    if (!isAuthenticated) return;
+    fetchData();
+    const tick = () => {
+      // Skip background refreshes while the tab is hidden so we do not keep
+      // polling (and potentially re-fetching media) when nobody is looking.
+      if (document.visibilityState === 'visible') fetchData();
+    };
+    const interval = setInterval(tick, 10000); // 10s auto refresh
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') fetchData();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [isAuthenticated]);
 
   const handleLogin = async (user: string, pass: string) => {
@@ -204,105 +215,111 @@ export const App: React.FC = () => {
   const isAdmin = currentUser ? currentUser.is_admin : true;
 
   return (
-    <div className="min-h-screen bg-vice-dark text-slate-100 flex flex-col">
+    <div className="relative flex min-h-screen bg-ink text-slate-100">
       {!isAuthenticated && <LoginModal onLogin={handleLogin} />}
 
-      <Header
+      <Sidebar
+        currentTab={currentTab}
+        onTabChange={setCurrentTab}
+        pendingClipsCount={pendingClipsCount}
+        liveStreamersCount={liveStreamersCount}
+        totalClipsCount={clips.length}
+        isAdmin={isAdmin}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
         storage={storage}
-        health={health}
+        user={currentUser}
         onLogout={handleLogout}
-        mobileMenuOpen={mobileMenuOpen}
-        onToggleMobileMenu={() => setMobileMenuOpen((v) => !v)}
       />
 
-      <div className="flex-1 flex overflow-hidden">
-        <Sidebar
-          currentTab={currentTab}
-          onTabChange={setCurrentTab}
-          pendingClipsCount={pendingClipsCount}
-          liveStreamersCount={liveStreamersCount}
-          totalClipsCount={clips.length}
-          isAdmin={isAdmin}
-          mobileOpen={mobileMenuOpen}
-          onCloseMobile={() => setMobileMenuOpen(false)}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Header
+          storage={storage}
+          health={health}
+          onLogout={handleLogout}
+          mobileMenuOpen={mobileMenuOpen}
+          onToggleMobileMenu={() => setMobileMenuOpen((v) => !v)}
+          liveCount={liveStreamersCount}
         />
 
-        <main className="flex-1 overflow-y-auto p-3 sm:p-6 lg:p-8 pb-20 lg:pb-8 max-w-7xl mx-auto w-full">
-          {currentTab === 'overview' && (
-            <OverviewView
-              metrics={metrics}
-              costReport={costReport}
-              storage={storage}
-              streamers={streamers}
-              clips={clips}
-              candidates={candidates}
-              onSelectTab={setCurrentTab}
-            />
-          )}
+        <main className="flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-10 lg:pb-12 lg:pt-9">
+          <div className="mx-auto w-full max-w-[1440px] animate-fade-up" key={currentTab}>
+            {currentTab === 'overview' && (
+              <OverviewView
+                metrics={metrics}
+                costReport={costReport}
+                storage={storage}
+                streamers={streamers}
+                clips={clips}
+                candidates={candidates}
+                onSelectTab={setCurrentTab}
+              />
+            )}
 
-          {currentTab === 'streamers' && (
-            <StreamersView
-              streamers={streamers}
-              onAddStreamer={handleAddStreamer}
-              onCheckLive={handleCheckLive}
-              onToggleRecording={handleToggleStreamerRecording}
-              onInstantCapture={handleInstantCapture}
-              onDeleteStreamer={handleDeleteStreamer}
-              onUpdatePermission={handleUpdatePermission}
-              onUpdateStreamer={handleUpdateStreamer}
-            />
-          )}
+            {currentTab === 'streamers' && (
+              <StreamersView
+                streamers={streamers}
+                onAddStreamer={handleAddStreamer}
+                onCheckLive={handleCheckLive}
+                onToggleRecording={handleToggleStreamerRecording}
+                onInstantCapture={handleInstantCapture}
+                onDeleteStreamer={handleDeleteStreamer}
+                onUpdatePermission={handleUpdatePermission}
+                onUpdateStreamer={handleUpdateStreamer}
+              />
+            )}
 
-          {currentTab === 'collections' && (
-            <CollectionsView
-              streamers={streamers}
-              clips={clips}
-              onOpenInReview={(clipId) => {
-                setReviewClipId(clipId);
-                setCurrentTab('review');
-              }}
-            />
-          )}
+            {currentTab === 'collections' && (
+              <CollectionsView
+                streamers={streamers}
+                clips={clips}
+                onOpenInReview={(clipId) => {
+                  setReviewClipId(clipId);
+                  setCurrentTab('review');
+                }}
+              />
+            )}
 
-          {currentTab === 'review' && (
-            <ReviewView
-              clips={clips}
-              initialClipId={reviewClipId}
-              isAdmin={isAdmin}
-              onReviewClip={handleReviewClip}
-              onReRenderClip={handleReRenderClip}
-              onBulkReRenderClips={handleBulkReRenderClips}
-              onDeleteClips={handleDeleteClips}
-            />
-          )}
+            {currentTab === 'review' && (
+              <ReviewView
+                clips={clips}
+                initialClipId={reviewClipId}
+                isAdmin={isAdmin}
+                onReviewClip={handleReviewClip}
+                onReRenderClip={handleReRenderClip}
+                onBulkReRenderClips={handleBulkReRenderClips}
+                onDeleteClips={handleDeleteClips}
+              />
+            )}
 
-          {isAdmin && currentTab === 'publishing' && (
-            <PublishingView
-              destinations={destinations}
-              jobs={jobs}
-              clips={clips}
-              autoPostEnabled={autoPostEnabled}
-              onAddDestination={handleAddDestination}
-              onDeleteDestination={handleDeleteDestination}
-              onSyncZernio={handleSyncZernio}
-              onPublishClip={handlePublishClip}
-              onRetryJob={handleRetryJob}
-            />
-          )}
+            {isAdmin && currentTab === 'publishing' && (
+              <PublishingView
+                destinations={destinations}
+                jobs={jobs}
+                clips={clips}
+                autoPostEnabled={autoPostEnabled}
+                onAddDestination={handleAddDestination}
+                onDeleteDestination={handleDeleteDestination}
+                onSyncZernio={handleSyncZernio}
+                onPublishClip={handlePublishClip}
+                onRetryJob={handleRetryJob}
+              />
+            )}
 
-          {isAdmin && currentTab === 'storage' && (
-            <StorageView storage={storage} onTriggerCleanup={handleTriggerCleanup} />
-          )}
+            {isAdmin && currentTab === 'storage' && (
+              <StorageView storage={storage} onTriggerCleanup={handleTriggerCleanup} />
+            )}
 
-          {isAdmin && currentTab === 'settings' && (
-            <SettingsView
-              health={health}
-              aiSettings={aiSettings}
-              streamers={streamers}
-              onToggleRouter={handleToggleRouter}
-              onUpdateAiSettings={handleUpdateAiSettings}
-            />
-          )}
+            {isAdmin && currentTab === 'settings' && (
+              <SettingsView
+                health={health}
+                aiSettings={aiSettings}
+                streamers={streamers}
+                onToggleRouter={handleToggleRouter}
+                onUpdateAiSettings={handleUpdateAiSettings}
+              />
+            )}
+          </div>
         </main>
       </div>
     </div>

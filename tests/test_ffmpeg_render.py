@@ -14,6 +14,9 @@ from workers.render_worker import (
     FFmpegRenderWorker,
     TWITCH_FACE_PANEL_H,
     TWITCH_GAME_PANEL_H,
+    HEADLINE_BAND_H,
+    HEADLINE_PLATE_ALPHA,
+    HEADLINE_PLATE_COLOR,
 )
 
 
@@ -47,6 +50,16 @@ def test_twitch_desktop_filter_construction():
     # Bands must exactly fill the 1920px canvas (380 headline backdrop + face + game).
     assert 380 + TWITCH_FACE_PANEL_H + TWITCH_GAME_PANEL_H == 1920
     assert "[final_v]" in layout
+
+
+def test_headline_plate_is_opaque():
+    """The headline band must be fully opaque so re-burning erases the old card."""
+    assert HEADLINE_PLATE_ALPHA == 1.0
+    worker = FFmpegRenderWorker()
+    tail = worker._headline_tail("composed", badge_y=100)
+    assert f"color={HEADLINE_PLATE_COLOR}@1.0" in tail
+    assert f"h={HEADLINE_BAND_H}" in tail
+    assert "[final_v]" in tail
 
 
 @pytest.mark.asyncio

@@ -1,38 +1,97 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 
 type IconType = React.ComponentType<{ className?: string }>;
 
-/** Shared surface style so every panel across the app is identical. */
-export const cardCls = 'rounded-2xl bg-vice-card border border-vice-border';
+/* ─────────────────────────────────────────────────────────────
+   Surfaces
+   ───────────────────────────────────────────────────────────── */
 
-/** Text / number / search input. */
+/** Standard raised panel used for every card / section. */
+export const cardCls = 'rounded-2xl bg-panel border border-line shadow-card';
+/** Same panel but clickable — adds a hover edge. */
+export const cardHoverCls = 'transition-colors hover:border-lineS';
+/** Recessed inner surface (nesting inside a card). */
+export const insetCls = 'rounded-xl bg-ink border border-line';
+
+/* ─────────────────────────────────────────────────────────────
+   Form controls
+   ───────────────────────────────────────────────────────────── */
+
+const focusRing = 'focus:outline-none focus:border-tally/60 focus:ring-4 focus:ring-tally/10';
+
 export const inputCls =
-  'px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-xs text-white placeholder-slate-500 focus:outline-none focus:border-vice-pink transition-colors';
+  `w-full px-3.5 py-2.5 rounded-xl bg-ink border border-line text-sm text-white placeholder-faint transition-all ${focusRing}`;
 
-/** Native select. */
 export const selectCls =
-  'px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-xs text-slate-200 focus:outline-none focus:border-vice-pink transition-colors';
+  `px-3.5 py-2.5 rounded-xl bg-ink border border-line text-sm text-white transition-all cursor-pointer ${focusRing}`;
 
-/** Filled gradient call-to-action. */
+export const textareaCls =
+  `w-full px-3.5 py-2.5 rounded-xl bg-ink border border-line text-sm text-white placeholder-faint leading-relaxed resize-none transition-all ${focusRing}`;
+
+export const labelCls = 'block text-xs font-semibold text-dim mb-1.5';
+
+/* ─────────────────────────────────────────────────────────────
+   Buttons
+   ───────────────────────────────────────────────────────────── */
+
 export const btnPrimary =
-  'inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-vice-pink to-vice-orange hover:opacity-95 text-white text-xs font-bold shadow-lg shadow-vice-pink/20 disabled:opacity-50 transition-all';
+  'inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-tally text-white text-sm font-semibold shadow-glow hover:brightness-[1.08] active:brightness-95 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed transition-all';
 
-/** Quiet secondary button. */
 export const btnGhost =
-  'inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-vice-dark border border-vice-border hover:bg-vice-hover text-slate-300 hover:text-white text-xs font-semibold disabled:opacity-50 transition-colors';
+  'inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-panel2 border border-line text-sm font-semibold text-dim hover:text-white hover:border-lineS hover:bg-raise disabled:opacity-40 disabled:cursor-not-allowed transition-colors';
+
+export const btnQuiet =
+  'inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-dim hover:text-white hover:bg-raise transition-colors';
+
+export const btnDanger =
+  'inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm font-semibold text-rose-300 hover:bg-rose-500/20 disabled:opacity-40 transition-colors';
+
+export const iconBtnCls =
+  'inline-flex items-center justify-center h-8 w-8 rounded-lg text-dim hover:text-white hover:bg-raise transition-colors';
+
+/* ─────────────────────────────────────────────────────────────
+   Badge
+   ───────────────────────────────────────────────────────────── */
+
+export type Tone = 'neutral' | 'tally' | 'ok' | 'warn' | 'info' | 'danger';
+
+const TONES: Record<Tone, string> = {
+  neutral: 'bg-white/[0.06] text-dim border-line',
+  tally: 'bg-tally/15 text-[#FF8A73] border-tally/30',
+  ok: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25',
+  warn: 'bg-amber-500/10 text-amber-300 border-amber-500/25',
+  info: 'bg-sky-500/10 text-sky-300 border-sky-500/25',
+  danger: 'bg-rose-500/10 text-rose-300 border-rose-500/25',
+};
+
+export const Badge: React.FC<{
+  tone?: Tone;
+  children: React.ReactNode;
+  className?: string;
+  dot?: string;
+}> = ({ tone = 'neutral', children, className = '', dot }) => (
+  <span
+    className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${TONES[tone]} ${className}`}
+  >
+    {dot && <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />}
+    {children}
+  </span>
+);
+
+/* ─────────────────────────────────────────────────────────────
+   Page header
+   ───────────────────────────────────────────────────────────── */
 
 interface PageHeaderProps {
   icon: IconType;
   eyebrow: string;
   title: React.ReactNode;
   subtitle?: React.ReactNode;
-  /** Optional leading control (e.g. a back button) shown before the title block. */
   leading?: React.ReactNode;
-  /** Right-aligned actions (buttons, filters). */
   actions?: React.ReactNode;
 }
 
-/** Consistent page heading used at the top of every view. */
+/** Consistent page heading at the top of every view. */
 export const PageHeader: React.FC<PageHeaderProps> = ({
   icon: Icon,
   eyebrow,
@@ -41,18 +100,210 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   leading,
   actions,
 }) => (
-  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+  <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
     <div className={`flex min-w-0 ${leading ? 'items-center gap-3' : 'items-start'}`}>
       {leading}
       <div className="min-w-0">
-        <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.2em] text-vice-cyan">
-          <Icon className="w-3.5 h-3.5" />
+        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.22em] text-tally">
+          <Icon className="h-3.5 w-3.5" />
           {eyebrow}
         </div>
-        <h1 className="mt-0.5 text-2xl font-black text-white tracking-tight">{title}</h1>
-        {subtitle && <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>}
+        <h1 className="mt-1.5 font-display text-[26px] font-bold leading-tight tracking-tight text-white sm:text-[30px]">
+          {title}
+        </h1>
+        {subtitle && <p className="mt-1 max-w-2xl text-sm text-dim">{subtitle}</p>}
       </div>
     </div>
     {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+  </header>
+);
+
+/** Small labelled divider used inside dense panels. */
+export const SectionTitle: React.FC<{ children: React.ReactNode; right?: React.ReactNode }> = ({
+  children,
+  right,
+}) => (
+  <div className="flex items-center gap-3">
+    <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-faint">{children}</span>
+    <div className="h-px flex-1 bg-line" />
+    {right}
+  </div>
+);
+
+/* ─────────────────────────────────────────────────────────────
+   Stat card
+   ───────────────────────────────────────────────────────────── */
+
+export const StatCard: React.FC<{
+  label: string;
+  value: React.ReactNode;
+  hint?: React.ReactNode;
+  icon: IconType;
+  tone?: Tone;
+  onClick?: () => void;
+}> = ({ label, value, hint, icon: Icon, tone = 'neutral', onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className={`group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-line bg-panel p-5 text-left transition-colors hover:border-lineS ${
+      onClick ? 'cursor-pointer' : 'cursor-default'
+    }`}
+  >
+    <div className="flex items-start justify-between">
+      <span className="text-xs font-medium text-dim">{label}</span>
+      <span
+        className={`flex h-8 w-8 items-center justify-center rounded-lg border ${TONES[tone]}`}
+      >
+        <Icon className="h-4 w-4" />
+      </span>
+    </div>
+    <div className="mt-4 font-display text-[26px] font-bold leading-none tracking-tight text-white">
+      {value}
+    </div>
+    {hint && <div className="mt-2 text-xs text-faint">{hint}</div>}
+  </button>
+);
+
+/* ─────────────────────────────────────────────────────────────
+   Segmented control
+   ───────────────────────────────────────────────────────────── */
+
+export const Segmented = <T extends string>({
+  options,
+  value,
+  onChange,
+  className = '',
+}: {
+  options: { key: T; label: React.ReactNode }[];
+  value: T;
+  onChange: (key: T) => void;
+  className?: string;
+}) => (
+  <div className={`inline-flex items-center gap-1 rounded-xl border border-line bg-ink p-1 ${className}`}>
+    {options.map((opt) => (
+      <button
+        key={opt.key}
+        type="button"
+        onClick={() => onChange(opt.key)}
+        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+          value === opt.key ? 'bg-raise text-white' : 'text-dim hover:text-white'
+        }`}
+      >
+        {opt.label}
+      </button>
+    ))}
+  </div>
+);
+
+/* ─────────────────────────────────────────────────────────────
+   Empty state
+   ───────────────────────────────────────────────────────────── */
+
+export const EmptyState: React.FC<{
+  icon: IconType;
+  title: string;
+  children?: React.ReactNode;
+  action?: React.ReactNode;
+}> = ({ icon: Icon, title, children, action }) => (
+  <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-line bg-panel px-6 py-16 text-center">
+    <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-line bg-ink text-faint">
+      <Icon className="h-6 w-6" />
+    </div>
+    <h3 className="font-display text-base font-semibold text-white">{title}</h3>
+    {children && <p className="max-w-sm text-xs leading-relaxed text-dim">{children}</p>}
+    {action && <div className="mt-1">{action}</div>}
+  </div>
+);
+
+/* ─────────────────────────────────────────────────────────────
+   Modal
+   ───────────────────────────────────────────────────────────── */
+
+export const Modal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  title: React.ReactNode;
+  description?: React.ReactNode;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+  width?: string;
+}> = ({ open, onClose, title, description, children, footer, width = 'max-w-lg' }) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-md sm:items-center sm:p-4">
+      <div
+        className="absolute inset-0"
+        onClick={onClose}
+        aria-hidden
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        className={`relative z-10 w-full ${width} animate-fade-up rounded-t-3xl border border-line bg-panel shadow-pop sm:rounded-3xl`}
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-5">
+          <div className="min-w-0">
+            <h2 className="font-display text-base font-semibold text-white">{title}</h2>
+            {description && <p className="mt-1 text-xs leading-relaxed text-dim">{description}</p>}
+          </div>
+          <button type="button" onClick={onClose} className={iconBtnCls} aria-label="Close">
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M18 6 6 18M6 6l12 12" strokeLinecap="round" />
+            </svg>
+          </button>
+        </div>
+        <div className="max-h-[70vh] overflow-y-auto px-6 py-5">{children}</div>
+        {footer && <div className="flex items-center justify-end gap-2 border-t border-line px-6 py-4">{footer}</div>}
+      </div>
+    </div>
+  );
+};
+
+/* ─────────────────────────────────────────────────────────────
+   Toggle
+   ───────────────────────────────────────────────────────────── */
+
+export const Toggle: React.FC<{
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  disabled?: boolean;
+  label?: string;
+}> = ({ checked, onChange, disabled, label }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={label}
+    disabled={disabled}
+    onClick={() => onChange(!checked)}
+    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors disabled:opacity-40 ${
+      checked ? 'border-tally/40 bg-tally/80' : 'border-line bg-raise'
+    }`}
+  >
+    <span
+      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+        checked ? 'translate-x-[22px]' : 'translate-x-[3px]'
+      }`}
+    />
+  </button>
+);
+
+/* ─────────────────────────────────────────────────────────────
+   Skeleton
+   ───────────────────────────────────────────────────────────── */
+
+export const Skeleton: React.FC<{ className?: string }> = ({ className = '' }) => (
+  <div className={`relative overflow-hidden rounded-xl bg-raise ${className}`}>
+    <div className="absolute inset-0 -translate-x-full animate-shimmer bg-gradient-to-r from-transparent via-white/5 to-transparent" />
   </div>
 );

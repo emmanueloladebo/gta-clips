@@ -7,15 +7,14 @@ import {
   Search,
   Clock,
   Film,
-  ExternalLink,
-  CheckCircle2,
   ChevronRight,
   Sparkles,
 } from 'lucide-react';
 import { Clip, Streamer, clipLayoutLabel } from '../types';
 import { api } from '../api';
 import { scoreTone, ScoreFilterKey, SCORE_FILTERS, matchesScoreFilter } from '../score';
-import { PageHeader, inputCls, selectCls } from '../ui';
+import { PageHeader, Badge, inputCls, selectCls, cardCls } from '../ui';
+import type { Tone } from '../ui';
 
 interface CollectionsViewProps {
   streamers: Streamer[];
@@ -23,11 +22,11 @@ interface CollectionsViewProps {
   onOpenInReview: (clipId: number) => void;
 }
 
-const STATUS_BADGE: Record<string, string> = {
-  pending_review: 'bg-amber-500/10 text-amber-300 border-amber-500/30',
-  approved: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30',
-  published: 'bg-sky-500/10 text-sky-300 border-sky-500/30',
-  rejected: 'bg-rose-500/10 text-rose-300 border-rose-500/30',
+const STATUS_TONE: Record<string, Tone> = {
+  pending_review: 'warn',
+  approved: 'ok',
+  published: 'info',
+  rejected: 'danger',
 };
 
 export const CollectionsView: React.FC<CollectionsViewProps> = ({
@@ -110,18 +109,10 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
   if (activeCollection) {
     return (
       <div className="space-y-6">
-        {/* Header */}
         <PageHeader
           icon={FolderOpen}
           eyebrow="Collection"
-          title={
-            <span className="inline-flex items-center gap-2">
-              {activeCollection.displayName}
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-vice-cyan/10 text-vice-cyan border border-vice-cyan/30">
-                {activeCollection.platform}
-              </span>
-            </span>
-          }
+          title={activeCollection.displayName}
           subtitle={`${activeCollection.clips.length} total clip${activeCollection.clips.length === 1 ? '' : 's'} in this collection`}
           leading={
             collections.length > 1 ? (
@@ -134,23 +125,24 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                   setStatusFilter('all');
                   setScoreFilter('all');
                 }}
-                className="p-2 rounded-xl bg-vice-dark border border-vice-border text-slate-300 hover:text-white hover:border-slate-600 transition-colors shrink-0"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-line bg-panel2 text-dim transition-colors hover:text-white"
                 title="Back to all streamers"
               >
-                <ArrowLeft className="w-4 h-4" />
+                <ArrowLeft className="h-4 w-4" />
               </button>
             ) : undefined
           }
           actions={
             <>
+              <Badge tone="tally" className="capitalize">{activeCollection.platform}</Badge>
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search clip headlines..."
-                  className={`${inputCls} pl-8`}
+                  placeholder="Search clip headlines…"
+                  className={`${inputCls} w-52 pl-8`}
                 />
               </div>
               <select
@@ -174,111 +166,96 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                   <option key={s.key} value={s.key}>{s.label}</option>
                 ))}
               </select>
-              <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
-                {filteredClips.length} shown
-              </span>
             </>
           }
         />
 
-        {/* Clips Grid */}
         {filteredClips.length === 0 ? (
-          <div className="p-12 rounded-2xl bg-vice-card border border-vice-border text-center text-slate-400 text-sm">
+          <div className={`${cardCls} px-6 py-16 text-center text-sm text-dim`}>
             No clips match your filter for {activeCollection.displayName}.
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
             {filteredClips.map((clip) => {
               const isPlaying = playingClipId === clip.id;
               return (
-                <div
-                  key={clip.id}
-                  className="rounded-2xl bg-vice-card border border-vice-border overflow-hidden flex flex-col justify-between hover:border-slate-700 transition-all"
-                >
-                  {/* Video / Thumbnail */}
-                  <div className="relative aspect-[9/16] max-h-[380px] w-full bg-black overflow-hidden">
+                <div key={clip.id} className={`${cardCls} flex flex-col justify-between overflow-hidden transition-colors hover:border-lineS`}>
+                  <div className="relative aspect-[9/16] max-h-[360px] w-full overflow-hidden bg-black">
                     {isPlaying ? (
                       <video
-                        src={`/api/clips/${clip.id}/stream`}
-                        poster={`/api/clips/${clip.id}/thumbnail`}
+                        src={api.clipPreviewUrl(clip.id, clip.file_size_bytes)}
+                        poster={api.clipThumbUrl(clip.id, 540, clip.file_size_bytes)}
                         controls
                         autoPlay
                         playsInline
-                        className="w-full h-full object-contain bg-black"
+                        className="h-full w-full bg-black object-contain"
                       />
                     ) : (
                       <>
                         <img
-                          src={`/api/clips/${clip.id}/thumbnail`}
+                          src={api.clipThumbUrl(clip.id, 400, clip.file_size_bytes)}
                           alt={clip.title}
                           loading="lazy"
-                          className="w-full h-full object-cover"
+                          decoding="async"
+                          className="h-full w-full object-cover"
                         />
                         <button
                           type="button"
                           onClick={() => setPlayingClipId(clip.id)}
-                          className="absolute inset-0 bg-black/30 hover:bg-black/45 flex items-center justify-center transition-colors group"
+                          className="group absolute inset-0 flex items-center justify-center bg-black/30 transition-colors hover:bg-black/45"
                         >
-                          <div className="w-12 h-12 rounded-full bg-white/90 group-hover:scale-105 flex items-center justify-center text-black shadow-xl transition-transform">
-                            <Play className="w-5 h-5 fill-current ml-0.5" />
-                          </div>
+                          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/90 text-black shadow-xl transition-transform group-hover:scale-105">
+                            <Play className="ml-0.5 h-5 w-5 fill-current" />
+                          </span>
                         </button>
                       </>
                     )}
-                    <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
-                      <span
-                        className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border backdrop-blur-md ${
-                          STATUS_BADGE[clip.approval_status] || STATUS_BADGE.pending_review
-                        }`}
-                      >
+                    <div className="absolute left-2.5 top-2.5">
+                      <Badge tone={STATUS_TONE[clip.approval_status] || 'warn'}>
                         {clip.approval_status.replace('_', ' ')}
-                      </span>
+                      </Badge>
                     </div>
                     {typeof clip.score === 'number' && (
                       <div
-                        className={`absolute top-2.5 right-2.5 inline-flex items-center gap-1 text-[10px] font-black tabular-nums px-2 py-0.5 rounded-full border backdrop-blur-md ${scoreTone(clip.score)}`}
+                        className={`absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold tabular-nums backdrop-blur-md ${scoreTone(clip.score)}`}
                         title={`AI virality score ${Math.round(clip.score)}/100`}
                       >
-                        <Sparkles className="w-3 h-3" />
+                        <Sparkles className="h-3 w-3" />
                         {Math.round(clip.score)}
                       </div>
                     )}
-                    <div className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/75 text-[10px] font-bold text-white flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
+                    <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1 rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-bold text-white">
+                      <Clock className="h-3 w-3" />
                       {Math.round(clip.duration_seconds)}s
                     </div>
                   </div>
 
-                  {/* Info + Actions */}
-                  <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
+                  <div className="flex flex-1 flex-col justify-between gap-3 p-4">
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] text-slate-400">
-                        <span className="font-semibold text-vice-cyan">{activeCollection.displayName}</span>
+                      <div className="flex items-center justify-between text-[11px] text-faint">
+                        <span className="font-semibold text-tally">{activeCollection.displayName}</span>
                         <span>{clipLayoutLabel(clip.clip_layout)}</span>
                       </div>
-                      <h3 className="text-xs font-bold text-white leading-snug line-clamp-3" title={clip.title}>
+                      <h3 className="line-clamp-3 text-xs font-semibold leading-snug text-white" title={clip.title}>
                         {clip.title}
                       </h3>
-                      <p className="text-[11px] text-slate-500">
-                        {new Date(clip.created_at).toLocaleString()}
-                      </p>
+                      <p className="text-[11px] text-faint">{new Date(clip.created_at).toLocaleString()}</p>
                     </div>
 
-                    <div className="flex items-center gap-2 pt-2 border-t border-vice-border">
+                    <div className="flex items-center gap-2 border-t border-line pt-3">
                       <a
                         href={api.clipDownloadUrl(clip.id)}
                         download
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-vice-pink to-vice-orange text-white text-xs font-bold hover:opacity-95 transition-opacity"
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-tally px-3 py-2 text-xs font-bold text-white shadow-glow transition-all hover:brightness-110"
                       >
-                        <Download className="w-3.5 h-3.5" />
+                        <Download className="h-3.5 w-3.5" />
                         Download
                       </a>
                       <button
                         type="button"
                         onClick={() => onOpenInReview(clip.id)}
-                        className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-vice-dark border border-vice-border text-xs font-semibold text-slate-300 hover:text-white hover:border-slate-600 transition-colors"
+                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-3 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
                       >
-                        <ExternalLink className="w-3.5 h-3.5" />
                         Review
                       </button>
                     </div>
@@ -298,27 +275,27 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
         icon={FolderOpen}
         eyebrow="Collections"
         title="Clips by Streamer"
-        subtitle="Click any streamer to view and download all clips made from their streams."
+        subtitle="Open any streamer to browse, preview and download every clip made from their streams."
         actions={
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Find a streamer..."
-              className={`${inputCls} pl-8`}
+              placeholder="Find a streamer…"
+              className={`${inputCls} w-56 pl-8`}
             />
           </div>
         }
       />
 
       {filteredCollections.length === 0 ? (
-        <div className="p-12 rounded-2xl bg-vice-card border border-vice-border text-center text-slate-400 text-sm">
+        <div className={`${cardCls} px-6 py-16 text-center text-sm text-dim`}>
           No streamer collections found yet.
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
           {filteredCollections.map((col) => (
             <button
               key={col.streamerId}
@@ -329,68 +306,63 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                 setStatusFilter('all');
                 setScoreFilter('all');
               }}
-              className="text-left rounded-2xl bg-vice-card border border-vice-border hover:border-vice-pink/50 p-4 space-y-4 transition-all group"
+              className={`${cardCls} group space-y-4 p-4 text-left transition-colors hover:border-tally/50`}
             >
               <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-xl bg-gradient-to-tr from-vice-pink/30 to-vice-cyan/30 border border-vice-border flex items-center justify-center font-black text-white text-base shrink-0">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-tally/10 text-base font-bold text-[#FF8A73]">
                     {col.displayName.slice(0, 2).toUpperCase()}
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-white text-sm truncate">{col.displayName}</span>
-                      <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-vice-dark text-slate-300 border border-vice-border">
-                        {col.platform}
-                      </span>
+                      <span className="truncate text-sm font-semibold text-white">{col.displayName}</span>
+                      <Badge tone="neutral" className="capitalize">{col.platform}</Badge>
                       {col.avgScore !== null && (
                         <span
-                          className={`inline-flex items-center gap-0.5 text-[10px] font-black tabular-nums px-1.5 py-0.5 rounded-full border ${scoreTone(col.avgScore)}`}
+                          className={`inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${scoreTone(col.avgScore)}`}
                           title="Average clip score"
                         >
-                          <Sparkles className="w-2.5 h-2.5" />
+                          <Sparkles className="h-2.5 w-2.5" />
                           {col.avgScore}
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-slate-400 truncate">@{col.channelId || 'channel'}</p>
+                    <p className="truncate text-xs text-faint">@{col.channelId || 'channel'}</p>
                   </div>
                 </div>
-                <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-vice-pink transition-colors shrink-0" />
+                <ChevronRight className="h-4 w-4 shrink-0 text-faint transition-colors group-hover:text-tally" />
               </div>
 
               {col.latestClip ? (
-                <div className="relative h-40 w-full rounded-xl overflow-hidden bg-black border border-vice-border">
+                <div className="relative h-40 w-full overflow-hidden rounded-xl border border-line bg-black">
                   <img
-                    src={`/api/clips/${col.latestClip.id}/thumbnail`}
+                    src={api.clipThumbUrl(col.latestClip.id, 480, col.latestClip.file_size_bytes)}
                     alt={col.latestClip.title}
                     loading="lazy"
-                    className="w-full h-full object-cover opacity-85 group-hover:opacity-100 transition-opacity"
+                    decoding="async"
+                    className="h-full w-full object-cover opacity-85 transition-opacity group-hover:opacity-100"
                   />
-                  <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/90 via-black/60 to-transparent">
-                    <p className="text-[11px] font-semibold text-white line-clamp-2">
-                      {col.latestClip.title}
-                    </p>
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/60 to-transparent p-2.5">
+                    <p className="line-clamp-2 text-[11px] font-semibold text-white">{col.latestClip.title}</p>
                   </div>
                 </div>
               ) : (
-                <div className="h-40 w-full rounded-xl bg-vice-dark border border-vice-border flex flex-col items-center justify-center text-slate-500 text-xs gap-1.5">
-                  <Film className="w-5 h-5" />
+                <div className="flex h-40 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-line bg-ink text-xs text-faint">
+                  <Film className="h-5 w-5" />
                   <span>No clips rendered yet</span>
                 </div>
               )}
 
-              <div className="flex items-center justify-between text-xs pt-1">
+              <div className="flex items-center justify-between pt-1 text-xs">
                 <span className="font-bold text-white">
                   {col.clips.length} clip{col.clips.length === 1 ? '' : 's'}
                 </span>
                 <div className="flex items-center gap-3 text-[11px]">
                   {col.pendingCount > 0 && (
-                    <span className="text-amber-300 font-semibold">{col.pendingCount} pending</span>
+                    <span className="font-semibold text-amber-300">{col.pendingCount} pending</span>
                   )}
                   {col.approvedCount > 0 && (
-                    <span className="text-emerald-400 font-semibold inline-flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3" /> {col.approvedCount} ready
-                    </span>
+                    <span className="font-semibold text-emerald-400">{col.approvedCount} ready</span>
                   )}
                 </div>
               </div>

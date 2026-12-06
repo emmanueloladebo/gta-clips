@@ -1,5 +1,17 @@
 import React from 'react';
-import { Radio, Users, Film, FolderOpen, Send, HardDrive, Sliders, PlayCircle } from 'lucide-react';
+import {
+  Radio,
+  Users,
+  FolderOpen,
+  Film,
+  Send,
+  HardDrive,
+  Sliders,
+  Scissors,
+  LogOut,
+} from 'lucide-react';
+import { StorageUsage, UserProfile } from '../types';
+import { Badge } from '../ui';
 
 interface SidebarProps {
   currentTab: string;
@@ -10,7 +22,19 @@ interface SidebarProps {
   isAdmin?: boolean;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
+  storage?: StorageUsage | null;
+  user?: UserProfile | null;
+  onLogout?: () => void;
 }
+
+type NavItem = {
+  id: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  badge?: string | null;
+  badgeTone?: 'tally' | 'info' | 'neutral';
+  adminOnly?: boolean;
+};
 
 export const Sidebar: React.FC<SidebarProps> = ({
   currentTab,
@@ -21,156 +45,249 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isAdmin = true,
   mobileOpen = false,
   onCloseMobile,
+  storage,
+  user,
+  onLogout,
 }) => {
-  const navItems = [
+  const workspaceItems: NavItem[] = [
     {
       id: 'overview',
-      label: 'Live Feeds',
+      label: 'Overview',
       icon: Radio,
       badge: liveStreamersCount > 0 ? `${liveStreamersCount} live` : null,
-      badgeColor: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
-      adminOnly: false,
+      badgeTone: 'tally',
     },
-    {
-      id: 'streamers',
-      label: 'Streamers',
-      icon: Users,
-      adminOnly: false,
-    },
+    { id: 'streamers', label: 'Streamers', icon: Users },
     {
       id: 'collections',
       label: 'Collections',
       icon: FolderOpen,
       badge: totalClipsCount > 0 ? `${totalClipsCount}` : null,
-      badgeColor: 'bg-vice-cyan/15 text-vice-cyan border-vice-cyan/30',
-      adminOnly: false,
+      badgeTone: 'neutral',
     },
     {
       id: 'review',
-      label: 'Review Clips',
+      label: 'Review',
       icon: Film,
       badge: pendingClipsCount > 0 ? `${pendingClipsCount}` : null,
-      badgeColor: 'bg-vice-pink/20 text-vice-pink border-vice-pink/30',
-      adminOnly: false,
+      badgeTone: 'tally',
     },
-    {
-      id: 'publishing',
-      label: 'Publishing',
-      icon: Send,
-      adminOnly: true,
-    },
-    {
-      id: 'storage',
-      label: 'Storage & Retention',
-      icon: HardDrive,
-      adminOnly: true,
-    },
-    {
-      id: 'settings',
-      label: 'Settings',
-      icon: Sliders,
-      adminOnly: true,
-    },
-  ].filter((item) => isAdmin || !item.adminOnly);
+  ];
+
+  const operationsItems: NavItem[] = [
+    { id: 'publishing', label: 'Publishing', icon: Send, adminOnly: true },
+    { id: 'storage', label: 'Storage', icon: HardDrive, adminOnly: true },
+    { id: 'settings', label: 'Settings', icon: Sliders, adminOnly: true },
+  ];
+
+  const visibleOperations = operationsItems.filter((i) => isAdmin || !i.adminOnly);
+  const quickTabs = workspaceItems.slice(0, 4);
+
+  const r2Pct = storage
+    ? Math.min(100, Math.round((storage.r2_used_bytes / storage.r2_hard_limit_bytes) * 100))
+    : 0;
+  const r2Used = storage ? (storage.r2_used_bytes / 1024 ** 3).toFixed(1) : '0.0';
+  const r2Max = storage ? (storage.r2_hard_limit_bytes / 1024 ** 3).toFixed(0) : '10';
 
   const handleSelect = (id: string) => {
     onTabChange(id);
     onCloseMobile?.();
   };
 
-  const quickTabs = navItems.slice(0, 4);
+  const initials = (user?.username || 'OP').slice(0, 2).toUpperCase();
+
+  const NavButton: React.FC<{ item: NavItem }> = ({ item }) => {
+    const Icon = item.icon;
+    const isActive = currentTab === item.id;
+    return (
+      <button
+        type="button"
+        onClick={() => handleSelect(item.id)}
+        className={`group relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+          isActive ? 'bg-raise text-white' : 'text-dim hover:bg-panel2 hover:text-white'
+        }`}
+      >
+        {isActive && (
+          <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-full bg-tally" />
+        )}
+        <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-tally' : 'text-faint group-hover:text-dim'}`} />
+        <span className="flex-1 text-left">{item.label}</span>
+        {item.badge && (
+          <Badge
+            tone={item.badgeTone === 'tally' ? 'tally' : item.badgeTone === 'info' ? 'info' : 'neutral'}
+          >
+            {item.badge}
+          </Badge>
+        )}
+      </button>
+    );
+  };
+
+  const Brand: React.FC = () => (
+    <div className="flex items-center gap-3 px-1">
+      <div className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-tally text-white shadow-glow">
+        <Scissors className="h-4 w-4" />
+        <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-ink bg-tally animate-pulse-soft" />
+      </div>
+      <div className="min-w-0">
+        <div className="font-display text-sm font-bold tracking-tight text-white">Clip Studio</div>
+        <div className="text-[10px] font-medium uppercase tracking-[0.2em] text-faint">
+          Live Pipeline
+        </div>
+      </div>
+    </div>
+  );
+
+  const CapturePanel: React.FC = () => (
+    <div className="rounded-2xl border border-line bg-panel2 p-4">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-faint">Capture</span>
+        <Badge
+          tone={liveStreamersCount > 0 ? 'tally' : 'neutral'}
+          dot={liveStreamersCount > 0 ? 'bg-tally animate-pulse-soft' : 'bg-faint'}
+        >
+          {liveStreamersCount > 0 ? `${liveStreamersCount} live` : 'idle'}
+        </Badge>
+      </div>
+      <div className="mt-3 space-y-1.5">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="text-dim">R2 archive</span>
+          <span className="font-medium tabular-nums text-white">
+            {r2Used} / {r2Max} GiB
+          </span>
+        </div>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-ink">
+          <div
+            className={`h-full rounded-full transition-all ${
+              storage?.r2_hard_limit_exceeded
+                ? 'bg-rose-500'
+                : storage?.r2_soft_limit_exceeded
+                  ? 'bg-amber-400'
+                  : 'bg-tally'
+            }`}
+            style={{ width: `${r2Pct}%` }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+
+  const AccountRow: React.FC<{ onSignOut?: () => void }> = ({ onSignOut }) => (
+    <div className="flex items-center gap-3 rounded-xl border border-line bg-panel2 p-2.5">
+      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-raise text-[11px] font-bold text-white">
+        {initials}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-xs font-semibold text-white">{user?.username || 'Operator'}</div>
+        <div className="truncate text-[10px] text-faint">
+          {user?.is_admin ? 'Administrator' : 'Clipper'}
+        </div>
+      </div>
+      {onSignOut && (
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-dim transition-colors hover:bg-raise hover:text-white"
+          title="Sign out"
+        >
+          <LogOut className="h-4 w-4" />
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <>
+      {/* Mobile scrim */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm lg:hidden"
           onClick={onCloseMobile}
+          aria-hidden
         />
       )}
 
+      {/* Desktop rail + mobile drawer */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-64 border-r border-vice-border bg-vice-card flex flex-col justify-between p-4 shrink-0 transform transition-transform duration-200 ease-out lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-[268px] shrink-0 flex-col border-r border-line bg-ink/95 backdrop-blur-xl transition-transform duration-200 ease-out lg:static lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="space-y-6 overflow-y-auto">
-          <div>
-            <p className="px-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">
-              Navigation
-            </p>
-            <nav className="space-y-1">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const isActive = currentTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => handleSelect(item.id)}
-                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${
-                      isActive
-                        ? 'bg-gradient-to-r from-vice-pink/15 to-transparent text-white border-l-4 border-vice-pink font-bold'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-vice-dark/60'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <Icon className={`w-4 h-4 ${isActive ? 'text-vice-pink' : 'text-slate-400'}`} />
-                      <span>{item.label}</span>
-                    </div>
-                    {item.badge && (
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${item.badgeColor}`}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
-
-          {/* Quick cloud stats box */}
-          <div className="p-3.5 rounded-xl bg-vice-dark border border-vice-border text-xs space-y-2">
-            <div className="flex items-center gap-2 text-slate-300 font-bold">
-              <PlayCircle className="w-3.5 h-3.5 text-vice-cyan" />
-              <span>Cloud Highlight Pipeline</span>
-            </div>
-            <p className="text-slate-400 text-[11px] leading-relaxed">
-              Running automated capture on cloud worker. Clips are kept for 24 hours only.
-            </p>
-          </div>
+        <div className="flex items-center justify-between px-4 py-5">
+          <Brand />
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-dim hover:bg-raise hover:text-white lg:hidden"
+            aria-label="Close navigation"
+          >
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M18 6 6 18M6 6l12 12" strokeLinecap="round" />
+            </svg>
+          </button>
         </div>
 
-        <div className="pt-4 border-t border-vice-border/60 text-[11px] text-slate-400 space-y-1">
-          <p className="font-semibold text-slate-300">Live Clipping Platform</p>
-          <p>Production Cloud Edition</p>
+        <div className="flex-1 space-y-6 overflow-y-auto px-3 pb-4">
+          <div className="space-y-1">
+            <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.2em] text-faint">
+              Workspace
+            </p>
+            {workspaceItems.map((item) => (
+              <NavButton key={item.id} item={item} />
+            ))}
+          </div>
+
+          {visibleOperations.length > 0 && (
+            <div className="space-y-1">
+              <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.2em] text-faint">
+                Operations
+              </p>
+              {visibleOperations.map((item) => (
+                <NavButton key={item.id} item={item} />
+              ))}
+            </div>
+          )}
+
+          <CapturePanel />
+        </div>
+
+        <div className="border-t border-line p-3">
+          <AccountRow onSignOut={onLogout} />
         </div>
       </aside>
 
-      {/* Mobile & Tablet Bottom Bar */}
-      <nav className="fixed bottom-0 inset-x-0 z-30 lg:hidden border-t border-vice-border bg-vice-card/95 backdrop-blur-md px-1 py-1.5 flex items-center justify-around">
+      {/* Mobile bottom tab bar */}
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-line bg-ink/95 px-1 py-1.5 backdrop-blur-xl lg:hidden">
         {quickTabs.map((item) => {
           const Icon = item.icon;
           const isActive = currentTab === item.id;
           return (
             <button
               key={item.id}
+              type="button"
               onClick={() => handleSelect(item.id)}
-              className={`relative flex flex-col items-center gap-0.5 px-2.5 py-1 rounded-xl text-[10px] font-semibold transition-colors ${
-                isActive ? 'text-vice-pink' : 'text-slate-400 hover:text-slate-200'
+              className={`relative flex flex-1 flex-col items-center gap-1 rounded-xl px-1 py-1.5 text-[10px] font-semibold transition-colors ${
+                isActive ? 'text-tally' : 'text-faint hover:text-dim'
               }`}
             >
-              <Icon className="w-4 h-4" />
-              <span className="truncate max-w-[70px]">{item.label}</span>
+              <Icon className="h-[18px] w-[18px]" />
+              <span className="truncate">{item.label}</span>
               {item.badge && (
-                <span className="absolute -top-0.5 right-0.5 px-1.5 py-0 text-[9px] font-bold rounded-full bg-vice-pink text-white">
-                  {item.badge}
-                </span>
+                <span className="absolute right-1 top-0.5 h-1.5 w-1.5 rounded-full bg-tally" />
               )}
             </button>
           );
         })}
+        {visibleOperations.length > 0 && (
+          <button
+            type="button"
+            onClick={() => handleSelect(visibleOperations[visibleOperations.length - 1].id)}
+            className="relative flex flex-1 flex-col items-center gap-1 rounded-xl px-1 py-1.5 text-[10px] font-semibold text-faint transition-colors hover:text-dim"
+          >
+            <Sliders className="h-[18px] w-[18px]" />
+            <span>More</span>
+          </button>
+        )}
       </nav>
     </>
   );

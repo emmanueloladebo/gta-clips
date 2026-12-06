@@ -34,6 +34,45 @@ router = APIRouter(prefix="/api/clips", tags=["clips"])
 _BULK_RENDER_SEMAPHORE = asyncio.Semaphore(1)
 MAX_BULK_RERENDER = 10
 
+# Media caching. A clip's files are immutable for the lifetime of a given file:
+# a re-render writes brand-new files and the frontend busts the URL with a ?v=
+# token, so the browser can cache hard and stop re-downloading media on every
+# poll/remount (a large driver of mobile data usage).
+_MEDIA_CACHE_HEADERS = {"Cache-Control": "private, max-age=604800, immutable"}
+# Layout previews change with headline edits; cache briefly and revalidate.
+_PREVIEW_CACHE_HEADERS = {"Cache-Control": "private, max-age=300, must-revalidate"}
+
+
+def _downscaled_thumbnail(src: Path, width: int) -> Optional[Path]:
+    """
+    Build (and cache) a small JPEG thumbnail for grid views. Serves a ~320px-wide
+    image instead of the full 1080x1920 still, cutting thumbnail data by ~10x.
+    """
+    if width <= 0 or width >= 1080:
+        return None
+    cache_dir = Path(settings.SCRATCH_DIR) / "thumbs"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        sig = int(src.stat().st_mtime)
+    except Exception:
+        sig = 0
+    out = cache_dir / f"{src.stem}_{sig}_{width}.jpg"
+    if out.exists() and out.stat().st_size > 400:
+        return out
+    try:
+        from PIL import Image
+        with Image.open(src) as im:
+            im = im.convert("RGB")
+            new_h = max(1, int(im.height * (width / float(im.width))))
+            im = im.resize((width, new_h), Image.LANCZOS)
+            im.save(out, "JPEG", quality=72, optimize=True)
+        if out.exists() and out.stat().st_size > 400:
+            return out
+    except Exception:
+        return None
+    return None
+
+
 
 class BulkClipDeleteRequest(BaseModel):
     clip_ids: List[int] = Field(min_length=1, max_length=500)
@@ -432,7 +471,7 @@ async def stream_clip_video(
                 path=str(local_path),
                 media_type="video/mp4",
                 content_disposition_type="inline",
-                headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+                headers=_MEDIA_CACHE_HEADERS,
             )
 
     # 2. Check fallback in settings.SCRATCH_DIR / "clips"
@@ -444,7 +483,7 @@ async def stream_clip_video(
                 path=str(matching_files[0]),
                 media_type="video/mp4",
                 content_disposition_type="inline",
-                headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+                headers=_MEDIA_CACHE_HEADERS,
             )
 
     # 3. If local file not found, redirect to fresh presigned R2 URL
@@ -458,13 +497,50 @@ async def stream_clip_video(
     raise HTTPException(status_code=404, detail="Clip video file not found")
 
 
-@router.api_route("/{clip_id}/thumbnail", methods=["GET", "HEAD"])
-async def stream_clip_thumbnail(
+@router.api_route("/{clip_id}/preview", methods=["GET", "HEAD"])
+async def stream_clip_preview(
     clip_id: int,
     db: AsyncSession = Depends(get_db)
 ):
     """
+    Stream the lightweight 540x960 playback proxy for in-app viewing, building it
+    on first request. This is what the review player uses, cutting mobile data per
+    view by roughly 6-8x versus the full master. Falls back to the full file when
+    no local master is available.
+    """
+    stmt = select(Clip).where(Clip.id == clip_id)
+    clip = (await db.execute(stmt)).scalar_one_or_none()
+    if not clip:
+        raise HTTPException(status_code=404, detail="Clip not found")
+
+    from workers.render_worker import render_worker
+    proxy_path = None
+    try:
+        proxy_path = await render_worker.ensure_playback_proxy(clip_id)
+    except Exception:
+        proxy_path = None
+
+    if proxy_path and Path(proxy_path).exists():
+        return FileResponse(
+            path=str(proxy_path),
+            media_type="video/mp4",
+            content_disposition_type="inline",
+            headers=_MEDIA_CACHE_HEADERS,
+        )
+
+    # No local master to downscale from: fall back to the full-quality stream.
+    return await stream_clip_video(clip_id, db)
+
+
+@router.api_route("/{clip_id}/thumbnail", methods=["GET", "HEAD"])
+async def stream_clip_thumbnail(
+    clip_id: int,
+    w: Optional[int] = Query(None, ge=64, le=1024, description="Downscale thumbnail to this pixel width"),
+    db: AsyncSession = Depends(get_db)
+):
+    """
     Serve thumbnail image directly from local scratch disk or redirect to R2.
+    Pass ?w= to get a small grid-sized JPEG instead of the full 1080x1920 still.
     """
     stmt = select(Clip).where(Clip.id == clip_id)
     clip = (await db.execute(stmt)).scalar_one_or_none()
@@ -474,22 +550,24 @@ async def stream_clip_thumbnail(
     if clip.thumbnail_path:
         local_path = Path(clip.thumbnail_path)
         if local_path.exists():
+            served = _downscaled_thumbnail(local_path, w) if w else None
             return FileResponse(
-                path=str(local_path),
+                path=str(served or local_path),
                 media_type="image/jpeg",
                 content_disposition_type="inline",
-                headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+                headers=_MEDIA_CACHE_HEADERS,
             )
 
     scratch_clips_dir = Path(settings.SCRATCH_DIR) / "clips"
     if clip.candidate_id:
         matching_files = sorted(list(scratch_clips_dir.glob(f"thumb_cand_{clip.candidate_id}_*.jpg")), reverse=True)
         if matching_files and matching_files[0].exists():
+            served = _downscaled_thumbnail(matching_files[0], w) if w else None
             return FileResponse(
-                path=str(matching_files[0]),
+                path=str(served or matching_files[0]),
                 media_type="image/jpeg",
                 content_disposition_type="inline",
-                headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+                headers=_MEDIA_CACHE_HEADERS,
             )
 
     if clip.r2_thumbnail_key:
@@ -518,7 +596,7 @@ async def clip_layout_preview_frame(clip_id: int, layout: str):
         path=str(path),
         media_type="image/jpeg",
         content_disposition_type="inline",
-        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        headers=_PREVIEW_CACHE_HEADERS,
     )
 
 
@@ -533,7 +611,7 @@ async def clip_layout_preview_clip(clip_id: int, layout: str):
         path=str(path),
         media_type="video/mp4",
         content_disposition_type="inline",
-        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        headers=_PREVIEW_CACHE_HEADERS,
     )
 
 

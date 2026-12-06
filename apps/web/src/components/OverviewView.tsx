@@ -1,7 +1,21 @@
 import React from 'react';
-import { Radio, Film, CheckCircle, HardDrive, Zap, Play, Eye, ArrowUpRight, LayoutDashboard } from 'lucide-react';
+import {
+  Radio,
+  Film,
+  CheckCircle,
+  HardDrive,
+  Zap,
+  Play,
+  Eye,
+  ArrowUpRight,
+  LayoutDashboard,
+  Activity,
+  Gauge,
+  Sparkles,
+} from 'lucide-react';
 import { Streamer, Clip, Candidate, SystemMetrics, CostReport, StorageUsage } from '../types';
-import { PageHeader, btnPrimary } from '../ui';
+import { PageHeader, StatCard, Badge, SectionTitle, cardCls, btnPrimary, btnGhost } from '../ui';
+import { scoreTone } from '../score';
 
 interface OverviewViewProps {
   metrics: SystemMetrics | null;
@@ -26,288 +40,275 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const pendingClips = clips.filter((c) => c.approval_status === 'pending_review');
   const publishedClips = clips.filter((c) => c.approval_status === 'approved' || c.approval_status === 'published');
 
-  const scratchUsedGb = storage ? (storage.scratch_used_bytes / (1024 ** 3)).toFixed(1) : '0.0';
-  const scratchLimitGb = storage ? (storage.scratch_limit_bytes / (1024 ** 3)).toFixed(0) : '60';
-
-  const statCards = [
-    {
-      title: 'Monitored Channels',
-      value: streamers.length,
-      subtitle: `${liveStreamers.length} live right now`,
-      icon: Radio,
-      badge: liveStreamers.length > 0 ? `${liveStreamers.length} Live` : 'Idle',
-      badgeColor: liveStreamers.length > 0 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-slate-800 text-slate-400 border-slate-700',
-      action: () => onSelectTab('streamers'),
-    },
-    {
-      title: 'Clips in Review',
-      value: pendingClips.length,
-      subtitle: pendingClips.length === 1 ? '1 clip ready for review' : `${pendingClips.length} clips ready for review`,
-      icon: Film,
-      badge: pendingClips.length > 0 ? 'Action Needed' : 'Up to Date',
-      badgeColor: pendingClips.length > 0 ? 'bg-amber-500/10 text-amber-400 border-amber-500/20' : 'bg-slate-800 text-slate-400 border-slate-700',
-      action: () => onSelectTab('review'),
-    },
-    {
-      title: 'Published Clips',
-      value: metrics?.total_clips_published ?? publishedClips.length,
-      subtitle: 'Delivered to social channels',
-      icon: CheckCircle,
-      badge: 'Auto-Post Ready',
-      badgeColor: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
-      action: () => onSelectTab('publishing'),
-    },
-    {
-      title: 'Scratch Storage',
-      value: `${scratchUsedGb} / ${scratchLimitGb} GB`,
-      subtitle: '24-hour auto-clean cycle',
-      icon: HardDrive,
-      badge: 'Protected',
-      badgeColor: 'bg-vice-cyan/10 text-vice-cyan border-vice-cyan/20',
-      action: () => onSelectTab('storage'),
-    },
-  ];
+  const scratchUsedGb = storage ? (storage.scratch_used_bytes / 1024 ** 3).toFixed(1) : '0.0';
+  const scratchLimitGb = storage ? (storage.scratch_limit_bytes / 1024 ** 3).toFixed(0) : '60';
+  const scratchPct = storage && storage.scratch_limit_bytes
+    ? Math.min(100, Math.round((storage.scratch_used_bytes / storage.scratch_limit_bytes) * 100))
+    : 0;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7">
       <PageHeader
         icon={LayoutDashboard}
         eyebrow="Command Center"
         title="Overview"
-        subtitle="Live capture health, review queue and pipeline spend at a glance."
+        subtitle="Live capture health, the review queue, and pipeline spend — all in one place."
         actions={
-          <button onClick={() => onSelectTab('review')} className={btnPrimary}>
-            <Film className="w-3.5 h-3.5" />
-            Open Review Station
-          </button>
+          <>
+            <button onClick={() => onSelectTab('streamers')} className={btnGhost}>
+              <Radio className="h-3.5 w-3.5" />
+              Manage Streamers
+            </button>
+            <button onClick={() => onSelectTab('review')} className={btnPrimary}>
+              <Film className="h-3.5 w-3.5" />
+              Open Review Station
+            </button>
+          </>
         }
       />
 
-      {/* Stat Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {statCards.map((card, idx) => {
-          const Icon = card.icon;
-          return (
-            <div
-              key={idx}
-              onClick={card.action}
-              className="p-5 rounded-2xl bg-vice-card border border-vice-border hover:border-slate-700 transition-all cursor-pointer group space-y-3 relative overflow-hidden"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-slate-400">
-                  {card.title}
-                </span>
-                <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${card.badgeColor}`}>
-                  {card.badge}
-                </span>
-              </div>
-              <div className="flex items-baseline justify-between">
-                <div className="text-2xl font-bold text-white tracking-tight">{card.value}</div>
-                <div className="p-2 rounded-xl bg-vice-dark text-slate-400 group-hover:text-white transition-colors">
-                  <Icon className="w-4 h-4" />
-                </div>
-              </div>
-              <div className="text-xs text-slate-400 font-medium">{card.subtitle}</div>
-            </div>
-          );
-        })}
+      {/* ── Stat row ─────────────────────────────────────────── */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Monitored channels"
+          value={streamers.length}
+          hint={`${liveStreamers.length} live right now`}
+          icon={Radio}
+          tone={liveStreamers.length > 0 ? 'tally' : 'neutral'}
+          onClick={() => onSelectTab('streamers')}
+        />
+        <StatCard
+          label="Clips in review"
+          value={pendingClips.length}
+          hint={pendingClips.length > 0 ? 'Waiting on your call' : 'Queue is clear'}
+          icon={Film}
+          tone={pendingClips.length > 0 ? 'warn' : 'ok'}
+          onClick={() => onSelectTab('review')}
+        />
+        <StatCard
+          label="Published clips"
+          value={metrics?.total_clips_published ?? publishedClips.length}
+          hint="Delivered to social channels"
+          icon={CheckCircle}
+          tone="info"
+          onClick={() => onSelectTab('publishing')}
+        />
+        <StatCard
+          label="Scratch storage"
+          value={`${scratchUsedGb} GB`}
+          hint={`${scratchPct}% of ${scratchLimitGb} GB · 24h auto-clean`}
+          icon={HardDrive}
+          tone={scratchPct >= 85 ? 'danger' : scratchPct >= 65 ? 'warn' : 'ok'}
+          onClick={() => onSelectTab('storage')}
+        />
       </div>
 
-      {/* Main Content Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Live Channels Feed (2 cols) */}
-        <div className="lg:col-span-2 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-white flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              Live Stream Monitoring
-            </h2>
-            <button
-              onClick={() => onSelectTab('streamers')}
-              className="text-xs font-semibold text-slate-400 hover:text-white flex items-center gap-1 transition-colors"
-            >
-              <span>Manage Streamers</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {liveStreamers.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-vice-card border border-vice-border text-center space-y-2">
-              <div className="w-10 h-10 mx-auto rounded-full bg-vice-dark flex items-center justify-center text-slate-400">
-                <Radio className="w-5 h-5" />
-              </div>
-              <h3 className="font-semibold text-white text-sm">No Streamers Live Right Now</h3>
-              <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                The cloud checks monitored channels automatically every 30 seconds. Ingest begins the moment a stream goes live.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {liveStreamers.map((s) => (
-                <div
-                  key={s.id}
-                  className="p-5 rounded-2xl bg-vice-card border border-vice-border hover:border-emerald-500/30 space-y-3 relative overflow-hidden transition-all"
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+        {/* ── Left: live + review ─────────────────────────────── */}
+        <div className="space-y-6 xl:col-span-2">
+          {/* Live monitoring */}
+          <section className="space-y-3">
+            <SectionTitle
+              right={
+                <button
+                  onClick={() => onSelectTab('streamers')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-dim transition-colors hover:text-white"
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                      <span className="font-bold text-white text-sm">{s.display_name}</span>
-                    </div>
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                      Live
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-300 font-medium line-clamp-1">
-                    {s.stream_title || 'Grand Theft Auto VI Livestream'}
+                  Manage <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              }
+            >
+              <span className="inline-flex items-center gap-2">
+                {liveStreamers.length > 0 && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-tally animate-pulse-soft" />
+                )}
+                Live monitoring
+              </span>
+            </SectionTitle>
+
+            {liveStreamers.length === 0 ? (
+              <div className={`${cardCls} flex items-center gap-4 p-6`}>
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-ink text-faint">
+                  <Radio className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-semibold text-white">No channels live right now</h3>
+                  <p className="mt-0.5 text-xs text-dim">
+                    Channels are checked automatically. Ingest begins the moment a stream goes live.
                   </p>
-                  <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-vice-border">
-                    <span className="capitalize">{s.platform}</span>
-                    <span className="flex items-center gap-1.5 font-medium text-slate-200">
-                      <Eye className="w-3.5 h-3.5 text-vice-cyan" />
-                      {s.platform === 'tiktok' && s.viewer_count === 0
-                        ? 'Viewers unavailable'
-                        : `${s.viewer_count.toLocaleString()} watching`}
-                    </span>
-                  </div>
                 </div>
-              ))}
-            </div>
-          )}
-
-          {/* Pending Review Quick Strip */}
-          <div className="space-y-3 pt-2">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <Film className="w-4 h-4 text-vice-orange" />
-                Latest Clips for Review
-              </h3>
-              <button
-                onClick={() => onSelectTab('review')}
-                className="text-xs font-semibold text-vice-orange hover:text-white transition-colors"
-              >
-                Open Review Station &rarr;
-              </button>
-            </div>
-
-            {pendingClips.length === 0 ? (
-              <div className="p-6 rounded-2xl bg-vice-card border border-vice-border text-center text-xs text-slate-400">
-                No clips waiting for review right now.
               </div>
             ) : (
-              <div className="space-y-2">
-                {pendingClips.slice(0, 3).map((clip) => (
-                  <div
-                    key={clip.id}
-                    className="p-4 rounded-2xl bg-vice-card border border-vice-border flex items-center justify-between hover:border-slate-700 transition-all"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-vice-dark flex items-center justify-center text-vice-orange shrink-0">
-                        <Play className="w-4 h-4 fill-current" />
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {liveStreamers.map((s) => (
+                  <div key={s.id} className={`${cardCls} relative overflow-hidden p-5`}>
+                    <span className="absolute right-0 top-0 h-24 w-24 -translate-y-8 translate-x-8 rounded-full bg-tally/15 blur-2xl" />
+                    <div className="relative flex items-center justify-between">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-tally/15 text-[11px] font-bold uppercase text-[#FF8A73]">
+                          {s.display_name.slice(0, 2)}
+                        </span>
+                        <span className="truncate font-semibold text-white">{s.display_name}</span>
                       </div>
-                      <div>
-                        <p className="font-bold text-white text-xs line-clamp-1">{clip.title}</p>
-                        <p className="text-[11px] text-slate-400">
-                          {clip.duration_seconds.toFixed(0)}s &bull; 9:16 Vertical &bull; Ready to publish
-                        </p>
-                      </div>
+                      <Badge tone="tally" dot="bg-tally animate-pulse-soft">Live</Badge>
                     </div>
-                    <button
-                      onClick={() => onSelectTab('review')}
-                      className="px-3.5 py-1.5 rounded-xl bg-vice-dark hover:bg-vice-hover border border-vice-border text-white text-xs font-semibold cursor-pointer transition-all"
-                    >
-                      Review
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* AI Highlight Radar / Activity Column (1 col) */}
-        <div className="space-y-4">
-          <h2 className="text-sm font-bold text-white flex items-center gap-2">
-            <Zap className="w-4 h-4 text-vice-cyan" />
-            AI Highlight Radar
-          </h2>
-
-          <div className="p-5 rounded-2xl bg-vice-card border border-vice-border space-y-3">
-            <p className="text-xs text-slate-300 font-semibold">Live Scored Moments</p>
-            {candidates.length === 0 ? (
-              <p className="text-xs text-slate-400 py-4 text-center">
-                Highlights will appear here in real time as live streams are transcribed and evaluated.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {candidates.slice(0, 4).map((cand) => (
-                  <div
-                    key={cand.id}
-                    className="p-3.5 rounded-xl bg-vice-dark border border-vice-border space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-white line-clamp-1">{cand.hook_summary}</span>
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-vice-pink/10 text-vice-pink border border-vice-pink/20">
-                        {cand.score.toFixed(0)} pts
+                    <p className="relative mt-3 line-clamp-1 text-xs font-medium text-slate-300">
+                      {s.stream_title || 'Untitled stream'}
+                    </p>
+                    <div className="relative mt-4 flex items-center justify-between border-t border-line pt-3 text-xs">
+                      <span className="capitalize text-faint">{s.platform}</span>
+                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
+                        <Eye className="h-3.5 w-3.5 text-tally" />
+                        {s.platform === 'tiktok' && s.viewer_count === 0
+                          ? 'Viewers n/a'
+                          : `${s.viewer_count.toLocaleString()} watching`}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-400 line-clamp-2 italic">
-                      "{cand.evidence_quote}"
-                    </p>
-                    <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1 border-t border-vice-border">
-                      <span>Excitement: {cand.excitement_score.toFixed(0)}%</span>
-                      <span>Length: {cand.duration_seconds.toFixed(0)}s</span>
-                    </div>
                   </div>
                 ))}
               </div>
             )}
-          </div>
+          </section>
 
-          {/* Cost per Clip */}
-          <div className="p-5 rounded-2xl bg-vice-card border border-vice-border space-y-3 text-xs">
-            <div className="flex items-center justify-between">
-              <h4 className="font-bold text-white">Cost per Clip</h4>
-              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-vice-cyan/20 bg-vice-cyan/10 text-vice-cyan">
-                Last {costReport?.window_days ?? 30}d
+          {/* Review queue */}
+          <section className="space-y-3">
+            <SectionTitle
+              right={
+                <button
+                  onClick={() => onSelectTab('review')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-dim transition-colors hover:text-white"
+                >
+                  Open station <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              }
+            >
+              Latest clips for review
+            </SectionTitle>
+
+            {pendingClips.length === 0 ? (
+              <div className={`${cardCls} px-6 py-8 text-center text-xs text-dim`}>
+                Nothing waiting for review — you are all caught up.
+              </div>
+            ) : (
+              <div className={`${cardCls} divide-y divide-line overflow-hidden`}>
+                {pendingClips.slice(0, 4).map((clip) => (
+                  <button
+                    key={clip.id}
+                    onClick={() => onSelectTab('review')}
+                    className="flex w-full items-center gap-4 px-4 py-3.5 text-left transition-colors hover:bg-panel2"
+                  >
+                    <span className="flex h-11 w-8 shrink-0 items-center justify-center rounded-lg bg-ink text-tally">
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-white">{clip.title}</p>
+                      <p className="mt-0.5 text-[11px] text-faint">
+                        {Math.round(clip.duration_seconds)}s · 9:16 · ready to publish
+                      </p>
+                    </div>
+                    {typeof clip.score === 'number' && (
+                      <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold tabular-nums ${scoreTone(clip.score)}`}>
+                        <Sparkles className="h-3 w-3" />
+                        {Math.round(clip.score)}
+                      </span>
+                    )}
+                    <span className="text-xs font-semibold text-dim">Review</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* ── Right: radar + cost ─────────────────────────────── */}
+        <div className="space-y-6">
+          <section className="space-y-3">
+            <SectionTitle>
+              <span className="inline-flex items-center gap-2">
+                <Zap className="h-3.5 w-3.5 text-tally" />
+                AI highlight radar
               </span>
+            </SectionTitle>
+
+            <div className={`${cardCls} p-4`}>
+              {candidates.length === 0 ? (
+                <p className="px-2 py-8 text-center text-xs leading-relaxed text-faint">
+                  Scored moments appear here in real time as streams are transcribed and evaluated.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {candidates.slice(0, 4).map((cand) => (
+                    <div key={cand.id} className="rounded-xl border border-line bg-ink p-3.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="line-clamp-1 text-xs font-semibold text-white">{cand.hook_summary}</span>
+                        <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${scoreTone(cand.score)}`}>
+                          {cand.score.toFixed(0)}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 line-clamp-2 text-[11px] italic leading-relaxed text-dim">
+                        &ldquo;{cand.evidence_quote}&rdquo;
+                      </p>
+                      <div className="mt-2 flex items-center gap-3 border-t border-line pt-2 text-[10px] text-faint">
+                        <span className="inline-flex items-center gap-1">
+                          <Gauge className="h-3 w-3" /> Excite {cand.excitement_score.toFixed(0)}%
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Activity className="h-3 w-3" /> {cand.duration_seconds.toFixed(0)}s
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Cost */}
+          <section className={`${cardCls} p-5 text-xs`}>
+            <div className="flex items-center justify-between">
+              <h4 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <Gauge className="h-4 w-4 text-tally" />
+                Cost per clip
+              </h4>
+              <Badge tone="neutral">Last {costReport?.window_days ?? 30}d</Badge>
             </div>
 
-            <div className="flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-white tracking-tight">
+            <div className="mt-4 flex items-baseline gap-2">
+              <span className="font-display text-3xl font-bold tracking-tight text-white">
                 {costReport?.cost_per_clip != null ? `$${costReport.cost_per_clip.toFixed(2)}` : '—'}
               </span>
-              <span className="text-[11px] text-slate-400">
-                per clip{costReport ? ` · ${costReport.clips_produced} produced` : ''}
+              <span className="text-[11px] text-faint">
+                {costReport ? `${costReport.clips_produced} produced` : 'awaiting sample'}
               </span>
             </div>
 
-            <div className="space-y-1.5 text-slate-400 text-[11px]">
+            <div className="mt-4 space-y-2 border-t border-line pt-3 text-[11px] text-dim">
               {(costReport?.line_items ?? []).map((item) => (
                 <div key={item.key} className="flex justify-between gap-3">
                   <span className="truncate" title={item.detail ?? item.label}>{item.label}</span>
-                  <span className="text-slate-200 font-medium shrink-0">${item.usd.toFixed(2)}</span>
+                  <span className="shrink-0 font-medium text-slate-200">${item.usd.toFixed(2)}</span>
                 </div>
               ))}
-              {!costReport && <div className="text-slate-500">Waiting for the first cost sample…</div>}
+              {!costReport && <div className="text-faint">Waiting for the first cost sample…</div>}
             </div>
 
             {costReport && (
-              <div className="pt-2 border-t border-vice-border space-y-1 text-[11px]">
+              <div className="mt-3 space-y-2 border-t border-line pt-3 text-[11px]">
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Deepgram audio</span>
-                  <span className="text-slate-200 font-medium">{costReport.usage.deepgram_minutes.toLocaleString()} mins</span>
+                  <span className="text-dim">Deepgram audio</span>
+                  <span className="font-medium text-slate-200">{costReport.usage.deepgram_minutes.toLocaleString()} min</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Total spend</span>
-                  <span className="text-slate-200 font-medium">${costReport.total_usd.toFixed(2)}</span>
+                  <span className="text-dim">Total spend</span>
+                  <span className="font-medium text-slate-200">${costReport.total_usd.toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Projected / month</span>
-                  <span className="text-slate-200 font-medium">${costReport.projected_monthly_usd.toFixed(2)}</span>
+                  <span className="text-dim">Projected / month</span>
+                  <span className="font-medium text-slate-200">${costReport.projected_monthly_usd.toFixed(2)}</span>
                 </div>
               </div>
             )}
-          </div>
+          </section>
         </div>
       </div>
     </div>
