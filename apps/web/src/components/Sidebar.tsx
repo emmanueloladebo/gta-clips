@@ -104,13 +104,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         type="button"
         onClick={() => handleSelect(item.id)}
         className={`group relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
-          isActive ? 'bg-raise text-white' : 'text-dim hover:bg-panel2 hover:text-white'
+          isActive ? 'bg-teal-50 text-accent' : 'text-dim hover:bg-panel2 hover:text-white'
         }`}
       >
         {isActive && (
-          <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-full bg-tally" />
+          <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-full bg-accent" />
         )}
-        <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-tally' : 'text-faint group-hover:text-dim'}`} />
+        <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-accent' : 'text-faint group-hover:text-dim'}`} />
         <span className="flex-1 text-left">{item.label}</span>
         {item.badge && (
           <Badge
@@ -125,7 +125,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const Brand: React.FC = () => (
     <div className="flex items-center gap-3 px-1">
-      <div className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-tally text-white shadow-glow">
+      <div className="brand-mark relative flex h-9 w-9 items-center justify-center rounded-xl bg-tally">
         <Scissors className="h-4 w-4" />
         <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-ink bg-tally animate-pulse-soft" />
       </div>
@@ -201,7 +201,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Mobile scrim */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm lg:hidden"
+        className="fixed inset-0 z-40 bg-slate-950/40 lg:hidden"
           onClick={onCloseMobile}
           aria-hidden
         />
@@ -209,7 +209,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Desktop rail + mobile drawer */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-[268px] shrink-0 flex-col border-r border-line bg-ink/95 backdrop-blur-xl transition-transform duration-200 ease-out lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-[256px] shrink-0 flex-col border-r border-line bg-panel transition-transform duration-200 ease-out lg:static lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -257,7 +257,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </aside>
 
       {/* Mobile bottom tab bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-line bg-ink/95 px-1 py-1.5 backdrop-blur-xl lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-line bg-panel px-1 py-1.5 lg:hidden">
         {quickTabs.map((item) => {
           const Icon = item.icon;
           const isActive = currentTab === item.id;

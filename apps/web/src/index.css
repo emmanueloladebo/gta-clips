@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 html,
@@ -15,24 +15,20 @@ body,
 body {
   margin: 0;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'system-ui', sans-serif;
-  color: #f4f4f5;
-  background-color: #0a0a0b;
-  background-image:
-    radial-gradient(1100px 520px at 100% -6%, rgba(255, 74, 45, 0.07), transparent 62%),
-    radial-gradient(900px 480px at -8% 106%, rgba(110, 168, 254, 0.05), transparent 58%);
-  background-attachment: fixed;
+  color: #202a2d;
+  background-color: #f2f0ea;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
 ::selection {
-  background: rgba(255, 74, 45, 0.3);
-  color: #fff;
+  background: rgba(25, 124, 120, 0.2);
+  color: #202a2d;
 }
 
 :focus-visible {
-  outline: 2px solid rgba(255, 74, 45, 0.55);
+  outline: 2px solid rgba(25, 124, 120, 0.55);
   outline-offset: 2px;
 }
 
@@ -45,20 +41,52 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(35, 46, 49, 0.18);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(35, 46, 49, 0.3);
 }
 
 @layer utilities {
-  /* Fine dotted / grid texture for hero surfaces. */
-  .bg-grid {
-    background-image:
-      linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
-    background-size: 28px 28px;
+  .app-canvas {
+    background-color: #f2f0ea;
+    color: #202a2d;
+  }
+  .app-canvas .text-white,
+  .app-canvas .text-slate-100,
+  .app-canvas .text-slate-200,
+  .app-canvas .text-slate-300 {
+    color: #202a2d;
+  }
+  .app-canvas .text-slate-400 {
+    color: #596367;
+  }
+  .app-canvas .text-slate-500,
+  .app-canvas .text-slate-600 {
+    color: #858c8e;
+  }
+  .app-canvas .text-emerald-300 {
+    color: #047857;
+  }
+  .app-canvas .text-amber-300 {
+    color: #92400e;
+  }
+  .app-canvas .text-rose-300 {
+    color: #be123c;
+  }
+  .app-canvas .text-sky-300 {
+    color: #0369a1;
+  }
+  .app-canvas .media-contrast .text-white {
+    color: #fff;
+  }
+  .app-canvas .button-contrast,
+  .app-canvas .brand-mark {
+    color: #fff;
+  }
+  .app-canvas .brand-story .text-white {
+    color: #fff;
   }
   .text-balance {
     text-wrap: balance;

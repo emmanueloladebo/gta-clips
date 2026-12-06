@@ -15,7 +15,7 @@ import shutil
 import logging
 import subprocess
 from pathlib import Path
-from typing import Optional, Tuple, List
+from typing import Dict, Optional, Tuple, List
 
 from packages.shared.config import settings
 
@@ -68,6 +68,91 @@ def build_time_step_expr(times: List[float], values: List[int]) -> str:
     for i in range(n - 2, -1, -1):
         expr = f"if(lt(t,{times[i + 1]:.2f}),{int(values[i])},{expr})"
     return expr
+
+
+def _twitch_facecam_zone(cx: float, cy: float) -> Optional[str]:
+    """Map a face center to one of the six likely Twitch webcam positions."""
+    if cx <= 0.46:
+        side = "left"
+    elif cx >= 0.54:
+        side = "right"
+    else:
+        return None
+
+    if cy < 0.36:
+        row = "top"
+    elif cy > 0.64:
+        row = "bottom"
+    else:
+        row = "middle"
+    return f"{row}_{side}"
+
+
+def select_twitch_facecam_track(
+    samples: List[Tuple[float, List[Tuple[float, float, float]]]],
+) -> Optional[Tuple[float, float, float, str]]:
+    """
+    Select a small, spatially persistent face in one of the six webcam zones.
+
+    This intentionally does not pick the largest face in the whole frame:
+    people in the watched video are commonly larger and move between cuts,
+    while the streamer webcam remains small and anchored to one edge.
+    """
+    if len(samples) < 2:
+        return None
+
+    max_face_area = 0.05
+    track_radius = 0.12
+    min_support = max(2, math.ceil(len(samples) * 0.25))
+    zones: Dict[str, List[Tuple[int, float, float, float]]] = {}
+
+    for frame_index, (_t, faces) in enumerate(samples):
+        for cx, cy, area in faces:
+            zone = _twitch_facecam_zone(cx, cy)
+            if zone is None or area <= 0.0 or area > max_face_area:
+                continue
+            zones.setdefault(zone, []).append((frame_index, cx, cy, area))
+
+    best_track: Optional[Tuple[float, float, float, str]] = None
+    best_rank: Optional[Tuple[float, int, float, float]] = None
+
+    for zone, observations in zones.items():
+        for anchor in observations:
+            _, anchor_x, anchor_y, anchor_area = anchor
+            by_frame: Dict[int, Tuple[float, float, float]] = {}
+            for frame_index, cx, cy, area in observations:
+                distance = math.hypot(cx - anchor_x, cy - anchor_y)
+                scale_ratio = area / anchor_area
+                if distance > track_radius or not 0.35 <= scale_ratio <= 2.8:
+                    continue
+                previous = by_frame.get(frame_index)
+                if previous is None or distance < math.hypot(
+                    previous[0] - anchor_x, previous[1] - anchor_y
+                ):
+                    by_frame[frame_index] = (cx, cy, area)
+
+            support = len(by_frame)
+            if support < min_support:
+                continue
+
+            points = list(by_frame.values())
+            cx = sorted(point[0] for point in points)[support // 2]
+            cy = sorted(point[1] for point in points)[support // 2]
+            area = sorted(point[2] for point in points)[support // 2]
+            spread = sum(math.hypot(point[0] - cx, point[1] - cy) for point in points) / support
+
+            # Persistence is primary; stable location and a small face break ties.
+            rank = (
+                support / len(samples) * 3.0 + max(0.0, 1.0 - spread / track_radius),
+                support,
+                -spread,
+                -area,
+            )
+            if best_rank is None or rank > best_rank:
+                best_rank = rank
+                best_track = (cx, cy, area, zone)
+
+    return best_track
 
 
 class FacecamDetector:
@@ -159,7 +244,12 @@ class FacecamDetector:
         return samples
 
     def _sample_all_faces(
-        self, video_path: str, start_sec: float, duration_sec: float, sample_fps: float = 1.0
+        self,
+        video_path: str,
+        start_sec: float,
+        duration_sec: float,
+        sample_fps: float = 1.0,
+        min_face_size_fraction: float = 0.04,
     ) -> List[Tuple[float, List[Tuple[float, float, float]]]]:
         """
         Returns per-frame faces as (t_seconds, [(center_x_frac, center_y_frac, size_frac), ...]).
@@ -180,7 +270,10 @@ class FacecamDetector:
                     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
                     faces = self.cascade.detectMultiScale(
                         gray, scaleFactor=1.1, minNeighbors=5,
-                        minSize=(int(w * 0.04), int(h * 0.04))
+                        minSize=(
+                            max(16, int(w * min_face_size_fraction)),
+                            max(16, int(h * min_face_size_fraction)),
+                        )
                     )
                     for (fx, fy, fw, fh) in faces:
                         faces_out.append((((fx + fw / 2.0) / w), ((fy + fh / 2.0) / h), (fw * fh) / float(w * h)))
@@ -394,9 +487,9 @@ class FacecamDetector:
         time-varying track. The crop width scales with the detected face size so
         the framing stays head-and-shoulders instead of a tight close-up.
 
-        Returns (crop_filter_or_None, reason). Returns (None, reason) when the
-        source cannot be read or no face is found; the caller then fills the
-        panel with the full frame.
+        Returns (crop_filter_or_None, reason). A missing stable webcam track
+        leaves the caller with a neutral panel rather than a crop of watched
+        content.
         """
         if not os.path.exists(video_path):
             return None, "unavailable"
@@ -405,26 +498,21 @@ class FacecamDetector:
         if W <= 0 or H <= 0:
             return None, "no_dimensions"
 
-        raw = self._sample_all_faces(video_path, start_sec, duration_sec, sample_fps)
-        centers: List[Tuple[float, float]] = []
-        widths: List[float] = []
-        for _t, faces in raw:
-            if not faces:
-                continue
-            # The largest face is the streamer's webcam; rendered game characters
-            # are not detected by the Haar cascade.
-            cx, cy, size_frac = max(faces, key=lambda f: f[2])
-            centers.append((cx, cy))
-            widths.append(math.sqrt(max(size_frac, 1e-6)))
+        raw = self._sample_all_faces(
+            video_path,
+            start_sec,
+            duration_sec,
+            sample_fps,
+            min_face_size_fraction=0.018,
+        )
+        track = select_twitch_facecam_track(raw)
+        if not track:
+            return None, "no_stable_facecam"
 
-        if not centers:
-            return None, "no_faces"
+        cx_frac, cy_frac, size_frac, zone = track
+        w_frac = math.sqrt(max(size_frac, 1e-6))
 
-        cx_frac = sorted(c[0] for c in centers)[len(centers) // 2]
-        cy_frac = sorted(c[1] for c in centers)[len(centers) // 2]
-        w_frac = sorted(widths)[len(widths) // 2]
-
-        crop_w = int(round(W * min(0.60, max(0.22, w_frac * 3.2))))
+        crop_w = int(round(W * min(0.48, max(0.12, w_frac * 3.8))))
         crop_h = int(round(crop_w / max(0.5, target_ratio)))
         crop_w = min(crop_w, W)
         crop_h = min(crop_h, H)
@@ -439,7 +527,7 @@ class FacecamDetector:
         y -= y % 2
 
         crop_filter = f"crop=w={crop_w}:h={crop_h}:x={x}:y={y}"
-        logger.info(f"Facecam panel crop ({len(centers)} samples): {crop_filter}")
+        logger.info(f"Twitch facecam selected in {zone}: {crop_filter}")
         return crop_filter, "facecam"
 
 

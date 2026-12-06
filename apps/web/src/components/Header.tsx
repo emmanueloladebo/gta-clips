@@ -29,7 +29,7 @@ export const Header: React.FC<HeaderProps> = ({
   const workersActive = health?.workers_active ?? 1;
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-line bg-ink/90 px-3 backdrop-blur-xl lg:hidden">
+    <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-line bg-panel px-3 lg:hidden">
       <div className="flex min-w-0 items-center gap-2.5">
         {onToggleMobileMenu && (
           <button
@@ -42,7 +42,7 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         )}
         <div className="flex items-center gap-2">
-          <div className="relative flex h-8 w-8 items-center justify-center rounded-lg bg-tally text-white">
+          <div className="brand-mark relative flex h-8 w-8 items-center justify-center rounded-lg bg-tally">
             <Scissors className="h-3.5 w-3.5" />
           </div>
           <span className="font-display text-sm font-bold tracking-tight text-white">Clip Studio</span>

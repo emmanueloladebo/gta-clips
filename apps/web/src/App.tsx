@@ -11,6 +11,7 @@ import { PublishingView } from './components/PublishingView';
 import { StorageView } from './components/StorageView';
 import { SettingsView } from './components/SettingsView';
 import { LoginModal } from './components/LoginModal';
+import { Badge } from './ui';
 
 export const App: React.FC = () => {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(Boolean(getAuthToken()));
@@ -210,14 +211,26 @@ export const App: React.FC = () => {
     setAiSettings(updated);
   };
 
+  if (!isAuthenticated) {
+    return <LoginModal onLogin={handleLogin} />;
+  }
+
   const pendingClipsCount = clips.filter((c) => c.approval_status === 'pending_review').length;
   const liveStreamersCount = streamers.filter((s) => s.live_status === 'live').length;
   const isAdmin = currentUser ? currentUser.is_admin : true;
+  const sectionLabels: Record<string, string> = {
+    overview: 'Overview',
+    streamers: 'Streamers',
+    collections: 'Collections',
+    review: 'Review Station',
+    publishing: 'Publishing',
+    storage: 'Storage',
+    settings: 'Settings',
+  };
+  const currentSection = sectionLabels[currentTab] || 'Workspace';
 
   return (
-    <div className="relative flex min-h-screen bg-ink text-slate-100">
-      {!isAuthenticated && <LoginModal onLogin={handleLogin} />}
-
+    <div className="app-canvas relative flex min-h-screen text-slate-100">
       <Sidebar
         currentTab={currentTab}
         onTabChange={setCurrentTab}
@@ -242,8 +255,24 @@ export const App: React.FC = () => {
           liveCount={liveStreamersCount}
         />
 
-        <main className="flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-10 lg:pb-12 lg:pt-9">
-          <div className="mx-auto w-full max-w-[1440px] animate-fade-up" key={currentTab}>
+        <header className="hidden h-[72px] shrink-0 items-center justify-between border-b border-line bg-panel px-8 lg:flex xl:px-10">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-faint">Clip Studio / Workspace</p>
+            <p className="mt-1 font-display text-sm font-semibold text-white">{currentSection}</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-dim">Capture status</span>
+            <Badge
+              tone={liveStreamersCount > 0 ? 'tally' : 'neutral'}
+              dot={liveStreamersCount > 0 ? 'bg-tally' : 'bg-faint'}
+            >
+              {liveStreamersCount > 0 ? `${liveStreamersCount} live` : 'Monitoring'}
+            </Badge>
+          </div>
+        </header>
+
+        <main className="flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-8 lg:pb-12 lg:pt-8 xl:px-10">
+          <div className="mx-auto w-full max-w-[1560px] animate-fade-up" key={currentTab}>
             {currentTab === 'overview' && (
               <OverviewView
                 metrics={metrics}

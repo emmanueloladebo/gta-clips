@@ -33,28 +33,25 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-[60] grid overflow-y-auto bg-ink lg:grid-cols-[1.05fr_1fr]">
+    <div className="app-canvas isolate grid min-h-screen w-full overflow-y-auto lg:grid-cols-[1.05fr_1fr]">
       {/* ── Brand / story panel ───────────────────────────────── */}
-      <aside className="relative hidden flex-col justify-between overflow-hidden border-r border-line bg-panel p-10 lg:flex xl:p-14">
-        <div className="absolute inset-0 bg-grid opacity-[0.55]" />
-        <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-tally/20 blur-[120px]" />
-        <div className="pointer-events-none absolute -bottom-32 -left-24 h-80 w-80 rounded-full bg-sky-500/10 blur-[130px]" />
+      <aside className="brand-story relative hidden flex-col justify-between overflow-hidden bg-accent p-10 lg:flex xl:p-14">
 
         <div className="relative flex items-center gap-3">
-          <div className="relative flex h-11 w-11 items-center justify-center rounded-2xl bg-tally text-white shadow-glow">
+          <div className="brand-mark relative flex h-11 w-11 items-center justify-center rounded-2xl bg-tally">
             <Scissors className="h-5 w-5" />
-            <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-panel bg-tally animate-pulse-soft" />
+            <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-accent bg-tally" />
           </div>
           <div>
             <div className="font-display text-base font-bold tracking-tight text-white">Clip Studio</div>
-            <div className="text-[10px] font-semibold uppercase tracking-[0.24em] text-faint">Live Pipeline</div>
+            <div className="text-[10px] font-semibold uppercase tracking-[0.24em] text-white/70">Live Pipeline</div>
           </div>
         </div>
 
         <div className="relative space-y-7">
           <div>
-            <span className="inline-flex items-center gap-2 rounded-full border border-tally/30 bg-tally/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-[#FF8A73]">
-              <span className="h-1.5 w-1.5 rounded-full bg-tally animate-pulse-soft" />
+            <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-white">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#F0B56B]" />
               Highlight engine
             </span>
             <h1 className="mt-5 font-display text-4xl font-bold leading-[1.08] tracking-tight text-white xl:text-5xl">
@@ -63,7 +60,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin }) => {
               into viral clips,
               <span className="text-tally"> automatically.</span>
             </h1>
-            <p className="mt-5 max-w-md text-sm leading-relaxed text-dim text-balance">
+            <p className="mt-5 max-w-md text-sm leading-relaxed text-white/75 text-balance">
               Clip Studio watches your channels, cuts the sharpest moments, frames them for vertical,
               and lines them up for review — so you only ship the best.
             </p>
@@ -74,12 +71,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin }) => {
               const Icon = f.icon;
               return (
                 <li key={f.title} className="flex items-start gap-3.5">
-                  <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-ink text-tally">
+                  <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white">
                     <Icon className="h-4 w-4" />
                   </span>
                   <div>
                     <p className="text-sm font-semibold text-white">{f.title}</p>
-                    <p className="text-xs leading-relaxed text-dim">{f.desc}</p>
+                    <p className="text-xs leading-relaxed text-white/70">{f.desc}</p>
                   </div>
                 </li>
               );
@@ -87,7 +84,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin }) => {
           </ul>
         </div>
 
-        <div className="relative flex items-center gap-2 text-[11px] font-medium text-faint">
+        <div className="relative flex items-center gap-2 text-[11px] font-medium text-white/65">
           <ShieldCheck className="h-3.5 w-3.5" />
           Private workspace · your media stays yours
         </div>
@@ -98,7 +95,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin }) => {
         <div className="w-full max-w-sm">
           {/* Compact brand for mobile */}
           <div className="mb-8 flex items-center gap-3 lg:hidden">
-            <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-tally text-white shadow-glow">
+            <div className="brand-mark relative flex h-10 w-10 items-center justify-center rounded-xl bg-tally">
               <Scissors className="h-4 w-4" />
             </div>
             <div>

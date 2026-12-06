@@ -40,16 +40,32 @@ def test_ffmpeg_filter_construction():
 def test_twitch_desktop_filter_construction():
     worker = FFmpegRenderWorker()
 
-    # No real source: the facecam crop falls back to the full frame in the panel.
+    # With no confidently detected face, never put the watched video in the webcam panel.
     layout = worker._build_filter_for_layout(
         "twitch_desktop", "does_not_exist.mp4", start_sec=0.0, duration_sec=10.0, badge_y=100
     )
     assert "vstack=inputs=3" in layout
-    assert f"crop=1080:{TWITCH_FACE_PANEL_H}" in layout
+    assert f"color=c=0x1c2830:s=1080x{TWITCH_FACE_PANEL_H}" in layout
     assert f"crop=1080:{TWITCH_GAME_PANEL_H}" in layout
     # Bands must exactly fill the 1920px canvas (380 headline backdrop + face + game).
     assert 380 + TWITCH_FACE_PANEL_H + TWITCH_GAME_PANEL_H == 1920
     assert "[final_v]" in layout
+
+
+def test_twitch_desktop_uses_selected_facecam_crop(monkeypatch):
+    worker = FFmpegRenderWorker()
+    monkeypatch.setattr(
+        "workers.render_worker.facecam_detector.build_facecam_crop",
+        lambda **_kwargs: ("crop=w=320:h=200:x=1450:y=700", "facecam"),
+    )
+
+    layout = worker._twitch_desktop_filter(
+        "source.mp4", start_sec=0.0, duration_sec=10.0, badge_y=100
+    )
+
+    assert "[0:v]crop=w=320:h=200:x=1450:y=700" in layout
+    assert "color=c=0x1c2830" not in layout
+    assert "[facepanel]" in layout
 
 
 def test_headline_plate_is_opaque():

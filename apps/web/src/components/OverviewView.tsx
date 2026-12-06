@@ -51,6 +51,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       <PageHeader
         icon={LayoutDashboard}
         eyebrow="Command Center"
+        accent="violet"
         title="Overview"
         subtitle="Live capture health, the review queue, and pipeline spend — all in one place."
         actions={
@@ -142,7 +143,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {liveStreamers.map((s) => (
                   <div key={s.id} className={`${cardCls} relative overflow-hidden p-5`}>
-                    <span className="absolute right-0 top-0 h-24 w-24 -translate-y-8 translate-x-8 rounded-full bg-tally/15 blur-2xl" />
                     <div className="relative flex items-center justify-between">
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-tally/15 text-[11px] font-bold uppercase text-[#FF8A73]">

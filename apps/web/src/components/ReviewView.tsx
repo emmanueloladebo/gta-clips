@@ -330,6 +330,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       <PageHeader
         icon={Video}
         eyebrow="Studio"
+        accent="tally"
         title="Review Station"
         subtitle="Frame, caption and approve your vertical highlights before they ship."
         actions={
@@ -439,7 +440,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                     type="button"
                     onClick={handleBulkReRender}
                     disabled={isBulkRendering || selectedClipIds.length > 10}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-tally px-3 py-2 text-[11px] font-bold text-white shadow-glow transition-all hover:brightness-110 disabled:opacity-40 disabled:shadow-none"
+                    className="button-contrast inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-tally px-3 py-2 text-[11px] font-bold transition-colors hover:bg-tally-dim disabled:opacity-40"
                   >
                     <RefreshCw className={`h-3 w-3 ${isBulkRendering ? 'animate-spin' : ''}`} />
                     {isBulkRendering ? 'Queuing…' : `Render (${selectedClipIds.length})`}
@@ -573,8 +574,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                 {/* Preview */}
                 <div className="flex flex-col items-center xl:sticky xl:top-4">
                   <div className="relative mx-auto w-full max-w-[264px]">
-                    <div className="absolute -inset-3 rounded-[2rem] bg-gradient-to-br from-tally/25 via-transparent to-sky-500/15 opacity-70 blur-xl" />
-                    <div className="relative flex aspect-[9/16] items-center justify-center overflow-hidden rounded-[1.75rem] border border-line bg-black shadow-pop">
+                    <div className="media-contrast relative flex aspect-[9/16] items-center justify-center overflow-hidden rounded-[1.25rem] border border-line bg-black">
                       <span className="absolute left-1/2 top-2 z-20 h-1.5 w-16 -translate-x-1/2 rounded-full bg-white/15" />
                       {videoLoading && (showDraft || playerActive) && (
                         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-black/70 text-slate-300">
@@ -598,7 +598,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                             decoding="async"
                             className="absolute inset-0 h-full w-full object-cover"
                           />
-                          <span className="relative z-10 flex items-center gap-2 rounded-full bg-black/70 px-4 py-2.5 text-xs font-bold text-white ring-1 ring-white/20 transition-transform group-hover:scale-105">
+                              <span className="relative z-10 flex items-center gap-2 rounded-full bg-black/75 px-4 py-2.5 text-xs font-bold text-white transition-transform group-hover:scale-105">
                             <Play className="h-4 w-4 fill-current" />
                             Play
                           </span>
@@ -727,7 +727,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                             }`}
                           >
                             <LayoutPreviewThumb clipId={activeClip.id} layout={option.value} />
-                            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-1.5 pb-1 pt-4">
+                            <div className="absolute inset-x-0 bottom-0 bg-black/80 px-1.5 pb-1 pt-4">
                               <p className="truncate text-[9px] font-bold leading-tight text-white">{option.short}</p>
                             </div>
                             {selected && (
@@ -776,7 +776,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
               </div>
 
               {/* Sticky action bar */}
-              <div className="sticky bottom-0 border-t border-line bg-panel/95 backdrop-blur">
+              <div className="sticky bottom-0 border-t border-line bg-panel">
                 {rejectOpen && (
                   <div className="space-y-3 border-b border-line bg-rose-500/[0.04] px-5 pb-3 pt-4">
                     <div className="flex items-center justify-between">
@@ -868,7 +868,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                   <button
                     onClick={() => handleApprove(false)}
                     disabled={isProcessing}
-                    className="flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-emerald-500/20 transition-all hover:opacity-95 disabled:opacity-50"
+                    className="button-contrast flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-5 py-2.5 text-xs font-bold transition-colors hover:bg-emerald-800 disabled:opacity-50"
                   >
                     <Check className="h-4 w-4" />
                     Approve &amp; Queue

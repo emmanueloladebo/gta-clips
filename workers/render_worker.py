@@ -25,6 +25,7 @@ import os
 import re
 import hashlib
 import asyncio
+import logging
 import subprocess
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -36,6 +37,8 @@ from packages.shared.database import AsyncSessionLocal
 from packages.shared.models import Candidate, Segment, StreamSession, Streamer, Clip, UsageRecord
 from packages.shared.enums import CandidateStatus, ApprovalStatus, MetricType, ClipLayout
 from workers.facecam_detector import facecam_detector
+
+logger = logging.getLogger("render_worker")
 
 
 OUTPUT_W = 1080
@@ -64,7 +67,7 @@ PREVIEW_H = 960
 PREVIEW_SECONDS = 4.0
 # Bump whenever the headline badge or layout geometry changes so stale cached
 # previews on scratch disk are automatically bypassed.
-PREVIEW_STYLE_VERSION = "v6"
+PREVIEW_STYLE_VERSION = "v7"
 
 # Lightweight playback proxy: the in-app player streams this instead of the
 # full 1080x1920 master, cutting mobile data per view by roughly 6-8x. The
@@ -201,24 +204,36 @@ class FFmpegRenderWorker:
         Three stacked bands: a blurred headline backdrop, the streamer's webcam
         facecam, then the main gameplay filling the bottom.
 
-        The face band is cropped around the detected webcam face (falling back to
-        the full frame when no face is found), so a desktop game stream shows the
-        streamer on top and the action below on a 9:16 canvas.
+        The face band uses a small face tracked in one of six stable side zones.
+        If that webcam cannot be located confidently, the band stays neutral
+        instead of accidentally enlarging a person from the watched video.
         """
-        face_crop, _reason = facecam_detector.build_facecam_crop(
+        face_crop, reason = facecam_detector.build_facecam_crop(
             video_path=input_file,
             start_sec=start_sec,
             duration_sec=duration_sec,
             target_ratio=OUTPUT_W / float(TWITCH_FACE_PANEL_H),
         )
-        face_src = f"[0:v]{face_crop}," if face_crop else "[0:v]"
+        if face_crop:
+            face_chain = (
+                f"[0:v]{face_crop},scale={OUTPUT_W}:{TWITCH_FACE_PANEL_H}:"
+                f"force_original_aspect_ratio=increase,crop={OUTPUT_W}:{TWITCH_FACE_PANEL_H},"
+                f"setsar=1[facepanel];"
+            )
+        else:
+            # Never enlarge the watched video into the webcam band when no
+            # stable streamer facecam was found.
+            logger.warning("Twitch facecam was not confidently located (%s); using neutral panel", reason)
+            face_chain = (
+                f"color=c=0x1c2830:s={OUTPUT_W}x{TWITCH_FACE_PANEL_H}:r=30,"
+                "setsar=1[facepanel];"
+            )
         chain = (
             # Headline backdrop: a blurred slice of the source behind the plate.
             f"[0:v]scale={OUTPUT_W}:{HEADLINE_BAND_H}:force_original_aspect_ratio=increase,"
             f"crop={OUTPUT_W}:{HEADLINE_BAND_H},gblur=sigma=30,setsar=1[head];"
             # Streamer's webcam face on top.
-            f"{face_src}scale={OUTPUT_W}:{TWITCH_FACE_PANEL_H}:force_original_aspect_ratio=increase,"
-            f"crop={OUTPUT_W}:{TWITCH_FACE_PANEL_H},setsar=1[facepanel];"
+            f"{face_chain}"
             # Main gameplay at the bottom, edge to edge.
             f"[0:v]scale={OUTPUT_W}:{TWITCH_GAME_PANEL_H}:force_original_aspect_ratio=increase,"
             f"crop={OUTPUT_W}:{TWITCH_GAME_PANEL_H},setsar=1[game];"

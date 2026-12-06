@@ -17,7 +17,7 @@ export const insetCls = 'rounded-xl bg-ink border border-line';
    Form controls
    ───────────────────────────────────────────────────────────── */
 
-const focusRing = 'focus:outline-none focus:border-tally/60 focus:ring-4 focus:ring-tally/10';
+const focusRing = 'focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/15';
 
 export const inputCls =
   `w-full px-3.5 py-2.5 rounded-xl bg-ink border border-line text-sm text-white placeholder-faint transition-all ${focusRing}`;
@@ -35,33 +35,72 @@ export const labelCls = 'block text-xs font-semibold text-dim mb-1.5';
    ───────────────────────────────────────────────────────────── */
 
 export const btnPrimary =
-  'inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-tally text-white text-sm font-semibold shadow-glow hover:brightness-[1.08] active:brightness-95 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed transition-all';
+  'inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-tally text-white text-sm font-semibold shadow-sm hover:bg-tally-dim active:brightness-95 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed transition-colors';
 
 export const btnGhost =
-  'inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-panel2 border border-line text-sm font-semibold text-dim hover:text-white hover:border-lineS hover:bg-raise disabled:opacity-40 disabled:cursor-not-allowed transition-colors';
+  'inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-panel border border-line text-sm font-semibold text-dim hover:text-white hover:border-lineS hover:bg-panel2 disabled:opacity-40 disabled:cursor-not-allowed transition-colors';
 
 export const btnQuiet =
-  'inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-dim hover:text-white hover:bg-raise transition-colors';
+  'inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-dim hover:text-white hover:bg-panel2 transition-colors';
 
 export const btnDanger =
   'inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm font-semibold text-rose-300 hover:bg-rose-500/20 disabled:opacity-40 transition-colors';
 
 export const iconBtnCls =
-  'inline-flex items-center justify-center h-8 w-8 rounded-lg text-dim hover:text-white hover:bg-raise transition-colors';
+  'inline-flex items-center justify-center h-8 w-8 rounded-lg text-dim hover:text-white hover:bg-panel2 transition-colors';
 
 /* ─────────────────────────────────────────────────────────────
    Badge
    ───────────────────────────────────────────────────────────── */
 
-export type Tone = 'neutral' | 'tally' | 'ok' | 'warn' | 'info' | 'danger';
+export type Tone =
+  | 'neutral'
+  | 'tally'
+  | 'violet'
+  | 'pink'
+  | 'cyan'
+  | 'gold'
+  | 'ok'
+  | 'warn'
+  | 'info'
+  | 'danger';
 
 const TONES: Record<Tone, string> = {
-  neutral: 'bg-white/[0.06] text-dim border-line',
-  tally: 'bg-tally/15 text-[#FF8A73] border-tally/30',
-  ok: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25',
-  warn: 'bg-amber-500/10 text-amber-300 border-amber-500/25',
-  info: 'bg-sky-500/10 text-sky-300 border-sky-500/25',
-  danger: 'bg-rose-500/10 text-rose-300 border-rose-500/25',
+  neutral: 'bg-slate-100 text-slate-700 border-slate-200',
+  tally: 'bg-orange-50 text-orange-800 border-orange-200',
+  violet: 'bg-teal-50 text-teal-800 border-teal-200',
+  pink: 'bg-rose-50 text-rose-800 border-rose-200',
+  cyan: 'bg-cyan-50 text-cyan-800 border-cyan-200',
+  gold: 'bg-amber-50 text-amber-800 border-amber-200',
+  ok: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  warn: 'bg-amber-50 text-amber-800 border-amber-200',
+  info: 'bg-sky-50 text-sky-800 border-sky-200',
+  danger: 'bg-rose-50 text-rose-800 border-rose-200',
+};
+
+/** Text colour for eyebrow / accent labels, keyed by tone. */
+const ACCENT_TEXT: Record<Tone, string> = {
+  neutral: 'text-dim',
+  tally: 'text-tally',
+  violet: 'text-accent',
+  pink: 'text-rose-700',
+  cyan: 'text-cyan-800',
+  gold: 'text-amber-700',
+  ok: 'text-emerald-700',
+  warn: 'text-amber-700',
+  info: 'text-sky-700',
+  danger: 'text-rose-700',
+};
+
+/** Brand identity per streaming platform. */
+export const platformTone = (platform?: string): { tone: Tone; tile: string; label: string } => {
+  if (platform === 'twitch') {
+    return { tone: 'violet', tile: 'bg-violet-50 text-violet-800 border-violet-200', label: 'Twitch' };
+  }
+  if (platform === 'tiktok') {
+    return { tone: 'cyan', tile: 'bg-cyan-50 text-cyan-800 border-cyan-200', label: 'TikTok' };
+  }
+  return { tone: 'neutral', tile: 'bg-slate-100 text-slate-700 border-slate-200', label: platform || '—' };
 };
 
 export const Badge: React.FC<{
@@ -89,6 +128,7 @@ interface PageHeaderProps {
   subtitle?: React.ReactNode;
   leading?: React.ReactNode;
   actions?: React.ReactNode;
+  accent?: Tone;
 }
 
 /** Consistent page heading at the top of every view. */
@@ -99,16 +139,19 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   subtitle,
   leading,
   actions,
+  accent = 'tally',
 }) => (
   <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
     <div className={`flex min-w-0 ${leading ? 'items-center gap-3' : 'items-start'}`}>
       {leading}
       <div className="min-w-0">
-        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.22em] text-tally">
-          <Icon className="h-3.5 w-3.5" />
+        <div className={`flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.22em] ${ACCENT_TEXT[accent]}`}>
+          <span className={`flex h-5 w-5 items-center justify-center rounded-md border ${TONES[accent]}`}>
+            <Icon className="h-3 w-3" />
+          </span>
           {eyebrow}
         </div>
-        <h1 className="mt-1.5 font-display text-[26px] font-bold leading-tight tracking-tight text-white sm:text-[30px]">
+        <h1 className="mt-2 font-display text-[26px] font-bold leading-tight tracking-tight text-white sm:text-[30px]">
           {title}
         </h1>
         {subtitle && <p className="mt-1 max-w-2xl text-sm text-dim">{subtitle}</p>}
@@ -149,7 +192,7 @@ export const StatCard: React.FC<{
       onClick ? 'cursor-pointer' : 'cursor-default'
     }`}
   >
-    <div className="flex items-start justify-between">
+    <div className="relative flex items-start justify-between">
       <span className="text-xs font-medium text-dim">{label}</span>
       <span
         className={`flex h-8 w-8 items-center justify-center rounded-lg border ${TONES[tone]}`}
@@ -157,10 +200,10 @@ export const StatCard: React.FC<{
         <Icon className="h-4 w-4" />
       </span>
     </div>
-    <div className="mt-4 font-display text-[26px] font-bold leading-none tracking-tight text-white">
+    <div className="relative mt-4 font-display text-[26px] font-bold leading-none tracking-tight text-white">
       {value}
     </div>
-    {hint && <div className="mt-2 text-xs text-faint">{hint}</div>}
+    {hint && <div className="relative mt-2 text-xs text-faint">{hint}</div>}
   </button>
 );
 
@@ -186,7 +229,7 @@ export const Segmented = <T extends string>({
         type="button"
         onClick={() => onChange(opt.key)}
         className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-          value === opt.key ? 'bg-raise text-white' : 'text-dim hover:text-white'
+          value === opt.key ? 'bg-accent text-white' : 'text-dim hover:text-white'
         }`}
       >
         {opt.label}
@@ -240,7 +283,7 @@ export const Modal: React.FC<{
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-md sm:items-center sm:p-4">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/40 p-0 sm:items-center sm:p-4">
       <div
         className="absolute inset-0"
         onClick={onClose}
@@ -287,7 +330,7 @@ export const Toggle: React.FC<{
     disabled={disabled}
     onClick={() => onChange(!checked)}
     className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors disabled:opacity-40 ${
-      checked ? 'border-tally/40 bg-tally/80' : 'border-line bg-raise'
+      checked ? 'border-accent bg-accent' : 'border-line bg-raise'
     }`}
   >
     <span
@@ -303,7 +346,5 @@ export const Toggle: React.FC<{
    ───────────────────────────────────────────────────────────── */
 
 export const Skeleton: React.FC<{ className?: string }> = ({ className = '' }) => (
-  <div className={`relative overflow-hidden rounded-xl bg-raise ${className}`}>
-    <div className="absolute inset-0 -translate-x-full animate-shimmer bg-gradient-to-r from-transparent via-white/5 to-transparent" />
-  </div>
+  <div className={`animate-pulse rounded-xl bg-raise ${className}`} />
 );

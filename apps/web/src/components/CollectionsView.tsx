@@ -13,7 +13,7 @@ import {
 import { Clip, Streamer, clipLayoutLabel } from '../types';
 import { api } from '../api';
 import { scoreTone, ScoreFilterKey, SCORE_FILTERS, matchesScoreFilter } from '../score';
-import { PageHeader, Badge, inputCls, selectCls, cardCls } from '../ui';
+import { PageHeader, Badge, inputCls, selectCls, cardCls, platformTone } from '../ui';
 import type { Tone } from '../ui';
 
 interface CollectionsViewProps {
@@ -112,6 +112,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
         <PageHeader
           icon={FolderOpen}
           eyebrow="Collection"
+          accent="cyan"
           title={activeCollection.displayName}
           subtitle={`${activeCollection.clips.length} total clip${activeCollection.clips.length === 1 ? '' : 's'} in this collection`}
           leading={
@@ -134,7 +135,9 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
           }
           actions={
             <>
-              <Badge tone="tally" className="capitalize">{activeCollection.platform}</Badge>
+              <Badge tone={platformTone(activeCollection.platform).tone}>
+                {platformTone(activeCollection.platform).label}
+              </Badge>
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint" />
                 <input
@@ -180,7 +183,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
               const isPlaying = playingClipId === clip.id;
               return (
                 <div key={clip.id} className={`${cardCls} flex flex-col justify-between overflow-hidden transition-colors hover:border-lineS`}>
-                  <div className="relative aspect-[9/16] max-h-[360px] w-full overflow-hidden bg-black">
+                  <div className="media-contrast relative aspect-[9/16] max-h-[360px] w-full overflow-hidden bg-black">
                     {isPlaying ? (
                       <video
                         src={api.clipPreviewUrl(clip.id, clip.file_size_bytes)}
@@ -217,7 +220,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                     </div>
                     {typeof clip.score === 'number' && (
                       <div
-                        className={`absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold tabular-nums backdrop-blur-md ${scoreTone(clip.score)}`}
+                        className={`absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold tabular-nums ${scoreTone(clip.score)}`}
                         title={`AI virality score ${Math.round(clip.score)}/100`}
                       >
                         <Sparkles className="h-3 w-3" />
@@ -246,7 +249,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                       <a
                         href={api.clipDownloadUrl(clip.id)}
                         download
-                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-tally px-3 py-2 text-xs font-bold text-white shadow-glow transition-all hover:brightness-110"
+                        className="button-contrast inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-tally px-3 py-2 text-xs font-bold transition-colors hover:bg-tally-dim"
                       >
                         <Download className="h-3.5 w-3.5" />
                         Download
@@ -274,6 +277,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
       <PageHeader
         icon={FolderOpen}
         eyebrow="Collections"
+        accent="cyan"
         title="Clips by Streamer"
         subtitle="Open any streamer to browse, preview and download every clip made from their streams."
         actions={
@@ -316,7 +320,9 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-semibold text-white">{col.displayName}</span>
-                      <Badge tone="neutral" className="capitalize">{col.platform}</Badge>
+                      <Badge tone={platformTone(col.platform).tone}>
+                        {platformTone(col.platform).label}
+                      </Badge>
                       {col.avgScore !== null && (
                         <span
                           className={`inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${scoreTone(col.avgScore)}`}
@@ -334,7 +340,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
               </div>
 
               {col.latestClip ? (
-                <div className="relative h-40 w-full overflow-hidden rounded-xl border border-line bg-black">
+                <div className="media-contrast relative h-40 w-full overflow-hidden rounded-xl border border-line bg-black">
                   <img
                     src={api.clipThumbUrl(col.latestClip.id, 480, col.latestClip.file_size_bytes)}
                     alt={col.latestClip.title}
@@ -342,7 +348,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                     decoding="async"
                     className="h-full w-full object-cover opacity-85 transition-opacity group-hover:opacity-100"
                   />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/60 to-transparent p-2.5">
+                  <div className="absolute inset-x-0 bottom-0 bg-black/80 p-2.5">
                     <p className="line-clamp-2 text-[11px] font-semibold text-white">{col.latestClip.title}</p>
                   </div>
                 </div>

@@ -3,12 +3,12 @@
 /** Colour tone for a score (0–100): green = strong, lime = good, amber = borderline, rose = weak. */
 export const scoreTone = (score: number): string =>
   score >= 85
-    ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
     : score >= 75
-      ? 'bg-lime-500/10 text-lime-300 border-lime-500/30'
+      ? 'bg-lime-50 text-lime-800 border-lime-200'
       : score >= 65
-        ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-        : 'bg-rose-500/10 text-rose-300 border-rose-500/30';
+        ? 'bg-amber-50 text-amber-800 border-amber-200'
+        : 'bg-rose-50 text-rose-800 border-rose-200';
 
 /** Minimum-score filter. Anything at/above the picked bar is kept. */
 export type ScoreFilterKey = 'all' | '85' | '75' | '65' | 'low';
