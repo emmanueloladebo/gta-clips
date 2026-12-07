@@ -1,6 +1,9 @@
 # Copy to .env on the CLOUD SERVER only. Do not commit actual values.
 APP_ENV=production
+# Must be a DNS name (Let's Encrypt will not issue a cert for a bare IP).
+# No domain yet? Use sslip.io, e.g. 203.0.113.10.sslip.io
 PUBLIC_BASE_URL=https://YOUR_DOMAIN
+PUBLIC_DOMAIN=YOUR_DOMAIN
 DATABASE_URL=postgresql+psycopg://app:CHANGE_ME@postgres:5432/clips
 REDIS_URL=redis://redis:6379/0
 SESSION_SECRET=REPLACE_WITH_STRONG_RANDOM_VALUE

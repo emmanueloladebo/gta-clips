@@ -167,10 +167,30 @@ nano .env
 Set these basic settings inside the file:
 ```env
 APP_ENV=production
-PUBLIC_BASE_URL=http://YOUR_ELASTIC_IP
-PUBLIC_DOMAIN=YOUR_ELASTIC_IP
+PUBLIC_BASE_URL=https://16.192.80.171.sslip.io
+PUBLIC_DOMAIN=16.192.80.171.sslip.io
 SESSION_SECRET=make_up_a_long_random_secret_string_here
 ```
+
+**Both values must be a DNS name, not a raw IP.** Caddy issues the TLS certificate
+with Let's Encrypt, and Let's Encrypt will not issue certificates for bare IP
+addresses. If you have no domain yet, use `sslip.io`, which resolves any
+IP-shaped name to that IP for free:
+
+```env
+PUBLIC_DOMAIN=<your-ip-with-dots>.sslip.io
+PUBLIC_BASE_URL=https://<your-ip-with-dots>.sslip.io
+```
+
+When you buy a real domain, change these two values and run
+`docker compose up -d --force-recreate caddy` in `/opt/gta-clips/infra`.
+The certificate is renewed automatically.
+
+`PUBLIC_BASE_URL` is the URL handed to TikTok, Instagram and Facebook when
+publishing, so it must be HTTPS — those platforms reject plain HTTP media URLs.
+
+Compose substitutes `PUBLIC_DOMAIN` from `infra/.env`, not the root `.env`, so
+keep a copy there or pass it explicitly on `docker compose` commands.
 
 *(You can add your live keys for Twitch, Deepgram, Groq, Cloudflare R2, and Zernio now, or leave them empty to test with the built-in fallback modes).*
 
