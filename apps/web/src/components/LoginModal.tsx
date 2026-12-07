@@ -38,9 +38,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, theme, onToggle
   return (
     <div className="app-canvas isolate grid min-h-screen w-full overflow-y-auto lg:grid-cols-[1.05fr_1fr]">
       {/* ── Brand / story panel ───────────────────────────────── */}
-      <aside className="brand-story relative hidden flex-col justify-between overflow-hidden bg-accent p-10 lg:flex xl:p-14">
+      <aside className="brand-story relative hidden flex-col justify-between gap-12 overflow-hidden bg-accent p-10 lg:flex xl:p-14">
 
-        <div className="relative flex items-center gap-3">
+        <div className="relative flex shrink-0 items-center gap-3">
           <div className="brand-mark relative flex h-11 w-11 items-center justify-center rounded-2xl bg-tally">
             <Scissors className="h-5 w-5" />
             <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-accent bg-tally" />
@@ -51,25 +51,25 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, theme, onToggle
           </div>
         </div>
 
-        <div className="relative space-y-7">
+        <div className="relative flex flex-col gap-10">
           <div>
             <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-white">
               <span className="h-1.5 w-1.5 rounded-full bg-[#F0B56B]" />
               Highlight engine
             </span>
-            <h1 className="mt-5 font-display text-4xl font-bold leading-[1.08] tracking-tight text-white xl:text-5xl">
+            <h1 className="mt-6 font-display text-4xl font-bold leading-[1.12] tracking-tight text-white xl:text-5xl">
               Turn live streams
               <br />
               into viral clips,
               <span className="text-tally"> automatically.</span>
             </h1>
-            <p className="mt-5 max-w-md text-sm leading-relaxed text-white/75 text-balance">
+            <p className="mt-4 max-w-md text-sm leading-relaxed text-white/75 text-balance">
               Clip Studio watches your channels, cuts the sharpest moments, frames them for vertical,
               and lines them up for review — so you only ship the best.
             </p>
           </div>
 
-          <ul className="space-y-4">
+          <ul className="space-y-5">
             {FEATURES.map((f) => {
               const Icon = f.icon;
               return (
@@ -79,7 +79,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, theme, onToggle
                   </span>
                   <div>
                     <p className="text-sm font-semibold text-white">{f.title}</p>
-                    <p className="text-xs leading-relaxed text-white/70">{f.desc}</p>
+                    <p className="mt-1 text-xs leading-relaxed text-white/70">{f.desc}</p>
                   </div>
                 </li>
               );
@@ -87,7 +87,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, theme, onToggle
           </ul>
         </div>
 
-        <div className="relative flex items-center gap-2 text-[11px] font-medium text-white/65">
+        <div className="relative flex shrink-0 items-center gap-2 border-t border-white/10 pt-5 text-[11px] font-medium text-white/60">
           <ShieldCheck className="h-3.5 w-3.5" />
           Private workspace · your media stays yours
         </div>
