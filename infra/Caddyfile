@@ -1,10 +1,7 @@
-{
-	# Automatic HTTPS runs per-site below. Redirects are deliberately left
-	# manual: plain HTTP on the raw IP keeps serving until 443 is confirmed
-	# reachable from the internet. After that, replace the :80 block with a
-	# permanent redirect.
-	auto_https disable_redirects
-}
+# HTTPS cutover, complete.
+#
+# Caddy obtains and renews the Let's Encrypt certificate for PUBLIC_DOMAIN
+# automatically, and redirects plain HTTP to HTTPS.
 
 # Shared handlers for the API and the web frontend.
 (handlers) {
@@ -39,8 +36,7 @@
 	}
 }
 
-# HTTPS on the public hostname. Caddy obtains and renews the Let's Encrypt
-# certificate automatically. PUBLIC_DOMAIN must be a DNS name, not a raw IP.
+# Public HTTPS host. PUBLIC_DOMAIN must be a DNS name, not a raw IP.
 {$PUBLIC_DOMAIN} {
 	import handlers
 
@@ -48,8 +44,7 @@
 	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
 }
 
-# Plain HTTP on the raw IP. Kept so existing links keep working during the
-# HTTPS cutover. Remove this block once HTTPS is verified.
-:80 {
-	import handlers
+# Old links that still point at the raw IP are sent to the HTTPS host.
+http://16.192.80.171 {
+	redir https://{$PUBLIC_DOMAIN}{uri} permanent
 }
