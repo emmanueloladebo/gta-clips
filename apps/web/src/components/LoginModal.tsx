@@ -61,7 +61,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, theme, onToggle
               Turn live streams
               <br />
               into viral clips,
-              <span className="text-tally"> automatically.</span>
+              <br />
+              <span className="text-tally">automatically.</span>
             </h1>
             <p className="mt-4 max-w-md text-sm leading-relaxed text-white/75 text-balance">
               Clip Studio watches your channels, cuts the sharpest moments, frames them for vertical,
