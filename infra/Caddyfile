@@ -1,33 +1,55 @@
+{
+	# Automatic HTTPS runs per-site below. Redirects are deliberately left
+	# manual: plain HTTP on the raw IP keeps serving until 443 is confirmed
+	# reachable from the internet. After that, replace the :80 block with a
+	# permanent redirect.
+	auto_https disable_redirects
+}
+
+# Shared handlers for the API and the web frontend.
+(handlers) {
+	encode gzip zstd
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+
+	# Proxy API and Docs
+	handle /api/* {
+		reverse_proxy api:8000 {
+			transport http {
+				response_header_timeout 180s
+			}
+		}
+	}
+
+	handle /docs* {
+		reverse_proxy api:8000
+	}
+
+	handle /openapi.json {
+		reverse_proxy api:8000
+	}
+
+	# Proxy Web Frontend
+	handle {
+		reverse_proxy web:80
+	}
+}
+
+# HTTPS on the public hostname. Caddy obtains and renews the Let's Encrypt
+# certificate automatically. PUBLIC_DOMAIN must be a DNS name, not a raw IP.
+{$PUBLIC_DOMAIN} {
+	import handlers
+
+	# Browsers only honour this over HTTPS.
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+}
+
+# Plain HTTP on the raw IP. Kept so existing links keep working during the
+# HTTPS cutover. Remove this block once HTTPS is verified.
 :80 {
-    # Encode responses
-    encode gzip zstd
-
-    # Security headers
-    header {
-        X-Content-Type-Options "nosniff"
-        X-Frame-Options "DENY"
-        Referrer-Policy "strict-origin-when-cross-origin"
-    }
-
-    # Proxy API and Docs
-    handle /api/* {
-        reverse_proxy api:8000 {
-            transport http {
-                response_header_timeout 180s
-            }
-        }
-    }
-
-    handle /docs* {
-        reverse_proxy api:8000
-    }
-
-    handle /openapi.json {
-        reverse_proxy api:8000
-    }
-
-    # Proxy Web Frontend
-    handle {
-        reverse_proxy web:80
-    }
+	import handlers
 }
