@@ -509,7 +509,7 @@ class FacecamDetector:
             start_sec,
             duration_sec,
             sample_fps,
-            min_face_size_fraction=0.018,
+            min_face_size_fraction=0.035,
         )
         track = select_twitch_facecam_track(raw)
         if not track:
@@ -531,9 +531,10 @@ class FacecamDetector:
         half_w = int(W * 0.50)
         crop_w = max(int(W * 0.14), min(half_w, crop_w))
         # A close-up webcam can leave the face taller than the capped crop, which
-        # would slice off the forehead and chin. Never go below ~2.9 face widths;
-        # that keeps the whole head in frame even when it costs a little width.
-        crop_w = max(crop_w, int(round(face_w * 2.9)))
+        # would slice off the forehead and chin. Never go below 3.6x the face
+        # width; at a 2.25:1 panel that still leaves the same headroom as the
+        # taller panel did, even when it costs some extra width.
+        crop_w = max(crop_w, int(round(face_w * 3.6)))
         crop_h = int(round(crop_w / max(0.5, target_ratio)))
         crop_w = min(crop_w, W)
         crop_h = min(crop_h, H)

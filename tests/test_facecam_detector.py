@@ -81,3 +81,25 @@ def test_facecam_crop_is_centered_on_selected_edge_face(tmp_path, monkeypatch):
     crop_w, crop_h, x, y = map(int, match.groups())
     assert x <= 0.82 * 1920 <= x + crop_w
     assert y <= 0.82 * 1080 <= y + crop_h
+
+
+def test_facecam_crop_keeps_a_close_up_face_whole(tmp_path, monkeypatch):
+    """A large webcam face must never be cropped shorter than the face itself."""
+    source = tmp_path / "stream.mp4"
+    source.write_bytes(b"test")
+    detector = FacecamDetector()
+    monkeypatch.setattr(detector, "probe_dimensions", lambda _path: (1920, 1080))
+    samples = [(float(frame), [(0.82, 0.50, 0.04)]) for frame in range(4)]
+    monkeypatch.setattr(detector, "_sample_all_faces", lambda *_args, **_kwargs: samples)
+
+    crop, reason = detector.build_facecam_crop(str(source), target_ratio=1080 / 480)
+
+    match = re.fullmatch(r"crop=w=(\d+):h=(\d+):x=(\d+):y=(\d+)", crop or "")
+    assert reason == "facecam"
+    assert match is not None
+    crop_w, crop_h, x, y = map(int, match.groups())
+    face_w = (0.04 ** 0.5) * 1920
+    # A 2.25:1 panel needs a wider crop to keep the head, but never a cut face.
+    assert crop_h >= face_w * 1.35
+    assert x <= 0.82 * 1920 <= x + crop_w
+    assert y <= 0.50 * 1080 <= y + crop_h

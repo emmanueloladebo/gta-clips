@@ -55,12 +55,12 @@ HEADLINE_PLATE_ALPHA = 1.0
 HEADLINE_PLATE_COLOR = "0x080A0F"
 
 # Twitch desktop layout geometry: the wide gameplay fills the lower panel and
-# the streamer's webcam face fills the panel above it. The face panel takes about
-# a third of the canvas so the face is the first thing a viewer sees, and the
-# gameplay keeps the remaining half. The reserved top band (HEADLINE_BAND_H)
-# stays for the headline plate + badge, as in every layout, so the badge never
-# covers the face.
-TWITCH_FACE_PANEL_H = 600
+# the streamer's webcam face fills the panel above it. Below the reserved
+# headline band the face and gameplay keep the reference's 31:69 split, so the
+# face stays the first thing a viewer sees without crowding out the action. The
+# top band (HEADLINE_BAND_H) stays for the headline plate + badge, as in every
+# layout, so the badge never covers the face.
+TWITCH_FACE_PANEL_H = 480
 TWITCH_GAME_PANEL_H = OUTPUT_H - HEADLINE_BAND_H - TWITCH_FACE_PANEL_H
 
 # Fast, low-resolution previews shown in the Review screen before a full render.
@@ -69,7 +69,7 @@ PREVIEW_H = 960
 PREVIEW_SECONDS = 4.0
 # Bump whenever the headline badge or layout geometry changes so stale cached
 # previews on scratch disk are automatically bypassed.
-PREVIEW_STYLE_VERSION = "v9"
+PREVIEW_STYLE_VERSION = "v11"
 
 # Lightweight playback proxy: the in-app player streams this instead of the
 # full 1080x1920 master, cutting mobile data per view by roughly 6-8x. The
