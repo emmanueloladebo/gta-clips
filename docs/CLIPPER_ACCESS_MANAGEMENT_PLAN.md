@@ -227,3 +227,24 @@ Login times, download counts and last-seen are **derived by query** from
 3. Existing accounts have no grant row. They are treated as standard, permanent access,
    which is correct for today but means the admin list should be reviewed once after
    deploying so nobody is left on an unintended footing.
+
+### Boundary review after the first deploy
+
+Verifying with a real trial account exposed four operator endpoints that any signed-in
+user could reach. They are now admin-only at the API, not just hidden in the UI:
+
+| Endpoint | Was | Why it mattered |
+|---|---|---|
+| `GET /api/storage/usage` | any user | R2 and disk capacity is operator data |
+| `POST /api/storage/cleanup` | any user | deleted files |
+| `GET /api/audit` | any user | full history across every account |
+| `GET/PATCH /api/permissions` | any user | a clipper could mark themselves authorised |
+| `GET /api/health/blockers` | no auth | named which integrations were still mocked |
+
+`GET /api/health` stays public so deploys and monitoring work without a token. It keeps
+the `blockers` key but returns an empty list unless the caller is an admin.
+
+Live verification with a throwaway trial account: all five refusals returned 403, admin
+access returned 200, and the clipper UI loaded with no console errors and only four tabs
+(Overview, Streamers, Collections, Review). The throwaway account was deleted afterwards.
+Tests: 86 passed, same 5 pre-existing failures.
