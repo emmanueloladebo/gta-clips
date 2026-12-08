@@ -117,6 +117,11 @@ export const api = {
       method: 'DELETE',
       body: JSON.stringify({ clip_ids: clipIds }),
     }),
+  markClipViewed: (id: number) =>
+    fetch(`${API_BASE}/clips/${id}/view`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${getAuthToken()}` },
+    }).catch(() => {}),
   reviewClip: (id: number, action: 'approve' | 'reject', customMeta?: any) =>
     request<Clip>(`/clips/${id}/review`, {
       method: 'POST',

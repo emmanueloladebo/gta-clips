@@ -180,6 +180,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       setRejectOpen(false);
       setRejectReason('');
       setRejectNote('');
+      api.markClipViewed(activeClip.id);
     }
   }, [activeClip?.id, activeClip?.title]);
 

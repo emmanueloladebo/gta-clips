@@ -247,6 +247,32 @@ async def get_clip(
     return enrich_clip_urls(clip)
 
 
+@router.post("/{clip_id}/view", status_code=status.HTTP_204_NO_CONTENT)
+async def mark_clip_viewed(
+    clip_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+):
+    """Record that a user opened / watched a clip.
+
+    The frontend calls this when the user selects a clip in the review station
+    or plays one in collections. It is a fire-and-forget POST so the UI stays
+    responsive even if the write is slow.
+    """
+    clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
+    if not clip:
+        return
+    await record_event(
+        CLIP_VIEWED,
+        user=user,
+        target_type="clip",
+        target_id=clip.id,
+        metadata={"streamer_id": clip.streamer_id},
+        request=request,
+    )
+
+
 @router.patch("/{clip_id}", response_model=ClipResponse)
 async def update_clip(
     clip_id: int,

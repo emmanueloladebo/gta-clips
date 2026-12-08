@@ -204,7 +204,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                         />
                         <button
                           type="button"
-                          onClick={() => setPlayingClipId(clip.id)}
+                          onClick={() => { setPlayingClipId(clip.id); api.markClipViewed(clip.id); }}
                           className="group absolute inset-0 flex items-center justify-center bg-black/30 transition-colors hover:bg-black/45"
                         >
                           <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/90 text-black shadow-xl transition-transform group-hover:scale-105">
