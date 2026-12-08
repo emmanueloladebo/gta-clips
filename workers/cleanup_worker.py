@@ -68,13 +68,22 @@ class MediaRetentionWorker:
                         Path(clip.thumbnail_path).unlink()
                     except OSError:
                         pass
+                # Per-clipper download variants belong to this clip.
+                try:
+                    for variant in (self.storage.scratch_dir / "variants").glob(f"var_{clip.id}_b*"):
+                        variant.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
             # 3. Purge raw scratch segments / temp audio older than the short TTL.
-            #    Rendered clips (scratch/clips) are excluded so they survive until
-            #    their own 24h clip-expiry reconciliation above.
+            #    Rendered clips (scratch/clips) and their download variants are
+            #    excluded so they follow the clip's own 24h expiry instead.
             scratch_deleted_count = self.storage.cleanup_expired_scratch_files(
                 ttl_hours=self.raw_ttl_hours,
-                exclude_paths=[self.storage.scratch_dir / "clips"],
+                exclude_paths=[
+                    self.storage.scratch_dir / "clips",
+                    self.storage.scratch_dir / "variants",
+                ],
             )
 
             # 4. Log audit event
