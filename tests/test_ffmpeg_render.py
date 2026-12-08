@@ -23,12 +23,22 @@ from workers.render_worker import (
 def test_ffmpeg_filter_construction():
     worker = FFmpegRenderWorker()
 
-    # Square layout: whole stream frame fitted as a square over a blurred bg
+    # Square layout: a centre square card, inset over a blurred bg so it reads
+    # as a card even when the source is already vertical.
     square = worker._square_filter(badge_y=100)
-    assert "scale=1080:1080" in square
     assert "gblur" in square
     assert "overlay=(W-w)/2:(H-h)/2" in square
     assert "[final_v]" in square
+
+    # Letterbox and square must not collapse to the same framing.
+    letterbox = worker._letterbox_blur_filter(badge_y=100)
+    assert letterbox != square
+    assert "scale=1080:1080" not in letterbox
+
+    # Punch-in is a deliberate zoom, not a plain full-frame crop.
+    punch = worker._punch_in_filter(badge_y=100)
+    assert "/1.35" in punch or "1.35" in punch
+    assert punch != worker._fullscreen_fill_filter(badge_y=100)
 
     # Follow-speaker layout: portrait crop with a moving x expression
     follow = worker._follow_speaker_filter("crop=w=606:h=1080:x='0':y=0", badge_y=100)

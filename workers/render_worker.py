@@ -69,7 +69,7 @@ PREVIEW_H = 960
 PREVIEW_SECONDS = 4.0
 # Bump whenever the headline badge or layout geometry changes so stale cached
 # previews on scratch disk are automatically bypassed.
-PREVIEW_STYLE_VERSION = "v12"
+PREVIEW_STYLE_VERSION = "v13"
 
 # Lightweight playback proxy: the in-app player streams this instead of the
 # full 1080x1920 master, cutting mobile data per view by roughly 6-8x. The
@@ -136,16 +136,17 @@ class FFmpegRenderWorker:
 
     def _square_filter(self, badge_y: int, vlabel: str = "0:v", badge_label: str = "1:v") -> str:
         """
-        A true square card: a centre square is cropped from the source and shown
-        1080x1080 in the middle of the canvas over a blurred fill. This is
-        deliberately different from `letterbox_blur`, which keeps the whole
-        16:9 frame instead of cropping to a square.
+        A floating square card: a centre square is cropped from the source and
+        inset on the canvas over a blurred fill, so clear margins show on every
+        side. Reads as a card even when the source is already vertical, which is
+        where geometry-only crops start looking alike.
         """
+        card = int(OUTPUT_W * 0.82)
         return (
             f"[{vlabel}]scale={OUTPUT_W}:{OUTPUT_H}:force_original_aspect_ratio=increase,"
-            f"crop={OUTPUT_W}:{OUTPUT_H},gblur=sigma=30,setsar=1[bg];"
+            f"crop={OUTPUT_W}:{OUTPUT_H},gblur=sigma=34,setsar=1[bg];"
             f"[{vlabel}]crop=w='min(iw,ih)':h='min(iw,ih)':x='(iw-ow)/2':y='(ih-oh)/2',"
-            f"scale={OUTPUT_W}:{OUTPUT_W}:flags=lanczos,setsar=1[fg];"
+            f"scale={card}:{card}:flags=lanczos,setsar=1[fg];"
             "[bg][fg]overlay=(W-w)/2:(H-h)/2[composed];"
             + self._headline_tail("composed", badge_y, badge_label=badge_label)
         )
@@ -175,11 +176,18 @@ class FFmpegRenderWorker:
         return chain + self._headline_tail("composed", badge_y, badge_label=badge_label)
 
     def _letterbox_blur_filter(self, badge_y: int, vlabel: str = "0:v", badge_label: str = "1:v") -> str:
-        """Show the entire frame uncropped, centered over a blurred zoomed backdrop."""
+        """
+        The whole frame as an inset card over a blurred zoomed backdrop, with
+        visible margins on all four sides. The inset is what keeps it distinct
+        from `fullscreen_fill` when the source is already 9:16.
+        """
+        box_w = int(OUTPUT_W * 0.86)
+        box_h = int(OUTPUT_H * 0.86)
         chain = (
             f"[{vlabel}]scale={OUTPUT_W}:{OUTPUT_H}:force_original_aspect_ratio=increase,"
-            f"crop={OUTPUT_W}:{OUTPUT_H},gblur=sigma=30,setsar=1[bg];"
-            f"[{vlabel}]scale={OUTPUT_W}:{OUTPUT_H}:force_original_aspect_ratio=decrease,setsar=1[fg];"
+            f"crop={OUTPUT_W}:{OUTPUT_H},gblur=sigma=34,setsar=1[bg];"
+            f"[{vlabel}]scale={box_w}:{box_h}:force_original_aspect_ratio=decrease,"
+            "setsar=1[fg];"
             "[bg][fg]overlay=(W-w)/2:(H-h)/2[composed];"
         )
         return chain + self._headline_tail("composed", badge_y, badge_label=badge_label)
