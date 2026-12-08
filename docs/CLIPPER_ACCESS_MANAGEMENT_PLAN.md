@@ -219,11 +219,13 @@ Login times, download counts and last-seen are **derived by query** from
 
 ### Known follow-ups
 
-1. `/api/auth/register` is still public. A stranger can create an account, but they get
-   no streamer access and therefore no clips. Worth closing or gating before launch.
-2. The admin password in `infra/setup_admin_and_cleanup.py` is still plaintext, and that
-   script deletes clips and publish jobs if run. Rotate the password and neutralise the
-   script.
+1. ~~`/api/auth/register` is still public.~~ **Fixed.** Registration now returns 403
+   unless the caller is an admin, or `ALLOW_SELF_REGISTRATION=true` is set.
+2. ~~The admin password in `infra/setup_admin_and_cleanup.py` is still plaintext, and
+   that script deletes clips and publish jobs if run.~~ **Fixed.** The script reads
+   `ADMIN_PASSWORD` from the environment, only deletes mock rows behind
+   `--cleanup-mock-clips`, and the old copy was removed from the server. The admin
+   password was rotated on the live database.
 3. Existing accounts have no grant row. They are treated as standard, permanent access,
    which is correct for today but means the admin list should be reviewed once after
    deploying so nobody is left on an unintended footing.
