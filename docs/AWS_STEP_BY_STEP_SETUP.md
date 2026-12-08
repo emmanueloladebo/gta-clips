@@ -221,9 +221,9 @@ This will automatically:
    ```text
    http://YOUR_ELASTIC_IP
    ```
-3. Sign in with the default administrator credentials:
+3. Sign in as the administrator:
    - **Username**: `admin`
-   - **Password**: `GTA6ClipsPass!2026`
+   - **Password**: the value of `INITIAL_ADMIN_PASSWORD` you set before first boot. If you did not set one, the API log prints the generated password once.
 4. You are in! You can now:
    - Click **Add Streamer** to add channels to monitor.
    - Click **Check Live** to probe channels immediately.

@@ -12,6 +12,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.shared.config import settings
 from packages.shared.database import get_db
 from packages.shared.models import User, UserStreamerAccess, Streamer, AuditEvent, ActivityEvent
 from packages.shared.schemas import (
@@ -25,7 +26,7 @@ from packages.shared.activity import (
 )
 from apps.api.auth import (
     verify_password, get_password_hash, create_access_token,
-    require_current_user, require_admin_user,
+    require_current_user, require_admin_user, get_current_user,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -61,7 +62,25 @@ def _serialize_user(
 
 
 @router.post("/register", response_model=UserResponse)
-async def register(payload: UserCreate, db: AsyncSession = Depends(get_db)):
+async def register(
+    payload: UserCreate,
+    db: AsyncSession = Depends(get_db),
+    caller: Optional[User] = Depends(get_current_user),
+):
+    """Create an account.
+
+    Closed to the public: access is granted by an admin from Settings, because
+    that is the only path that assigns streamers. An admin can still use this
+    endpoint directly, and `ALLOW_SELF_REGISTRATION=true` reopens it if you ever
+    need open signup.
+    """
+    is_admin = bool(caller and caller.is_admin)
+    if not is_admin and not settings.ALLOW_SELF_REGISTRATION:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Registration is closed. Ask an administrator for access.",
+        )
+
     stmt = select(User).where((User.username == payload.username) | (User.email == payload.email))
     existing = (await db.execute(stmt)).scalars().first()
     if existing:

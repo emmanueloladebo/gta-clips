@@ -1,10 +1,15 @@
 import json
+import os
 import urllib.request
 import urllib.parse
 
 def test():
-    # 1. Login
-    data = urllib.parse.urlencode({"username": "admin", "password": "GTA6ClipsPass!2026"}).encode()
+    # 1. Login. Credentials come from the environment, never from this file.
+    password = os.environ.get("ADMIN_PASSWORD")
+    if not password:
+        raise SystemExit("Set ADMIN_PASSWORD before running this script.")
+    username = os.environ.get("ADMIN_USERNAME", "admin")
+    data = urllib.parse.urlencode({"username": username, "password": password}).encode()
     req = urllib.request.Request("http://localhost/api/auth/login", data=data, headers={"Content-Type": "application/x-www-form-urlencoded"})
     with urllib.request.urlopen(req) as resp:
         token = json.loads(resp.read().decode())["access_token"]

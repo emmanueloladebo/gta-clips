@@ -3,7 +3,7 @@ Configuration module loading environment variables with strict typing.
 """
 import os
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -97,6 +97,12 @@ class Settings(BaseSettings):
     TIKTOK_SEGMENT_SECONDS: int = 300  # 5 minutes per TikTok segment
     MAX_CONCURRENT_STREAMS: int = 10
     AUTO_POST_ENABLED: bool = False  # Review-before-post default
+    # Public self-registration is closed by default. Accounts are created by an
+    # admin from Settings, which is the only path that assigns streamer access.
+    ALLOW_SELF_REGISTRATION: bool = False
+    # Used only on an empty database to create the first admin. When unset, a
+    # random password is generated and logged once. There is no fixed default.
+    INITIAL_ADMIN_PASSWORD: Optional[str] = None
     VIRAL_SCORE_THRESHOLD: float = 75.0  # Quality threshold: only genuinely funny, insightful, or emotional moments are saved (0-100)
 
     # Clip duration policy (seconds). Every rendered clip must fall inside

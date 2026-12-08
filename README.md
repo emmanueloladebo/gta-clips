@@ -76,7 +76,7 @@ uvicorn apps.api.main:app --reload --port 8000
 ```
 - API Docs: `http://localhost:8000/docs`
 - Health check: `http://localhost:8000/api/health`
-- Default Admin Login: `admin` / `GTA6ClipsPass!2026`
+- Admin Login: `admin` with the password set by `INITIAL_ADMIN_PASSWORD` (generated and logged once on an empty database)
 
 ### 3. Run Frontend Dashboard
 ```bash

@@ -50,4 +50,4 @@ fi
 
 echo "=== [6/6] Deployment Complete ==="
 echo "Access Dashboard at: http://localhost or https://${PUBLIC_DOMAIN:-your-domain}"
-echo "Default Admin: admin / GTA6ClipsPass!2026"
+echo "Admin login is reset with: ADMIN_PASSWORD='...' python infra/setup_admin_and_cleanup.py"

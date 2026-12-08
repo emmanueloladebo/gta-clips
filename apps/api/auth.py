@@ -3,6 +3,8 @@ Authentication and security helpers for FastAPI.
 """
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Set
+import logging
+import secrets
 import jwt
 import bcrypt
 from fastapi import Depends, HTTPException, status
@@ -15,6 +17,8 @@ from packages.shared.database import get_db
 from packages.shared.models import User, UserStreamerAccess
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token", auto_error=False)
+
+logger = logging.getLogger(__name__)
 
 ALGORITHM = "HS256"
 
@@ -160,17 +164,32 @@ async def resolve_user_from_token_str(token: Optional[str], db: AsyncSession) ->
 
 
 async def seed_initial_admin(db: AsyncSession) -> None:
-    """Create default admin user if database is empty."""
+    """Create the first admin on an empty database.
+
+    There is no fixed default password. Set INITIAL_ADMIN_PASSWORD to choose one;
+    otherwise a random password is generated and logged once so the operator can
+    sign in and change it.
+    """
     stmt = select(User)
     result = await db.execute(stmt)
     existing_user = result.scalars().first()
     if not existing_user:
+        password = (settings.INITIAL_ADMIN_PASSWORD or "").strip()
+        generated = False
+        if len(password) < 12:
+            password = secrets.token_urlsafe(18)
+            generated = True
         admin_user = User(
             username="admin",
             email="admin@gta6clips.internal",
-            hashed_password=get_password_hash("GTA6ClipsPass!2026"),
+            hashed_password=get_password_hash(password),
             is_active=True,
             is_admin=True,
         )
         db.add(admin_user)
         await db.commit()
+        if generated:
+            logger.warning(
+                "Created admin account with generated password: %s (change it after sign-in)",
+                password,
+            )

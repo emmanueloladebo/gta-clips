@@ -103,4 +103,4 @@ bash infra/deploy.sh
 ### Step 4: Access Your Dashboard
 Open your browser and navigate to:
 - `http://YOUR_ELASTIC_IP` or `https://your-custom-domain.com` (pointed to the Elastic IP).
-- Default Admin Login: `admin` / `GTA6ClipsPass!2026`.
+- Admin Login: `admin` with the password chosen at first boot (`INITIAL_ADMIN_PASSWORD`, or a generated one printed in the API log).

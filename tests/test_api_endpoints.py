@@ -19,9 +19,17 @@ async def test_health_endpoint(client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_auth_and_protected_routes(client: AsyncClient, auth_headers: dict):
-    # 1. Register a user
+    # 0. Public registration is closed.
+    blocked = await client.post(
+        "/api/auth/register",
+        json={"username": "stranger", "email": "stranger@example.com", "password": "SecurePassword123!"},
+    )
+    assert blocked.status_code == 403
+
+    # 1. Register a user (admin only now)
     reg_resp = await client.post(
         "/api/auth/register",
+        headers=auth_headers,
         json={"username": "newstreamer", "email": "streamer@example.com", "password": "SecurePassword123!"}
     )
     assert reg_resp.status_code == 200
@@ -56,7 +64,7 @@ async def test_auth_and_protected_routes(client: AsyncClient, auth_headers: dict
             "notes": "Exclusive affiliate agreement"
         }
     }
-    create_strm_resp = await client.post("/api/streamers", headers=headers, json=streamer_payload)
+    create_strm_resp = await client.post("/api/streamers", headers=auth_headers, json=streamer_payload)
     assert create_strm_resp.status_code == 201
     strm = create_strm_resp.json()
     assert strm["channel_id"] == "vice_city_king"
@@ -64,7 +72,7 @@ async def test_auth_and_protected_routes(client: AsyncClient, auth_headers: dict
     assert strm["permissions"][0]["permission_status"] == "granted"
 
     # 5. List streamers
-    list_resp = await client.get("/api/streamers", headers=headers)
+    list_resp = await client.get("/api/streamers", headers=auth_headers)
     assert list_resp.status_code == 200
     assert len(list_resp.json()) >= 1
 
