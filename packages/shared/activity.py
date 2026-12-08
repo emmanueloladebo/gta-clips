@@ -31,6 +31,7 @@ LOGIN_SUCCESS = "auth.login_success"
 LOGIN_FAILED = "auth.login_failed"
 LOGOUT = "auth.logout"
 TRIAL_EXPIRED = "auth.trial_expired"
+VISIT = "auth.visit"
 GRANT_CHANGED = "admin.grant_changed"
 
 CLIP_VIEWED = "clip.viewed"
@@ -89,6 +90,44 @@ async def record_event(
             await session.commit()
     except Exception:  # pragma: no cover - logging must not break the request
         logger.warning("Failed to record activity event %s", action, exc_info=True)
+
+
+# Visits are recorded at most once per window so the 10-second frontend poll
+# does not flood the table.
+_VISIT_DEBOUNCE_MINUTES = 15
+
+
+async def record_visit(
+    user: User,
+    request: Optional[Request] = None,
+) -> None:
+    """Record that the user visited the site, debounced to one row per 15 minutes."""
+    try:
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=_VISIT_DEBOUNCE_MINUTES)
+        async with AsyncSessionLocal() as session:
+            recent = (
+                await session.execute(
+                    select(func.count(ActivityEvent.id)).where(
+                        ActivityEvent.user_id == user.id,
+                        ActivityEvent.action == VISIT,
+                        ActivityEvent.created_at >= cutoff,
+                    )
+                )
+            ).scalar_one()
+            if recent:
+                return
+            session.add(
+                ActivityEvent(
+                    user_id=user.id,
+                    actor=user.username,
+                    action=VISIT,
+                    ip_address=_client_ip(request),
+                    user_agent=_user_agent(request),
+                )
+            )
+            await session.commit()
+    except Exception:  # pragma: no cover
+        logger.warning("Failed to record visit for user %s", getattr(user, "id", "?"), exc_info=True)
 
 
 async def get_active_grant(db: AsyncSession, user_id: int) -> Optional[AccessGrant]:
@@ -238,12 +277,17 @@ async def summarize_activity(
                 "login_count": 0,
             },
         )
-        if last_at and (entry["last_seen_at"] is None or last_at > entry["last_seen_at"]):
-            entry["last_seen_at"] = last_at
 
-        if action == LOGIN_SUCCESS:
+        if action == VISIT:
+            # Visit events are the primary "last seen" signal.
+            if last_at and (entry["last_seen_at"] is None or last_at > entry["last_seen_at"]):
+                entry["last_seen_at"] = last_at
+        elif action == LOGIN_SUCCESS:
             entry["last_login_at"] = last_at
             entry["login_count"] += count
+            # Fall back to login for accounts that existed before visit tracking.
+            if entry["last_seen_at"] is None:
+                entry["last_seen_at"] = last_at
         elif action == CLIP_DOWNLOADED:
             entry["clips_downloaded"] += count
         elif action == CLIP_VIEWED:

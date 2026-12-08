@@ -22,7 +22,7 @@ from packages.shared.schemas import (
 from packages.shared.activity import (
     LOGIN_SUCCESS, LOGIN_FAILED, LOGOUT,
     get_active_grant, get_active_grants, grant_is_expired, serialize_grant,
-    replace_grant, summarize_activity, trial_expiry, record_event,
+    replace_grant, summarize_activity, trial_expiry, record_event, record_visit,
 )
 from apps.api.auth import (
     verify_password, get_password_hash, create_access_token,
@@ -158,11 +158,16 @@ async def logout(
 
 @router.get("/me", response_model=UserResponse)
 async def get_me(
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_current_user),
 ):
     grant = await get_active_grant(db, current_user.id)
     summary = (await summarize_activity(db, [current_user.id])).get(current_user.id, {})
+    # Fire-and-forget: debounced to one row per 15 minutes so the 10-second
+    # frontend poll never floods the table, but the admin always sees a fresh
+    # "last visit" timestamp for every active user.
+    await record_visit(current_user, request=request)
     return _serialize_user(current_user, grant=grant, summary=summary)
 
 

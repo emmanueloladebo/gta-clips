@@ -457,7 +457,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className={`${cardCls} space-y-5 p-6`}>
           <p className="text-xs leading-relaxed text-dim">
             Create login accounts for other clippers, choose which streamers they can see, and set
-            how long their access lasts. Activity is recorded automatically — last login, clips
+            how long their access lasts. Activity is recorded automatically — last visit, clips
             downloaded, and each action.
           </p>
 
@@ -609,10 +609,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                           <div className="rounded-lg border border-line bg-panel2 px-3 py-2">
                             <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-faint">
-                              <LogIn className="h-3 w-3" /> Last login
+                              <LogIn className="h-3 w-3" /> Last visit
                             </div>
                             <div className="mt-0.5 text-xs font-semibold text-white">
-                              {relativeTime(u.last_login_at)}
+                              {relativeTime(u.last_seen_at ?? u.last_login_at)}
                             </div>
                           </div>
                           <div className="rounded-lg border border-line bg-panel2 px-3 py-2">

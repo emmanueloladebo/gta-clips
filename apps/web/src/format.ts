@@ -48,6 +48,7 @@ const ACTION_LABELS: Record<string, string> = {
   'auth.login_failed': 'Failed login attempt',
   'auth.logout': 'Logged out',
   'auth.trial_expired': 'Trial ended',
+  'auth.visit': 'Visited the site',
   'clip.viewed': 'Opened a clip',
   'clip.downloaded': 'Downloaded a clip',
   'clip.approved': 'Approved a clip',

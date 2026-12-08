@@ -150,8 +150,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               tone="ok"
             />
             <StatCard
-              label="Last login"
-              value={relativeTime(currentUser?.last_login_at)}
+              label="Last visit"
+              value={relativeTime(currentUser?.last_seen_at ?? currentUser?.last_login_at)}
               hint={
                 currentUser?.access_type === 'trial'
                   ? `Trial · ${timeLeft(currentUser.access_seconds_remaining)}`
@@ -404,8 +404,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-dim">Last login</span>
-                  <span className="font-medium text-slate-200">{relativeTime(currentUser?.last_login_at)}</span>
+                  <span className="text-dim">Last visit</span>
+                  <span className="font-medium text-slate-200">{relativeTime(currentUser?.last_seen_at ?? currentUser?.last_login_at)}</span>
                 </div>
               </div>
 
