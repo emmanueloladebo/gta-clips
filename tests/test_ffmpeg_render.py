@@ -88,6 +88,51 @@ def test_headline_plate_is_opaque():
     assert "[final_v]" in tail
 
 
+def test_silent_tail_guard_trims_dead_audio(monkeypatch):
+    """A long clip whose audio stops before its picture must not end in silence."""
+    worker = FFmpegRenderWorker()
+    monkeypatch.setattr(worker, "_silent_tail_seconds", lambda *a, **k: 4.0)
+
+    parts = [("/captures/sess_1_seg_0.ts", 10.0, 60.0)]
+    trimmed = worker._guard_silent_tail(parts)
+
+    assert len(trimmed) == 1
+    _fp, start, duration = trimmed[0]
+    assert start == 10.0
+    assert duration == pytest.approx(60.0 - 4.0 + 0.15)
+
+
+def test_silent_tail_guard_slides_a_minimum_length_clip_back(monkeypatch):
+    """A clip already at the minimum length keeps its length but ends on sound."""
+    worker = FFmpegRenderWorker()
+    monkeypatch.setattr(worker, "_silent_tail_seconds", lambda *a, **k: 4.0)
+
+    parts = [("/captures/sess_1_seg_0.ts", 10.0, 30.0)]
+    guarded = worker._guard_silent_tail(parts)
+
+    assert len(guarded) == 1
+    _fp, start, duration = guarded[0]
+    assert start == 6.0
+    assert duration == 30.0
+
+
+def test_silent_tail_guard_leaves_a_healthy_clip_alone(monkeypatch):
+    worker = FFmpegRenderWorker()
+    monkeypatch.setattr(worker, "_silent_tail_seconds", lambda *a, **k: 0.4)
+
+    parts = [("/captures/sess_1_seg_0.ts", 10.0, 30.0)]
+    assert worker._guard_silent_tail(parts) == parts
+
+
+def test_silent_tail_guard_never_ships_a_clip_shorter_than_the_minimum(monkeypatch):
+    """When neither trim nor slide is safe, leave the clip rather than break length."""
+    worker = FFmpegRenderWorker()
+    monkeypatch.setattr(worker, "_silent_tail_seconds", lambda *a, **k: 20.0)
+
+    parts = [("/captures/sess_1_seg_0.ts", 0.0, 20.0)]
+    assert worker._guard_silent_tail(parts) == parts
+
+
 @pytest.mark.asyncio
 async def test_render_candidate_to_clip_and_24h_ttl(db_session: AsyncSession, tmp_path):
     worker = FFmpegRenderWorker()

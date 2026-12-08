@@ -688,6 +688,96 @@ class FFmpegRenderWorker:
                 except Exception:
                     pass
 
+    def _silent_tail_seconds(self, input_file: str, start_sec: float, duration_sec: float) -> float:
+        """
+        Seconds of silent audio at the end of a candidate window.
+
+        Capture can drop audio packets under load (for example several live
+        streams recording at once). The picture keeps running while the sound
+        stops, so a clip taken from that stretch ends in silence even though the
+        person is still talking on screen. This measures that dead tail with the
+        same seek the render uses, so the number reflects what would actually be
+        encoded.
+        """
+        if duration_sec <= 2.0:
+            return 0.0
+        cmd = [
+            "ffmpeg", "-hide_banner", "-nostats",
+            "-ss", str(max(0.0, start_sec)),
+            "-t", str(float(duration_sec)),
+            "-i", input_file,
+            "-vn",
+            "-af", "silencedetect=noise=-40dB:d=1.5",
+            "-f", "null", "-",
+        ]
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        except Exception:
+            return 0.0
+        text = res.stderr.decode("utf-8", "ignore")
+        last_start = last_end = None
+        for line in text.splitlines():
+            marker = "silence_start:"
+            if marker in line:
+                try:
+                    last_start = float(line.split(marker)[1].split()[0])
+                except (IndexError, ValueError):
+                    pass
+            marker = "silence_end:"
+            if marker in line:
+                try:
+                    last_end = float(line.split(marker)[1].split()[0])
+                except (IndexError, ValueError):
+                    pass
+        # A silence with no matching end runs to the end of the window.
+        if last_start is None:
+            return 0.0
+        if last_end is not None and last_end > last_start:
+            return 0.0
+        return max(0.0, float(duration_sec) - last_start)
+
+    def _guard_silent_tail(self, parts: list) -> list:
+        """
+        Keep the end of a clip on audible audio.
+
+        Preference order: trim the dead tail, then (for a single-part clip that
+        cannot be trimmed without breaking the minimum length) slide the whole
+        window earlier by the dead amount so it keeps its length and still ends
+        on sound. Nothing is changed when the tail is fine.
+        """
+        if not parts:
+            return parts
+        fp, ps, pd = parts[-1]
+        dead = self._silent_tail_seconds(fp, ps, pd)
+        if dead < 2.0:
+            return parts
+
+        trimmed_dur = float(pd) - dead + 0.15
+        if trimmed_dur >= settings.MIN_CLIP_SECONDS:
+            logger.warning(
+                "Audio stops %.1fs before the picture in %s @ %.1fs; trimming the tail to %.1fs",
+                dead, Path(fp).name, ps, trimmed_dur,
+            )
+            return parts[:-1] + [(fp, ps, trimmed_dur)]
+
+        # Trimming would make the clip too short. Slide a single-part window back
+        # instead so the clip keeps its length and ends where audio is alive.
+        if len(parts) == 1 and ps - dead >= 0:
+            new_start = max(0.0, float(ps) - dead)
+            logger.warning(
+                "Audio stops %.1fs before the picture in %s @ %.1fs; moving the window "
+                "back to %.1fs so the clip ends on sound",
+                dead, Path(fp).name, ps, new_start,
+            )
+            return [(fp, new_start, pd)]
+
+        logger.warning(
+            "Clip window ends in %.1fs of silence and cannot be adjusted safely "
+            "(too short to trim, or spans several segments); leaving it as-is "
+            "(%s @ %.1fs)", dead, Path(fp).name, ps
+        )
+        return parts
+
     def generate_thumbnail(self, video_file: str, output_thumb: str, at_second: float = 1.0) -> bool:
         """Extract a 1080x1920 thumbnail JPEG."""
         cmd = [
@@ -748,6 +838,8 @@ class FFmpegRenderWorker:
             parts, _complete = self._resolve_render_parts(segment, start_sec, duration_sec)
             if not parts:
                 parts = [(segment.file_path, start_sec, duration_sec)]
+            # Never let a clip end in silence where the capture dropped audio.
+            parts = self._guard_silent_tail(parts)
 
             meta = candidate.safety_flags if isinstance(candidate.safety_flags, dict) else {}
             headline = (meta.get("headline") or candidate.hook_summary or "").strip()
@@ -892,6 +984,7 @@ class FFmpegRenderWorker:
                 parts, _complete = self._resolve_render_parts(segment, start_sec, duration_sec)
                 if not parts:
                     parts = [(segment.file_path, start_sec, duration_sec)]
+                parts = self._guard_silent_tail(parts)
                 rendered = self._render_parts_to_file(
                     parts=parts,
                     output_file=new_clip_path,
