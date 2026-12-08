@@ -5,7 +5,7 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -108,6 +108,7 @@ async def create_streamer(
 @router.get("/{streamer_id}", response_model=StreamerResponse)
 async def get_streamer(
     streamer_id: int,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_current_user)
 ):
@@ -116,6 +117,11 @@ async def get_streamer(
     streamer = (await db.execute(stmt)).scalar_one_or_none()
     if not streamer:
         raise HTTPException(status_code=404, detail="Streamer not found")
+    from packages.shared.activity import record_event, STREAMER_VIEWED
+
+    await record_event(
+        STREAMER_VIEWED, user=user, target_type="streamer", target_id=streamer_id, request=request
+    )
     return streamer
 
 

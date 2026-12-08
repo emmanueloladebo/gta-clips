@@ -7,7 +7,7 @@ import re
 from typing import Any, Dict, List, Optional
 import asyncio
 import logging
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -21,9 +21,13 @@ from packages.shared.enums import ApprovalStatus, PermissionStatus, ClipLayout
 from packages.shared.schemas import ClipResponse, ClipUpdate, ClipApprovalRequest, ClipReRenderRequest
 from packages.shared.storage import storage_manager
 from packages.shared import headline_learning
+from packages.shared.activity import (
+    record_event, CLIP_VIEWED, CLIP_DOWNLOADED, CLIP_APPROVED, CLIP_REJECTED,
+)
 from apps.api.auth import (
     require_current_user, require_admin_user, get_current_user,
     get_allowed_streamer_ids, ensure_streamer_access, resolve_user_from_token_str,
+    user_has_current_access,
 )
 
 logger = logging.getLogger(__name__)
@@ -223,6 +227,7 @@ async def bulk_re_render_clips(
 @router.get("/{clip_id}", response_model=ClipResponse)
 async def get_clip(
     clip_id: int,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_current_user)
 ):
@@ -231,6 +236,14 @@ async def get_clip(
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
     await ensure_streamer_access(user, clip.streamer_id, db)
+    await record_event(
+        CLIP_VIEWED,
+        user=user,
+        target_type="clip",
+        target_id=clip.id,
+        metadata={"streamer_id": clip.streamer_id},
+        request=request,
+    )
     return enrich_clip_urls(clip)
 
 
@@ -265,6 +278,7 @@ async def update_clip(
 async def review_clip(
     clip_id: int,
     payload: ClipApprovalRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_current_user)
 ):
@@ -324,6 +338,18 @@ async def review_clip(
 
     await db.commit()
     await db.refresh(clip)
+
+    if payload.action == "approve":
+        await record_event(
+            CLIP_APPROVED, user=user, target_type="clip", target_id=clip.id,
+            metadata={"streamer_id": clip.streamer_id}, request=request,
+        )
+    elif payload.action == "reject":
+        await record_event(
+            CLIP_REJECTED, user=user, target_type="clip", target_id=clip.id,
+            metadata={"streamer_id": clip.streamer_id}, request=request,
+        )
+
     return enrich_clip_urls(clip)
 
 
@@ -397,6 +423,7 @@ async def re_render_clip_endpoint(
 @router.get("/{clip_id}/download")
 async def download_clip_video(
     clip_id: int,
+    request: Request,
     token: Optional[str] = Query(default=None),
     db: AsyncSession = Depends(get_db),
     header_user: Optional[User] = Depends(get_current_user),
@@ -405,11 +432,25 @@ async def download_clip_video(
     user = header_user or await resolve_user_from_token_str(token, db)
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    if not await user_has_current_access(db, user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This trial has ended. Ask your administrator for continued access.",
+        )
 
     clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
     await ensure_streamer_access(user, clip.streamer_id, db)
+
+    await record_event(
+        CLIP_DOWNLOADED,
+        user=user,
+        target_type="clip",
+        target_id=clip.id,
+        metadata={"streamer_id": clip.streamer_id, "title": (clip.title or "")[:120]},
+        request=request,
+    )
 
     streamer = (await db.execute(select(Streamer).where(Streamer.id == clip.streamer_id))).scalar_one_or_none()
     streamer_slug = re.sub(r"[^a-zA-Z0-9]+", "_", (streamer.display_name if streamer else "clip")).strip("_").lower() or "clip"

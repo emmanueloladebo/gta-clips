@@ -1,6 +1,7 @@
 import {
   Streamer, Clip, Candidate, DestinationAccount,
-  PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile
+  PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile,
+  ActivityEvent, AccessType
 } from './types';
 
 const API_BASE = '/api';
@@ -49,17 +50,41 @@ export const api = {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: formData,
     });
-    if (!res.ok) throw new Error('Invalid login');
+    if (!res.ok) {
+      // Surface the server's reason (expired trial, paused account) rather than
+      // a generic message the person cannot act on.
+      const data = await res.json().catch(() => null);
+      const detail = typeof data?.detail === 'string' ? data.detail : null;
+      throw new Error(detail || 'Incorrect username or password');
+    }
     const data = await res.json();
     setAuthToken(data.access_token);
     return data;
   },
 
   getMe: () => request<UserProfile>('/auth/me'),
+  logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
   getUsers: () => request<UserProfile[]>('/auth/users'),
-  createClipperUser: (data: { username: string; email: string; password: string; streamer_ids: number[] }) =>
+  getUserActivity: (id: number, limit = 50) =>
+    request<ActivityEvent[]>(`/auth/users/${id}/activity?limit=${limit}`),
+  createClipperUser: (data: {
+    username: string;
+    email: string;
+    password: string;
+    streamer_ids: number[];
+    access_type?: AccessType;
+    trial_hours?: number;
+    note?: string;
+  }) =>
     request<UserProfile>('/auth/users', { method: 'POST', body: JSON.stringify(data) }),
-  updateClipperUser: (id: number, data: { is_active?: boolean; password?: string; streamer_ids?: number[] }) =>
+  updateClipperUser: (id: number, data: {
+    is_active?: boolean;
+    password?: string;
+    streamer_ids?: number[];
+    access_type?: AccessType;
+    trial_hours?: number;
+    note?: string;
+  }) =>
     request<UserProfile>(`/auth/users/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteClipperUser: (id: number) =>
     request<any>(`/auth/users/${id}`, { method: 'DELETE' }),

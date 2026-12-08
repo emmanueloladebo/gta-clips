@@ -27,6 +27,8 @@ interface StreamersViewProps {
   onDeleteStreamer: (id: number) => Promise<void>;
   onUpdatePermission: (id: number, data: any) => Promise<void>;
   onUpdateStreamer?: (id: number, data: Partial<Streamer>) => Promise<void>;
+  /** Clippers get a read-only view: their streamers, live status, nothing they can break. */
+  isAdmin?: boolean;
 }
 
 export const StreamersView: React.FC<StreamersViewProps> = ({
@@ -38,6 +40,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
   onDeleteStreamer,
   onUpdatePermission,
   onUpdateStreamer,
+  isAdmin = true,
 }) => {
   const [showAddModal, setShowAddModal] = useState(false);
   const [selectedStreamerForPerm, setSelectedStreamerForPerm] = useState<Streamer | null>(null);
@@ -173,14 +176,20 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
     <div className="space-y-6">
       <PageHeader
         icon={Users}
-        eyebrow="Monitored Channels"
-        title="Streamer Allowlist"
-        subtitle="Monitor authorized TikTok and Twitch IRL channels for live talking streams."
+        eyebrow={isAdmin ? 'Monitored Channels' : 'Your Channels'}
+        title={isAdmin ? 'Streamer Allowlist' : 'Your Streamers'}
+        subtitle={
+          isAdmin
+            ? 'Monitor authorized TikTok and Twitch IRL channels for live talking streams.'
+            : 'The channels you have access to. Live status and clip availability update automatically.'
+        }
         actions={
-          <button onClick={() => setShowAddModal(true)} className={btnPrimary}>
-            <Plus className="w-4 h-4" />
-            Add Streamer
-          </button>
+          isAdmin ? (
+            <button onClick={() => setShowAddModal(true)} className={btnPrimary}>
+              <Plus className="w-4 h-4" />
+              Add Streamer
+            </button>
+          ) : undefined
         }
       />
 
@@ -254,8 +263,9 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                   <span className="text-dim">Permission:</span>
                 </div>
                 <button
-                  onClick={() => setSelectedStreamerForPerm(s)}
-                  className="cursor-pointer hover:opacity-90 transition-opacity"
+                  onClick={() => isAdmin && setSelectedStreamerForPerm(s)}
+                  disabled={!isAdmin}
+                  className={isAdmin ? 'cursor-pointer hover:opacity-90 transition-opacity' : 'cursor-default'}
                 >
                   <Badge tone={isGranted ? 'ok' : 'warn'}>
                     {isGranted ? 'Granted' : 'Pending Consent'}
@@ -273,16 +283,21 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                   <span className="text-[11px] font-bold text-dim">
                     {togglingId === s.id ? 'Updating...' : s.is_monitored ? 'RECORDING ON' : 'PAUSED (OFF)'}
                   </span>
-                  <Toggle
-                    checked={s.is_monitored}
-                    onChange={() => handleToggleRecord(s.id)}
-                    disabled={togglingId === s.id}
-                    label="Toggle auto-record"
-                  />
+                  {isAdmin ? (
+                    <Toggle
+                      checked={s.is_monitored}
+                      onChange={() => handleToggleRecord(s.id)}
+                      disabled={togglingId === s.id}
+                      label="Toggle auto-record"
+                    />
+                  ) : (
+                    <span className={`h-2 w-2 rounded-full ${s.is_monitored ? 'bg-emerald-400' : 'bg-faint'}`} />
+                  )}
                 </div>
               </div>
 
-              {/* Actions Footer */}
+              {/* Actions Footer (admin only) */}
+              {isAdmin && (
               <div className="flex items-center justify-between pt-2 border-t border-line gap-2">
                 <div className="flex items-center gap-2">
                   <button
@@ -328,6 +343,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                   </button>
                 </div>
               </div>
+              )}
             </div>
           );
         })}

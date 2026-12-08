@@ -216,6 +216,8 @@ export interface AiModelSettings {
   groq_available: boolean;
 }
 
+export type AccessType = 'standard' | 'trial';
+
 export interface UserProfile {
   id: number;
   username: string;
@@ -224,4 +226,28 @@ export interface UserProfile {
   is_admin: boolean;
   created_at: string;
   streamer_ids: number[];
+
+  // Access terms. Present on the admin list; may be null on /me.
+  access_type?: AccessType | null;
+  access_expires_at?: string | null;
+  access_seconds_remaining?: number | null;
+  access_expired?: boolean;
+  access_note?: string | null;
+
+  // Derived from recorded activity. Present on the admin list only.
+  last_login_at?: string | null;
+  last_seen_at?: string | null;
+  clips_downloaded?: number;
+  clips_viewed?: number;
+  login_count?: number;
+}
+
+export interface ActivityEvent {
+  id: number;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  metadata: Record<string, unknown> | null;
+  ip_address: string | null;
+  created_at: string;
 }

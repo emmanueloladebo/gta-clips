@@ -28,6 +28,7 @@ export const App: React.FC = () => {
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(Boolean(getAuthToken()));
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [booting, setBooting] = useState<boolean>(true);
   const [currentTab, setCurrentTab] = useState<string>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [reviewClipId, setReviewClipId] = useState<number | null>(null);
@@ -59,10 +60,40 @@ export const App: React.FC = () => {
   const fetchData = async () => {
     if (!isAuthenticated) return;
     try {
+      // Always re-read the profile first: it carries the access grant, so an
+      // expired trial is caught on the next poll instead of lingering.
+      let me: UserProfile | null = null;
+      try {
+        me = await api.getMe();
+        setCurrentUser(me);
+      } catch (err: any) {
+        const message = String(err?.message || '');
+        if (/trial has ended|Authentication required|Inactive user/i.test(message)) {
+          removeAuthToken();
+          setCurrentUser(null);
+          setIsAuthenticated(false);
+          return;
+        }
+        // Transient failure: keep the session, skip this refresh.
+        return;
+      }
+
+      // Everything a clipper is allowed to read.
+      const core = await Promise.allSettled([
+        api.getStreamers(),
+        api.getClips(),
+        api.getCandidates(),
+      ]);
+      const [streamersData, clipsData, candidatesData] = core;
+      if (streamersData.status === 'fulfilled') setStreamers(streamersData.value);
+      if (clipsData.status === 'fulfilled') setClips(clipsData.value);
+      if (candidatesData.status === 'fulfilled') setCandidates(candidatesData.value);
+
+      // Operator-only data. Skipped entirely for clippers so the browser never
+      // fires requests that would be refused.
+      if (!me.is_admin) return;
+
       const [
-        streamersData,
-        clipsData,
-        candidatesData,
         destinationsData,
         jobsData,
         storageData,
@@ -71,11 +102,7 @@ export const App: React.FC = () => {
         costData,
         autoPostData,
         aiSettingsData,
-        meData,
       ] = await Promise.allSettled([
-        api.getStreamers(),
-        api.getClips(),
-        api.getCandidates(),
         api.getDestinations(),
         api.getPublishJobs(),
         api.getStorageUsage(),
@@ -84,12 +111,8 @@ export const App: React.FC = () => {
         api.getCostReport(),
         api.getAutoPostStatus(),
         api.getAiModelSettings(),
-        api.getMe(),
       ]);
 
-      if (streamersData.status === 'fulfilled') setStreamers(streamersData.value);
-      if (clipsData.status === 'fulfilled') setClips(clipsData.value);
-      if (candidatesData.status === 'fulfilled') setCandidates(candidatesData.value);
       if (destinationsData.status === 'fulfilled') setDestinations(destinationsData.value);
       if (jobsData.status === 'fulfilled') setJobs(jobsData.value);
       if (storageData.status === 'fulfilled') setStorage(storageData.value);
@@ -98,9 +121,10 @@ export const App: React.FC = () => {
       if (costData.status === 'fulfilled') setCostReport(costData.value);
       if (autoPostData.status === 'fulfilled') setAutoPostEnabled(autoPostData.value.auto_post_enabled);
       if (aiSettingsData.status === 'fulfilled') setAiSettings(aiSettingsData.value);
-      if (meData.status === 'fulfilled') setCurrentUser(meData.value);
     } catch (err) {
       console.error('Fetch error:', err);
+    } finally {
+      setBooting(false);
     }
   };
 
@@ -130,6 +154,8 @@ export const App: React.FC = () => {
   };
 
   const handleLogout = () => {
+    // Best effort: record the logout before the token is dropped.
+    api.logout().catch(() => undefined);
     removeAuthToken();
     setCurrentUser(null);
     setIsAuthenticated(false);
@@ -244,9 +270,22 @@ export const App: React.FC = () => {
     );
   }
 
+  // One short gate so a clipper never sees admin chrome flash before their
+  // profile arrives.
+  if (booting && !currentUser) {
+    return (
+      <div className="app-canvas flex min-h-screen items-center justify-center">
+        <div className="flex items-center gap-3 text-sm text-dim">
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-line border-t-tally" />
+          Loading your workspace…
+        </div>
+      </div>
+    );
+  }
+
   const pendingClipsCount = clips.filter((c) => c.approval_status === 'pending_review').length;
   const liveStreamersCount = streamers.filter((s) => s.live_status === 'live').length;
-  const isAdmin = currentUser ? currentUser.is_admin : true;
+  const isAdmin = currentUser?.is_admin ?? false;
   const sectionLabels: Record<string, string> = {
     overview: 'Overview',
     streamers: 'Streamers',
@@ -284,6 +323,7 @@ export const App: React.FC = () => {
           liveCount={liveStreamersCount}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          isAdmin={isAdmin}
         />
 
         <header className="hidden h-[72px] shrink-0 items-center justify-between border-b border-line bg-panel px-8 lg:flex xl:px-10">
@@ -317,6 +357,8 @@ export const App: React.FC = () => {
                 clips={clips}
                 candidates={candidates}
                 onSelectTab={setCurrentTab}
+                isAdmin={isAdmin}
+                currentUser={currentUser}
               />
             )}
 
@@ -330,6 +372,7 @@ export const App: React.FC = () => {
                 onDeleteStreamer={handleDeleteStreamer}
                 onUpdatePermission={handleUpdatePermission}
                 onUpdateStreamer={handleUpdateStreamer}
+                isAdmin={isAdmin}
               />
             )}
 

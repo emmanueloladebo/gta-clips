@@ -21,6 +21,7 @@ from workers.render_worker import render_worker
 from workers.storage_worker import storage_worker
 from workers.cleanup_worker import cleanup_worker
 from workers.publish_worker import publish_worker
+from workers.access_worker import expire_due_grants
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("worker_runner")
@@ -140,6 +141,17 @@ async def alerts_loop():
         await asyncio.sleep(300)  # Check every 5 minutes
 
 
+async def access_loop():
+    """Deactivate clipper accounts whose trial grant has run out."""
+    while not _shutdown_event.is_set():
+        try:
+            async with AsyncSessionLocal() as db:
+                await expire_due_grants(db)
+        except Exception as e:
+            logger.error(f"Error in access expiry loop: {e}")
+        await asyncio.sleep(300)  # Every 5 minutes
+
+
 async def main():
     logger.info("Starting Live Stream Clipping Platform Workers...")
     await init_db()
@@ -159,6 +171,7 @@ async def main():
         asyncio.create_task(cleanup_loop()),
         asyncio.create_task(learning_loop()),
         asyncio.create_task(alerts_loop()),
+        asyncio.create_task(access_loop()),
     ]
 
     try:

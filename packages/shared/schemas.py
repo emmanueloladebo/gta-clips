@@ -35,6 +35,32 @@ class UserResponse(BaseModel):
     created_at: datetime
     streamer_ids: List[int] = []
 
+    # Access terms. Populated on the admin list; null elsewhere.
+    access_type: Optional[str] = None
+    access_expires_at: Optional[datetime] = None
+    access_seconds_remaining: Optional[int] = None
+    access_expired: bool = False
+    access_note: Optional[str] = None
+
+    # Derived from activity_events. Populated on the admin list only.
+    last_login_at: Optional[datetime] = None
+    last_seen_at: Optional[datetime] = None
+    clips_downloaded: int = 0
+    clips_viewed: int = 0
+    login_count: int = 0
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ActivityEventResponse(BaseModel):
+    id: int
+    action: str
+    target_type: Optional[str] = None
+    target_id: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = None
+    ip_address: Optional[str] = None
+    created_at: datetime
+
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -43,12 +69,20 @@ class ClipperCreate(BaseModel):
     email: str = Field(..., pattern=r"^[^@]+@[^@]+\.[^@]+$")
     password: str = Field(..., min_length=6)
     streamer_ids: List[int] = []
+    # "standard" never expires. "trial" expires after trial_hours (default 24).
+    access_type: str = Field(default="standard", pattern="^(standard|trial)$")
+    trial_hours: int = Field(default=24, ge=1, le=24 * 90)
+    note: Optional[str] = None
 
 
 class ClipperUpdate(BaseModel):
     is_active: Optional[bool] = None
     password: Optional[str] = Field(default=None, min_length=6)
     streamer_ids: Optional[List[int]] = None
+    # Change the access terms in the same call as the streamers, if wanted.
+    access_type: Optional[str] = Field(default=None, pattern="^(standard|trial)$")
+    trial_hours: Optional[int] = Field(default=None, ge=1, le=24 * 90)
+    note: Optional[str] = None
 
 
 class TokenResponse(BaseModel):

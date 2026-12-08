@@ -248,7 +248,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           )}
 
-          <CapturePanel />
+          {isAdmin && <CapturePanel />}
         </div>
 
         <div className="border-t border-line p-3">

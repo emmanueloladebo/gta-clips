@@ -70,8 +70,25 @@ async def get_current_user(
     return user
 
 
+async def user_has_current_access(db: AsyncSession, user: User) -> bool:
+    """False when the user's access grant has expired."""
+    from packages.shared.activity import get_active_grant, grant_is_expired
+
+    return not grant_is_expired(await get_active_grant(db, user.id))
+
+
+async def _assert_access_current(db: AsyncSession, user: User) -> None:
+    """Reject a user whose trial grant has run out on every request, not just at login."""
+    if not await user_has_current_access(db, user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This trial has ended. Ask your administrator for continued access.",
+        )
+
+
 async def require_current_user(
-    user: Optional[User] = Depends(get_current_user)
+    user: Optional[User] = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> User:
     if not user:
         raise HTTPException(
@@ -81,6 +98,7 @@ async def require_current_user(
         )
     if not user.is_active:
         raise HTTPException(status_code=400, detail="Inactive user account")
+    await _assert_access_current(db, user)
     return user
 
 
@@ -133,6 +151,10 @@ async def resolve_user_from_token_str(token: Optional[str], db: AsyncSession) ->
         return None
     user = (await db.execute(select(User).where(User.username == username))).scalar_one_or_none()
     if not user or not user.is_active:
+        return None
+    from packages.shared.activity import get_active_grant, grant_is_expired
+
+    if grant_is_expired(await get_active_grant(db, user.id)):
         return None
     return user
 

@@ -16,7 +16,7 @@ from packages.shared.schemas import (
     MetricSummaryResponse, CostReportResponse, CostLineItem, StreamerCost, DailyCost,
 )
 from packages.shared.storage import storage_manager
-from apps.api.auth import require_current_user
+from apps.api.auth import require_current_user, require_admin_user
 
 router = APIRouter(prefix="/api/metrics", tags=["metrics"])
 
@@ -91,9 +91,11 @@ async def get_metrics_summary(
 async def get_cost_report(
     days: int = 30,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user)
+    user: User = Depends(require_admin_user)
 ):
     """Estimate what the pipeline costs and what each clip costs to produce.
+
+    Admin only. Provider spend and margin are not clipper-facing information.
 
     Provider costs come from metered usage_records multiplied by the configured
     unit prices; compute is billed as a flat EC2 hourly line. Cost-per-clip is

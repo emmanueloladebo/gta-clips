@@ -1,8 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Sliders, Shield, CheckCircle2, Key, Cpu, Zap, Users, UserPlus, Trash2 } from 'lucide-react';
-import { HealthStatus, AiModelSettings, Streamer, UserProfile } from '../types';
+import {
+  Sliders, Shield, CheckCircle2, Key, Cpu, Zap, Users, UserPlus, Trash2,
+  History, Clock, Download, Eye, LogIn, Loader2,
+} from 'lucide-react';
+import { ActivityEvent, AccessType, HealthStatus, AiModelSettings, Streamer, UserProfile } from '../types';
 import { api } from '../api';
-import { PageHeader, SectionTitle, Badge, Toggle, cardCls, insetCls, inputCls, btnPrimary } from '../ui';
+import {
+  PageHeader, SectionTitle, Badge, Toggle, Modal, cardCls, insetCls, inputCls,
+  selectCls, btnPrimary, btnGhost, iconBtnCls,
+} from '../ui';
+import { relativeTime, timeLeft, actionLabel } from '../format';
 
 interface SettingsViewProps {
   health: HealthStatus | null;
@@ -11,6 +18,17 @@ interface SettingsViewProps {
   onToggleRouter?: () => Promise<void>;
   onUpdateAiSettings?: (data: Partial<AiModelSettings>) => Promise<void>;
 }
+
+/** Badge describing the access terms in one glance. */
+const accessBadge = (u: UserProfile) => {
+  if (u.access_type === 'trial') {
+    if (u.access_expired || (u.access_seconds_remaining ?? 0) <= 0) {
+      return { label: 'Trial ended', tone: 'danger' as const };
+    }
+    return { label: `Trial · ${timeLeft(u.access_seconds_remaining)}`, tone: 'gold' as const };
+  }
+  return { label: 'Standard', tone: 'neutral' as const };
+};
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   health,
@@ -25,8 +43,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newStreamerIds, setNewStreamerIds] = useState<number[]>([]);
+  const [newAccessType, setNewAccessType] = useState<AccessType>('standard');
+  const [newTrialHours, setNewTrialHours] = useState(24);
   const [creatingUser, setCreatingUser] = useState(false);
   const [savingUserId, setSavingUserId] = useState<number | null>(null);
+
+  const [activityFor, setActivityFor] = useState<UserProfile | null>(null);
+  const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
+  const [activityLoading, setActivityLoading] = useState(false);
 
   const loadUsers = async () => {
     try {
@@ -39,6 +63,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   useEffect(() => {
     loadUsers();
+    // Trial countdowns and activity numbers drift, so refresh the panel while it
+    // is open. One minute is frequent enough without being noisy.
+    const interval = setInterval(loadUsers, 60_000);
+    return () => clearInterval(interval);
   }, []);
 
   const toggleNewStreamer = (id: number) => {
@@ -57,11 +85,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         email: newEmail.trim(),
         password: newPassword,
         streamer_ids: newStreamerIds,
+        access_type: newAccessType,
+        trial_hours: newAccessType === 'trial' ? newTrialHours : undefined,
       });
       setNewUsername('');
       setNewEmail('');
       setNewPassword('');
       setNewStreamerIds([]);
+      setNewAccessType('standard');
+      setNewTrialHours(24);
       await loadUsers();
     } catch (err: any) {
       alert(err.message || 'Failed to create clipper account');
@@ -104,6 +136,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await loadUsers();
     } catch (err: any) {
       alert(err.message || 'Failed to delete user');
+    }
+  };
+
+  const handleExtendTrial = async (u: UserProfile, hours: number) => {
+    setSavingUserId(u.id);
+    try {
+      await api.updateClipperUser(u.id, { access_type: 'trial', trial_hours: hours });
+      await loadUsers();
+    } catch (err: any) {
+      alert(err.message || 'Failed to extend trial');
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const handleConvertToStandard = async (u: UserProfile) => {
+    setSavingUserId(u.id);
+    try {
+      await api.updateClipperUser(u.id, { access_type: 'standard' });
+      await loadUsers();
+    } catch (err: any) {
+      alert(err.message || 'Failed to convert to standard');
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const handleResetPassword = async (u: UserProfile) => {
+    const next = window.prompt(`New password for "${u.username}" (min 6 characters):`);
+    if (next === null) return;
+    if (next.length < 6) {
+      alert('Password must be at least 6 characters.');
+      return;
+    }
+    setSavingUserId(u.id);
+    try {
+      await api.updateClipperUser(u.id, { password: next });
+      alert(`Password updated for ${u.username}.`);
+      await loadUsers();
+    } catch (err: any) {
+      alert(err.message || 'Failed to reset password');
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const openActivity = async (u: UserProfile) => {
+    setActivityFor(u);
+    setActivityEvents([]);
+    setActivityLoading(true);
+    try {
+      const events = await api.getUserActivity(u.id, 50);
+      setActivityEvents(events);
+    } catch (err: any) {
+      alert(err.message || 'Failed to load activity');
+    } finally {
+      setActivityLoading(false);
     }
   };
 
@@ -357,7 +446,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         <div className={`${cardCls} space-y-5 p-6`}>
           <p className="text-xs leading-relaxed text-dim">
-            Create login accounts for other clippers and choose exactly which streamer(s) they can view and download clips for.
+            Create login accounts for other clippers, choose which streamers they can see, and set
+            how long their access lasts. Activity is recorded automatically — last login, clips
+            downloaded, and each action.
           </p>
 
           <form onSubmit={handleCreateClipper} className={`${insetCls} space-y-4 p-4`}>
@@ -388,6 +479,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 placeholder="Password (min 6 chars)"
                 className={inputCls}
               />
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-faint">
+                Access type
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {(['standard', 'trial'] as AccessType[]).map((type) => (
+                  <button
+                    key={type}
+                    type="button"
+                    onClick={() => setNewAccessType(type)}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      newAccessType === type
+                        ? 'border-tally bg-tally/20 text-white'
+                        : 'border-line bg-panel2 text-dim hover:text-white'
+                    }`}
+                  >
+                    {type === 'standard' ? 'Standard (no expiry)' : 'Trial (auto-expires)'}
+                  </button>
+                ))}
+                {newAccessType === 'trial' && (
+                  <select
+                    value={newTrialHours}
+                    onChange={(e) => setNewTrialHours(Number(e.target.value))}
+                    className={selectCls}
+                    aria-label="Trial length"
+                  >
+                    <option value={24}>24 hours</option>
+                    <option value={72}>72 hours</option>
+                    <option value={168}>7 days</option>
+                    <option value={336}>14 days</option>
+                  </select>
+                )}
+              </div>
+              {newAccessType === 'trial' && (
+                <p className="text-[11px] leading-relaxed text-faint">
+                  The account stops working when the window ends. Their data is kept, so you can
+                  convert them to standard in one click if they pay.
+                </p>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -431,68 +563,213 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             ) : (
               users
                 .filter((u) => !u.is_admin)
-                .map((u) => (
-                  <div
-                    key={u.id}
-                    className="flex flex-col gap-3 rounded-xl border border-line bg-ink p-4"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-white">{u.username}</span>
-                          {u.is_active ? <Badge tone="ok">Active</Badge> : <Badge tone="danger">Paused</Badge>}
-                        </div>
-                        <p className="text-xs text-dim">{u.email}</p>
-                      </div>
+                .map((u) => {
+                  const badge = accessBadge(u);
+                  const t = u.access_type || 'standard';
+                  const busy = savingUserId === u.id;
+                  return (
+                    <div key={u.id} className={`${insetCls} overflow-hidden`}>
+                      <div className="flex flex-col gap-4 p-4">
+                        {/* Identity + status */}
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-semibold text-white">{u.username}</span>
+                              <Badge tone={badge.tone}>{badge.label}</Badge>
+                              {u.is_active ? (
+                                <Badge tone="ok">Active</Badge>
+                              ) : (
+                                <Badge tone="danger">Paused</Badge>
+                              )}
+                            </div>
+                            <p className="mt-0.5 truncate text-xs text-dim">{u.email}</p>
+                          </div>
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={savingUserId === u.id}
-                          onClick={() => handleToggleUserActive(u)}
-                          className="inline-flex items-center justify-center rounded-lg border border-line bg-panel2 px-2.5 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:border-lineS hover:text-white disabled:opacity-40"
-                        >
-                          {u.is_active ? 'Pause' : 'Activate'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteUser(u)}
-                          className="inline-flex items-center justify-center rounded-lg border border-rose-500/25 bg-rose-500/10 p-1.5 text-rose-300 transition-colors hover:bg-rose-500/20"
-                          title="Remove clipper"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="mr-1 text-[11px] text-faint">Assigned streamers:</span>
-                      {streamers.map((s) => {
-                        const hasAccess = u.streamer_ids.includes(s.id);
-                        return (
                           <button
-                            key={s.id}
                             type="button"
-                            disabled={savingUserId === u.id}
-                            onClick={() => handleToggleUserStreamer(u, s.id)}
-                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-40 ${
-                              hasAccess
-                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                                : 'border-line bg-panel2 text-faint hover:text-dim'
-                            }`}
+                            onClick={() => openActivity(u)}
+                            className={btnGhost}
                           >
-                            {hasAccess ? '✓ ' : '+ '}
-                            {s.display_name}
+                            <History className="h-3.5 w-3.5" />
+                            Activity
                           </button>
-                        );
-                      })}
+                        </div>
+
+                        {/* What they have actually done */}
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                          <div className="rounded-lg border border-line bg-panel2 px-3 py-2">
+                            <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-faint">
+                              <LogIn className="h-3 w-3" /> Last login
+                            </div>
+                            <div className="mt-0.5 text-xs font-semibold text-white">
+                              {relativeTime(u.last_login_at)}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-line bg-panel2 px-3 py-2">
+                            <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-faint">
+                              <Download className="h-3 w-3" /> Downloads
+                            </div>
+                            <div className="mt-0.5 text-xs font-semibold text-white">
+                              {u.clips_downloaded ?? 0}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-line bg-panel2 px-3 py-2">
+                            <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-faint">
+                              <Eye className="h-3 w-3" /> Clips viewed
+                            </div>
+                            <div className="mt-0.5 text-xs font-semibold text-white">
+                              {u.clips_viewed ?? 0}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-line bg-panel2 px-3 py-2">
+                            <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-faint">
+                              <Clock className="h-3 w-3" /> Added
+                            </div>
+                            <div className="mt-0.5 text-xs font-semibold text-white">
+                              {relativeTime(u.created_at)}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Assigned streamers */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="mr-1 text-[11px] text-faint">Assigned streamers:</span>
+                          {streamers.map((s) => {
+                            const hasAccess = u.streamer_ids.includes(s.id);
+                            return (
+                              <button
+                                key={s.id}
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleToggleUserStreamer(u, s.id)}
+                                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-40 ${
+                                  hasAccess
+                                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                                    : 'border-line bg-panel2 text-faint hover:text-dim'
+                                }`}
+                              >
+                                {hasAccess ? '✓ ' : '+ '}
+                                {s.display_name}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Access + account actions */}
+                        <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                          {t === 'trial' ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleExtendTrial(u, 24)}
+                                className="inline-flex items-center justify-center rounded-lg border border-line bg-panel2 px-2.5 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:border-lineS hover:text-white disabled:opacity-40"
+                              >
+                                Extend 24h
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleExtendTrial(u, 168)}
+                                className="inline-flex items-center justify-center rounded-lg border border-line bg-panel2 px-2.5 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:border-lineS hover:text-white disabled:opacity-40"
+                              >
+                                Extend 7 days
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleConvertToStandard(u)}
+                                className="inline-flex items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:opacity-40"
+                              >
+                                Convert to standard
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleExtendTrial(u, 24)}
+                              className="inline-flex items-center justify-center rounded-lg border border-line bg-panel2 px-2.5 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:border-lineS hover:text-white disabled:opacity-40"
+                            >
+                              Start 24h trial
+                            </button>
+                          )}
+
+                          <span className="flex-1" />
+
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleResetPassword(u)}
+                            className="inline-flex items-center justify-center rounded-lg border border-line bg-panel2 px-2.5 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:border-lineS hover:text-white disabled:opacity-40"
+                          >
+                            <Key className="mr-1 h-3 w-3" />
+                            Reset password
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleToggleUserActive(u)}
+                            className="inline-flex items-center justify-center rounded-lg border border-line bg-panel2 px-2.5 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:border-lineS hover:text-white disabled:opacity-40"
+                          >
+                            {u.is_active ? 'Pause' : 'Activate'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteUser(u)}
+                            className="inline-flex items-center justify-center rounded-lg border border-rose-500/25 bg-rose-500/10 p-1.5 text-rose-300 transition-colors hover:bg-rose-500/20"
+                            title="Remove clipper"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
             )}
           </div>
         </div>
       </section>
+
+      {/* ── Activity drawer ──────────────────────────────────── */}
+      <Modal
+        open={!!activityFor}
+        onClose={() => setActivityFor(null)}
+        title={activityFor ? `${activityFor.username} · activity` : 'Activity'}
+        description="The last 50 recorded actions, newest first."
+        width="max-w-2xl"
+      >
+        {activityLoading ? (
+          <div className="flex items-center justify-center gap-2 py-10 text-xs text-dim">
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading activity…
+          </div>
+        ) : activityEvents.length === 0 ? (
+          <p className="py-8 text-center text-xs text-faint">
+            Nothing recorded yet. Logins and clip downloads will appear here.
+          </p>
+        ) : (
+          <ol className="space-y-2">
+            {activityEvents.map((ev) => (
+              <li
+                key={ev.id}
+                className="flex items-start justify-between gap-4 rounded-xl border border-line bg-ink px-3 py-2.5"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-white">{actionLabel(ev.action)}</p>
+                  <p className="mt-0.5 truncate font-mono text-[10px] text-faint">
+                    {ev.target_type ? `${ev.target_type} #${ev.target_id}` : ev.action}
+                    {ev.ip_address ? ` · ${ev.ip_address}` : ''}
+                  </p>
+                </div>
+                <span className="shrink-0 text-[11px] text-dim" title={new Date(ev.created_at).toLocaleString()}>
+                  {relativeTime(ev.created_at)}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </Modal>
     </div>
   );
 };

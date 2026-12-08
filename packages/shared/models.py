@@ -51,6 +51,52 @@ class UserStreamerAccess(Base):
     user: Mapped["User"] = relationship("User", back_populates="streamer_access")
 
 
+class AccessGrant(Base):
+    """
+    The terms under which a clipper account may use the platform.
+
+    One active row per user: the newest grant with ``revoked_at IS NULL``.
+    A ``trial`` grant carries an ``expires_at``; a ``standard`` grant leaves it
+    null. Expiry disables the account, it never deletes data.
+    """
+    __tablename__ = "access_grants"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    access_type: Mapped[str] = mapped_column(String(16), default="standard", index=True)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class ActivityEvent(Base):
+    """
+    One thing a person did, recorded for the admin activity view.
+
+    Deliberately append-only and queried by ``(user_id, created_at)``. Login
+    times, download counts and last-seen are derived from this table rather than
+    stored on ``users``, so there is only one source of truth.
+    """
+    __tablename__ = "activity_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # Kept even if the user row is deleted, so the trail stays readable.
+    actor: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_type: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    target_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    metadata_json: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+
 class Streamer(Base):
     __tablename__ = "streamers"
 

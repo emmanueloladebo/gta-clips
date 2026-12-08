@@ -1,15 +1,28 @@
 """
 Authentication API endpoints.
+
+Also owns the admin's view of clipper access: the terms each clipper is on, when
+they last logged in, how much they have actually downloaded, and a readable
+activity trail per person.
 """
-from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.database import get_db
-from packages.shared.models import User, UserStreamerAccess, Streamer, AuditEvent
-from packages.shared.schemas import UserCreate, UserResponse, TokenResponse, ClipperCreate, ClipperUpdate
+from packages.shared.models import User, UserStreamerAccess, Streamer, AuditEvent, ActivityEvent
+from packages.shared.schemas import (
+    UserCreate, UserResponse, TokenResponse, ClipperCreate, ClipperUpdate,
+    ActivityEventResponse,
+)
+from packages.shared.activity import (
+    LOGIN_SUCCESS, LOGIN_FAILED, LOGOUT,
+    get_active_grant, get_active_grants, grant_is_expired, serialize_grant,
+    replace_grant, summarize_activity, trial_expiry, record_event,
+)
 from apps.api.auth import (
     verify_password, get_password_hash, create_access_token,
     require_current_user, require_admin_user,
@@ -18,16 +31,33 @@ from apps.api.auth import (
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
-def _serialize_user(user: User) -> UserResponse:
-    return UserResponse(
-        id=user.id,
-        username=user.username,
-        email=user.email,
-        is_active=user.is_active,
-        is_admin=user.is_admin,
-        created_at=user.created_at,
-        streamer_ids=[a.streamer_id for a in (user.streamer_access or [])],
-    )
+def _serialize_user(
+    user: User,
+    grant=None,
+    summary: Optional[Dict[str, Any]] = None,
+) -> UserResponse:
+    payload: Dict[str, Any] = {
+        "id": user.id,
+        "username": user.username,
+        "email": user.email,
+        "is_active": user.is_active,
+        "is_admin": user.is_admin,
+        "created_at": user.created_at,
+        "streamer_ids": [a.streamer_id for a in (user.streamer_access or [])],
+    }
+    if grant is not None or (summary is not None):
+        payload.update(serialize_grant(grant))
+    if summary:
+        payload.update(
+            {
+                "last_login_at": summary.get("last_login_at"),
+                "last_seen_at": summary.get("last_seen_at"),
+                "clips_downloaded": summary.get("clips_downloaded", 0),
+                "clips_viewed": summary.get("clips_viewed", 0),
+                "login_count": summary.get("login_count", 0),
+            }
+        )
+    return UserResponse(**payload)
 
 
 @router.post("/register", response_model=UserResponse)
@@ -51,24 +81,70 @@ async def register(payload: UserCreate, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(form_data: OAuth2PasswordRequestForm = Depends(), db: AsyncSession = Depends(get_db)):
+async def login(
+    request: Request,
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    db: AsyncSession = Depends(get_db),
+):
     stmt = select(User).where(User.username == form_data.username)
     user = (await db.execute(stmt)).scalars().first()
+
     if not user or not verify_password(form_data.password, user.hashed_password):
+        # Recorded against the attempted username, not a real account.
+        await record_event(
+            LOGIN_FAILED,
+            actor=form_data.username[:128],
+            request=request,
+            metadata={"reason": "bad_credentials"},
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
     if not user.is_active:
+        await record_event(
+            LOGIN_FAILED, user=user, request=request, metadata={"reason": "inactive"}
+        )
         raise HTTPException(status_code=400, detail="Inactive user account")
+
+    grant = await get_active_grant(db, user.id)
+    if grant_is_expired(grant):
+        await record_event(
+            LOGIN_FAILED, user=user, request=request, metadata={"reason": "trial_expired"}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This trial has ended. Ask your administrator for continued access.",
+        )
+
     token = create_access_token(data={"sub": user.username})
-    return {"access_token": token, "token_type": "bearer", "user": _serialize_user(user)}
+    await record_event(LOGIN_SUCCESS, user=user, request=request)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": _serialize_user(user, grant=grant),
+    }
+
+
+@router.post("/logout")
+async def logout(
+    request: Request,
+    user: User = Depends(require_current_user),
+):
+    await record_event(LOGOUT, user=user, request=request)
+    return {"ok": True}
 
 
 @router.get("/me", response_model=UserResponse)
-async def get_me(current_user: User = Depends(require_current_user)):
-    return _serialize_user(current_user)
+async def get_me(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_current_user),
+):
+    grant = await get_active_grant(db, current_user.id)
+    summary = (await summarize_activity(db, [current_user.id])).get(current_user.id, {})
+    return _serialize_user(current_user, grant=grant, summary=summary)
 
 
 @router.get("/users", response_model=List[UserResponse])
@@ -76,18 +152,60 @@ async def list_users(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin_user),
 ):
-    """List all dashboard users and their assigned streamer IDs (admin only)."""
+    """List dashboard users with their access terms and real activity (admin only)."""
     users = (await db.execute(select(User).order_by(User.id.asc()))).scalars().all()
-    return [_serialize_user(u) for u in users]
+    if not users:
+        return []
+
+    grants = await get_active_grants(db, [u.id for u in users])
+    summaries = await summarize_activity(db, [u.id for u in users])
+
+    return [
+        _serialize_user(u, grant=grants.get(u.id), summary=summaries.get(u.id, {}))
+        for u in users
+    ]
+
+
+@router.get("/users/{user_id}/activity", response_model=List[ActivityEventResponse])
+async def user_activity(
+    user_id: int,
+    limit: int = 50,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    """The last N things this person did, newest first (admin only)."""
+    limit = max(1, min(limit, 200))
+    rows = (
+        await db.execute(
+            select(ActivityEvent)
+            .where(ActivityEvent.user_id == user_id)
+            .order_by(ActivityEvent.created_at.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+
+    return [
+        ActivityEventResponse(
+            id=row.id,
+            action=row.action,
+            target_type=row.target_type,
+            target_id=row.target_id,
+            metadata=row.metadata_json,
+            ip_address=row.ip_address,
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]
 
 
 @router.post("/users", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def create_clipper_user(
     payload: ClipperCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin_user),
 ):
-    """Create a clipper account with access scoped to specific streamers (admin only)."""
+    """Create a clipper account, optionally on a time-boxed trial (admin only)."""
     existing = (
         await db.execute(
             select(User).where((User.username == payload.username) | (User.email == payload.email))
@@ -116,26 +234,54 @@ async def create_clipper_user(
     for sid in sorted(valid_ids):
         db.add(UserStreamerAccess(user_id=user.id, streamer_id=sid))
 
+    expires_at = trial_expiry(payload.trial_hours) if payload.access_type == "trial" else None
+    await replace_grant(
+        db,
+        user_id=user.id,
+        access_type=payload.access_type,
+        expires_at=expires_at,
+        created_by=admin.username,
+        note=payload.note,
+    )
+
     db.add(AuditEvent(
         actor=admin.username,
         action="create_clipper_user",
         target_type="user",
         target_id=str(user.id),
-        details_json={"username": user.username, "streamer_ids": sorted(valid_ids)},
+        details_json={
+            "username": user.username,
+            "streamer_ids": sorted(valid_ids),
+            "access_type": payload.access_type,
+            "trial_hours": payload.trial_hours if payload.access_type == "trial" else None,
+        },
     ))
     await db.commit()
     await db.refresh(user)
-    return _serialize_user(user)
+
+    await record_event(
+        "admin.clipper_created",
+        user=admin,
+        actor=admin.username,
+        target_type="user",
+        target_id=user.id,
+        metadata={"username": user.username, "access_type": payload.access_type},
+        request=request,
+    )
+
+    grant = await get_active_grant(db, user.id)
+    return _serialize_user(user, grant=grant)
 
 
 @router.patch("/users/{user_id}", response_model=UserResponse)
 async def update_clipper_user(
     user_id: int,
     payload: ClipperUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin_user),
 ):
-    """Update a clipper account's assigned streamers, password, or active status (admin only)."""
+    """Update a clipper's streamers, password, active status, or access terms (admin only)."""
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -155,21 +301,66 @@ async def update_clipper_user(
             for sid in sorted(set(valid_ids)):
                 db.add(UserStreamerAccess(user_id=user.id, streamer_id=sid))
 
+    grant_changed = False
+    if payload.access_type is not None or payload.trial_hours is not None:
+        existing_grant = await get_active_grant(db, user.id)
+        access_type = payload.access_type or (existing_grant.access_type if existing_grant else "standard")
+        if access_type == "trial":
+            hours = payload.trial_hours
+            if hours is None:
+                # Extending rather than switching: keep the original window length.
+                hours = 24
+            expires_at = trial_expiry(hours)
+        else:
+            expires_at = None
+        await replace_grant(
+            db,
+            user_id=user.id,
+            access_type=access_type,
+            expires_at=expires_at,
+            created_by=admin.username,
+            note=payload.note,
+        )
+        # Re-enabling access is the point of converting a trial, so do it here.
+        if access_type == "standard" and payload.is_active is None:
+            user.is_active = True
+        grant_changed = True
+
     db.add(AuditEvent(
         actor=admin.username,
         action="update_clipper_user",
         target_type="user",
         target_id=str(user.id),
-        details_json={"username": user.username, "streamer_ids": payload.streamer_ids, "is_active": user.is_active},
+        details_json={
+            "username": user.username,
+            "streamer_ids": payload.streamer_ids,
+            "is_active": user.is_active,
+            "access_type": payload.access_type,
+            "trial_hours": payload.trial_hours,
+        },
     ))
     await db.commit()
     await db.refresh(user)
-    return _serialize_user(user)
+
+    if grant_changed:
+        await record_event(
+            "admin.grant_changed",
+            user=admin,
+            actor=admin.username,
+            target_type="user",
+            target_id=user.id,
+            metadata={"access_type": payload.access_type, "trial_hours": payload.trial_hours},
+            request=request,
+        )
+
+    grant = await get_active_grant(db, user.id)
+    return _serialize_user(user, grant=grant)
 
 
 @router.delete("/users/{user_id}")
 async def delete_clipper_user(
     user_id: int,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_admin_user),
 ):
@@ -179,13 +370,24 @@ async def delete_clipper_user(
         raise HTTPException(status_code=404, detail="User not found")
     if user.is_admin:
         raise HTTPException(status_code=400, detail="Cannot delete an admin account")
+    username = user.username
     await db.delete(user)
     db.add(AuditEvent(
         actor=admin.username,
         action="delete_clipper_user",
         target_type="user",
         target_id=str(user_id),
-        details_json={"username": user.username},
+        details_json={"username": username},
     ))
     await db.commit()
+
+    await record_event(
+        "admin.clipper_deleted",
+        user=admin,
+        actor=admin.username,
+        target_type="user",
+        target_id=user_id,
+        metadata={"username": username},
+        request=request,
+    )
     return {"deleted": True, "user_id": user_id}

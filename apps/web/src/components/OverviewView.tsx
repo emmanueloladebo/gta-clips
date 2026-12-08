@@ -12,10 +12,14 @@ import {
   Activity,
   Gauge,
   Sparkles,
+  Download,
+  LogIn,
+  Users,
 } from 'lucide-react';
-import { Streamer, Clip, Candidate, SystemMetrics, CostReport, StorageUsage } from '../types';
+import { Streamer, Clip, Candidate, SystemMetrics, CostReport, StorageUsage, UserProfile } from '../types';
 import { PageHeader, StatCard, Badge, SectionTitle, cardCls, btnPrimary, btnGhost } from '../ui';
 import { scoreTone } from '../score';
+import { relativeTime, timeLeft } from '../format';
 
 interface OverviewViewProps {
   metrics: SystemMetrics | null;
@@ -25,6 +29,8 @@ interface OverviewViewProps {
   clips: Clip[];
   candidates: Candidate[];
   onSelectTab: (tab: string) => void;
+  isAdmin?: boolean;
+  currentUser?: UserProfile | null;
 }
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
@@ -35,6 +41,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   clips,
   candidates,
   onSelectTab,
+  isAdmin = true,
+  currentUser = null,
 }) => {
   const liveStreamers = streamers.filter((s) => s.live_status === 'live');
   const pendingClips = clips.filter((c) => c.approval_status === 'pending_review');
@@ -50,58 +58,110 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     <div className="space-y-7">
       <PageHeader
         icon={LayoutDashboard}
-        eyebrow="Command Center"
+        eyebrow={isAdmin ? 'Command Center' : 'Your Workspace'}
         accent="violet"
         title="Overview"
-        subtitle="Live capture health, the review queue, and pipeline spend — all in one place."
+        subtitle={
+          isAdmin
+            ? 'Live capture health, the review queue, and pipeline spend — all in one place.'
+            : 'The streamers you have access to, fresh clips, and what you have taken so far.'
+        }
         actions={
-          <>
-            <button onClick={() => onSelectTab('streamers')} className={btnGhost}>
-              <Radio className="h-3.5 w-3.5" />
-              Manage Streamers
-            </button>
+          isAdmin ? (
+            <>
+              <button onClick={() => onSelectTab('streamers')} className={btnGhost}>
+                <Radio className="h-3.5 w-3.5" />
+                Manage Streamers
+              </button>
+              <button onClick={() => onSelectTab('review')} className={btnPrimary}>
+                <Film className="h-3.5 w-3.5" />
+                Open Review Station
+              </button>
+            </>
+          ) : (
             <button onClick={() => onSelectTab('review')} className={btnPrimary}>
               <Film className="h-3.5 w-3.5" />
-              Open Review Station
+              Browse clips
             </button>
-          </>
+          )
         }
       />
 
       {/* ── Stat row ─────────────────────────────────────────── */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Monitored channels"
-          value={streamers.length}
-          hint={`${liveStreamers.length} live right now`}
-          icon={Radio}
-          tone={liveStreamers.length > 0 ? 'tally' : 'neutral'}
-          onClick={() => onSelectTab('streamers')}
-        />
-        <StatCard
-          label="Clips in review"
-          value={pendingClips.length}
-          hint={pendingClips.length > 0 ? 'Waiting on your call' : 'Queue is clear'}
-          icon={Film}
-          tone={pendingClips.length > 0 ? 'warn' : 'ok'}
-          onClick={() => onSelectTab('review')}
-        />
-        <StatCard
-          label="Published clips"
-          value={metrics?.total_clips_published ?? publishedClips.length}
-          hint="Delivered to social channels"
-          icon={CheckCircle}
-          tone="info"
-          onClick={() => onSelectTab('publishing')}
-        />
-        <StatCard
-          label="Scratch storage"
-          value={`${scratchUsedGb} GB`}
-          hint={`${scratchPct}% of ${scratchLimitGb} GB · 24h auto-clean`}
-          icon={HardDrive}
-          tone={scratchPct >= 85 ? 'danger' : scratchPct >= 65 ? 'warn' : 'ok'}
-          onClick={() => onSelectTab('storage')}
-        />
+        {isAdmin ? (
+          <>
+            <StatCard
+              label="Monitored channels"
+              value={streamers.length}
+              hint={`${liveStreamers.length} live right now`}
+              icon={Radio}
+              tone={liveStreamers.length > 0 ? 'tally' : 'neutral'}
+              onClick={() => onSelectTab('streamers')}
+            />
+            <StatCard
+              label="Clips in review"
+              value={pendingClips.length}
+              hint={pendingClips.length > 0 ? 'Waiting on your call' : 'Queue is clear'}
+              icon={Film}
+              tone={pendingClips.length > 0 ? 'warn' : 'ok'}
+              onClick={() => onSelectTab('review')}
+            />
+            <StatCard
+              label="Published clips"
+              value={metrics?.total_clips_published ?? publishedClips.length}
+              hint="Delivered to social channels"
+              icon={CheckCircle}
+              tone="info"
+              onClick={() => onSelectTab('publishing')}
+            />
+            <StatCard
+              label="Scratch storage"
+              value={`${scratchUsedGb} GB`}
+              hint={`${scratchPct}% of ${scratchLimitGb} GB · 24h auto-clean`}
+              icon={HardDrive}
+              tone={scratchPct >= 85 ? 'danger' : scratchPct >= 65 ? 'warn' : 'ok'}
+              onClick={() => onSelectTab('storage')}
+            />
+          </>
+        ) : (
+          <>
+            <StatCard
+              label="Your streamers"
+              value={streamers.length}
+              hint={liveStreamers.length > 0 ? `${liveStreamers.length} live right now` : 'None live right now'}
+              icon={Users}
+              tone="violet"
+              onClick={() => onSelectTab('streamers')}
+            />
+            <StatCard
+              label="Clips available"
+              value={clips.length}
+              hint="From the streamers you can access"
+              icon={Film}
+              tone="info"
+              onClick={() => onSelectTab('review')}
+            />
+            <StatCard
+              label="Clips downloaded"
+              value={currentUser?.clips_downloaded ?? 0}
+              hint={currentUser?.clips_viewed ? `${currentUser.clips_viewed} opened` : 'Your total so far'}
+              icon={Download}
+              tone="ok"
+            />
+            <StatCard
+              label="Last login"
+              value={relativeTime(currentUser?.last_login_at)}
+              hint={
+                currentUser?.access_type === 'trial'
+                  ? `Trial · ${timeLeft(currentUser.access_seconds_remaining)}`
+                  : 'Full access'
+              }
+              icon={LogIn}
+              tone={currentUser?.access_type === 'trial' ? 'gold' : 'neutral'}
+            />
+          </>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
@@ -111,12 +171,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <section className="space-y-3">
             <SectionTitle
               right={
-                <button
-                  onClick={() => onSelectTab('streamers')}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-dim transition-colors hover:text-white"
-                >
-                  Manage <ArrowUpRight className="h-3.5 w-3.5" />
-                </button>
+                isAdmin ? (
+                  <button
+                    onClick={() => onSelectTab('streamers')}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-dim transition-colors hover:text-white"
+                  >
+                    Manage <ArrowUpRight className="h-3.5 w-3.5" />
+                  </button>
+                ) : undefined
               }
             >
               <span className="inline-flex items-center gap-2">
@@ -182,7 +244,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 </button>
               }
             >
-              Latest clips for review
+              {isAdmin ? 'Latest clips for review' : 'Latest clips'}
             </SectionTitle>
 
             {pendingClips.length === 0 ? (
@@ -263,52 +325,98 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           </section>
 
-          {/* Cost */}
-          <section className={`${cardCls} p-5 text-xs`}>
-            <div className="flex items-center justify-between">
-              <h4 className="flex items-center gap-2 text-sm font-semibold text-white">
-                <Gauge className="h-4 w-4 text-tally" />
-                Cost per clip
-              </h4>
-              <Badge tone="neutral">Last {costReport?.window_days ?? 30}d</Badge>
-            </div>
+          {/* Cost (admin) or own-usage summary (clipper) */}
+          {isAdmin ? (
+            <section className={`${cardCls} p-5 text-xs`}>
+              <div className="flex items-center justify-between">
+                <h4 className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <Gauge className="h-4 w-4 text-tally" />
+                  Cost per clip
+                </h4>
+                <Badge tone="neutral">Last {costReport?.window_days ?? 30}d</Badge>
+              </div>
 
-            <div className="mt-4 flex items-baseline gap-2">
-              <span className="font-display text-3xl font-bold tracking-tight text-white">
-                {costReport?.cost_per_clip != null ? `$${costReport.cost_per_clip.toFixed(2)}` : '—'}
-              </span>
-              <span className="text-[11px] text-faint">
-                {costReport ? `${costReport.clips_produced} produced` : 'awaiting sample'}
-              </span>
-            </div>
+              <div className="mt-4 flex items-baseline gap-2">
+                <span className="font-display text-3xl font-bold tracking-tight text-white">
+                  {costReport?.cost_per_clip != null ? `$${costReport.cost_per_clip.toFixed(2)}` : '—'}
+                </span>
+                <span className="text-[11px] text-faint">
+                  {costReport ? `${costReport.clips_produced} produced` : 'awaiting sample'}
+                </span>
+              </div>
 
-            <div className="mt-4 space-y-2 border-t border-line pt-3 text-[11px] text-dim">
-              {(costReport?.line_items ?? []).map((item) => (
-                <div key={item.key} className="flex justify-between gap-3">
-                  <span className="truncate" title={item.detail ?? item.label}>{item.label}</span>
-                  <span className="shrink-0 font-medium text-slate-200">${item.usd.toFixed(2)}</span>
-                </div>
-              ))}
-              {!costReport && <div className="text-faint">Waiting for the first cost sample…</div>}
-            </div>
+              <div className="mt-4 space-y-2 border-t border-line pt-3 text-[11px] text-dim">
+                {(costReport?.line_items ?? []).map((item) => (
+                  <div key={item.key} className="flex justify-between gap-3">
+                    <span className="truncate" title={item.detail ?? item.label}>{item.label}</span>
+                    <span className="shrink-0 font-medium text-slate-200">${item.usd.toFixed(2)}</span>
+                  </div>
+                ))}
+                {!costReport && <div className="text-faint">Waiting for the first cost sample…</div>}
+              </div>
 
-            {costReport && (
-              <div className="mt-3 space-y-2 border-t border-line pt-3 text-[11px]">
-                <div className="flex justify-between">
-                  <span className="text-dim">Deepgram audio</span>
-                  <span className="font-medium text-slate-200">{costReport.usage.deepgram_minutes.toLocaleString()} min</span>
+              {costReport && (
+                <div className="mt-3 space-y-2 border-t border-line pt-3 text-[11px]">
+                  <div className="flex justify-between">
+                    <span className="text-dim">Deepgram audio</span>
+                    <span className="font-medium text-slate-200">{costReport.usage.deepgram_minutes.toLocaleString()} min</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-dim">Total spend</span>
+                    <span className="font-medium text-slate-200">${costReport.total_usd.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-dim">Projected / month</span>
+                    <span className="font-medium text-slate-200">${costReport.projected_monthly_usd.toFixed(2)}</span>
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-dim">Total spend</span>
-                  <span className="font-medium text-slate-200">${costReport.total_usd.toFixed(2)}</span>
+              )}
+            </section>
+          ) : (
+            <section className={`${cardCls} p-5 text-xs`}>
+              <div className="flex items-center justify-between">
+                <h4 className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <Activity className="h-4 w-4 text-tally" />
+                  Your access
+                </h4>
+                {currentUser?.access_type === 'trial' ? (
+                  <Badge tone={currentUser.access_expired ? 'danger' : 'gold'}>
+                    {currentUser.access_expired ? 'Trial ended' : `Trial · ${timeLeft(currentUser.access_seconds_remaining)}`}
+                  </Badge>
+                ) : (
+                  <Badge tone="ok">Full access</Badge>
+                )}
+              </div>
+
+              <div className="mt-4 space-y-2.5 border-t border-line pt-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-dim">Streamers</span>
+                  <span className="font-display text-lg font-bold tabular-nums text-white">{streamers.length}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-dim">Projected / month</span>
-                  <span className="font-medium text-slate-200">${costReport.projected_monthly_usd.toFixed(2)}</span>
+                <div className="flex items-center justify-between">
+                  <span className="text-dim">Clips available</span>
+                  <span className="font-display text-lg font-bold tabular-nums text-white">{clips.length}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-dim">Clips downloaded</span>
+                  <span className="font-display text-lg font-bold tabular-nums text-white">
+                    {currentUser?.clips_downloaded ?? 0}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-dim">Last login</span>
+                  <span className="font-medium text-slate-200">{relativeTime(currentUser?.last_login_at)}</span>
                 </div>
               </div>
-            )}
-          </section>
+
+              <button
+                onClick={() => onSelectTab('review')}
+                className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-line bg-panel2 px-3 py-2 text-[11px] font-semibold text-dim transition-colors hover:border-lineS hover:text-white"
+              >
+                Go to clips <ArrowUpRight className="h-3 w-3" />
+              </button>
+            </section>
+          )}
         </div>
       </div>
     </div>

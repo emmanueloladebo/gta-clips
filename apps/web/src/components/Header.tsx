@@ -12,6 +12,7 @@ interface HeaderProps {
   liveCount?: number;
   theme: Theme;
   onToggleTheme: () => void;
+  isAdmin?: boolean;
 }
 
 /**
@@ -27,6 +28,7 @@ export const Header: React.FC<HeaderProps> = ({
   liveCount = 0,
   theme,
   onToggleTheme,
+  isAdmin = true,
 }) => {
   const r2Pct = storage
     ? Math.min(100, Math.round((storage.r2_used_bytes / storage.r2_hard_limit_bytes) * 100))
@@ -64,13 +66,15 @@ export const Header: React.FC<HeaderProps> = ({
           {liveCount > 0 ? `${liveCount} live` : `${workersActive} worker`}
         </span>
 
-        <span
-          className="hidden items-center gap-1.5 rounded-full border border-line bg-panel2 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-dim sm:inline-flex"
-          title="R2 archive usage"
-        >
-          <HardDrive className="h-3 w-3" />
-          {r2Pct}%
-        </span>
+        {isAdmin && (
+          <span
+            className="hidden items-center gap-1.5 rounded-full border border-line bg-panel2 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-dim sm:inline-flex"
+            title="R2 archive usage"
+          >
+            <HardDrive className="h-3 w-3" />
+            {r2Pct}%
+          </span>
+        )}
 
         <ThemeToggle theme={theme} onToggle={onToggleTheme} />
 
