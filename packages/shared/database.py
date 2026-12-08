@@ -76,6 +76,10 @@ def _ensure_sqlite_streamer_columns(conn) -> None:
     if transcript_existing and "speaker_labels_json" not in transcript_existing:
         conn.exec_driver_sql("ALTER TABLE transcripts ADD COLUMN speaker_labels_json JSON")
 
+    user_existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(users)").fetchall()}
+    if user_existing and "token_generation" not in user_existing:
+        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN token_generation INTEGER DEFAULT 0")
+
 
 def _ensure_postgres_streamer_columns(conn) -> None:
     """Add columns introduced after the initial schema to an existing PostgreSQL DB."""
@@ -90,6 +94,7 @@ def _ensure_postgres_streamer_columns(conn) -> None:
         "FROM candidates c WHERE clips.candidate_id = c.id AND clips.score IS NULL"
     )
     conn.exec_driver_sql("ALTER TABLE transcripts ADD COLUMN IF NOT EXISTS speaker_labels_json JSON")
+    conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_generation INTEGER DEFAULT 0")
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

@@ -104,11 +104,19 @@ async def test_clipper_sees_only_assigned_streamer_and_can_download(db_session: 
             forbidden = await client.get(f"/api/clips/{c2.id}", headers=headers)
             assert forbidden.status_code == 403
 
-            # Clipper can download Streamer One's clip via ?token=
-            dl = await client.get(f"/api/clips/{c1.id}/download?token={clipper_token}")
+            # Clipper can download Streamer One's clip via Bearer header
+            dl = await client.get(f"/api/clips/{c1.id}/download", headers=headers)
             assert dl.status_code == 200
             assert "attachment" in dl.headers.get("content-disposition", "").lower()
             assert ".mp4" in dl.headers.get("content-disposition", "").lower()
+
+            # A raw ?token= query no longer authenticates downloads
+            dl_query = await client.get(f"/api/clips/{c1.id}/download?token={clipper_token}")
+            assert dl_query.status_code == 401
+
+            # Media endpoints reject unauthenticated requests
+            anon = await client.get(f"/api/clips/{c1.id}/stream")
+            assert anon.status_code == 401
 
             # Bulk re-render enforces max 10 clips
             too_many = await client.post(

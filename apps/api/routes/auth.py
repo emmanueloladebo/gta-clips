@@ -7,7 +7,8 @@ activity trail per person.
 """
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,9 +25,11 @@ from packages.shared.activity import (
     get_active_grant, get_active_grants, grant_is_expired, serialize_grant,
     replace_grant, summarize_activity, trial_expiry, record_event, record_visit,
 )
+from apps.api.ratelimit import check_login_rate, check_register_rate
 from apps.api.auth import (
     verify_password, get_password_hash, create_access_token,
     require_current_user, require_admin_user, get_current_user,
+    set_media_cookie, clear_media_cookie,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -64,6 +67,7 @@ def _serialize_user(
 @router.post("/register", response_model=UserResponse)
 async def register(
     payload: UserCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     caller: Optional[User] = Depends(get_current_user),
 ):
@@ -80,6 +84,9 @@ async def register(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Registration is closed. Ask an administrator for access.",
         )
+    # Only throttle public signups; admin-created accounts are deliberate.
+    if not is_admin:
+        check_register_rate(request)
 
     stmt = select(User).where((User.username == payload.username) | (User.email == payload.email))
     existing = (await db.execute(stmt)).scalars().first()
@@ -105,6 +112,8 @@ async def login(
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: AsyncSession = Depends(get_db),
 ):
+    check_login_rate(request)
+
     stmt = select(User).where(User.username == form_data.username)
     user = (await db.execute(stmt)).scalars().first()
 
@@ -138,13 +147,15 @@ async def login(
             detail="This trial has ended. Ask your administrator for continued access.",
         )
 
-    token = create_access_token(data={"sub": user.username})
+    token = create_access_token(data={"sub": user.username, "gen": user.token_generation or 0})
     await record_event(LOGIN_SUCCESS, user=user, request=request)
-    return {
+    response = JSONResponse(content={
         "access_token": token,
         "token_type": "bearer",
-        "user": _serialize_user(user, grant=grant),
-    }
+        "user": _serialize_user(user, grant=grant).model_dump(mode="json"),
+    })
+    set_media_cookie(response, user)
+    return response
 
 
 @router.post("/logout")
@@ -153,12 +164,15 @@ async def logout(
     user: User = Depends(require_current_user),
 ):
     await record_event(LOGOUT, user=user, request=request)
-    return {"ok": True}
+    response = JSONResponse(content={"ok": True})
+    clear_media_cookie(response)
+    return response
 
 
 @router.get("/me", response_model=UserResponse)
 async def get_me(
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_current_user),
 ):
@@ -168,6 +182,7 @@ async def get_me(
     # frontend poll never floods the table, but the admin always sees a fresh
     # "last visit" timestamp for every active user.
     await record_visit(current_user, request=request)
+    set_media_cookie(response, current_user)
     return _serialize_user(current_user, grant=grant, summary=summary)
 
 
@@ -314,8 +329,11 @@ async def update_clipper_user(
 
     if payload.is_active is not None:
         user.is_active = payload.is_active
+        if not payload.is_active:
+            user.token_generation = (user.token_generation or 0) + 1
     if payload.password:
         user.hashed_password = get_password_hash(payload.password)
+        user.token_generation = (user.token_generation or 0) + 1
     if payload.streamer_ids is not None:
         await db.execute(delete(UserStreamerAccess).where(UserStreamerAccess.user_id == user.id))
         if payload.streamer_ids:

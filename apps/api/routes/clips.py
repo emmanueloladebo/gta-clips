@@ -27,7 +27,7 @@ from packages.shared.activity import (
 from apps.api.auth import (
     require_current_user, require_admin_user, get_current_user,
     get_allowed_streamer_ids, ensure_streamer_access, resolve_user_from_token_str,
-    user_has_current_access,
+    user_has_current_access, require_media_auth,
 )
 
 logger = logging.getLogger(__name__)
@@ -450,14 +450,14 @@ async def re_render_clip_endpoint(
 async def download_clip_video(
     clip_id: int,
     request: Request,
-    token: Optional[str] = Query(default=None),
     db: AsyncSession = Depends(get_db),
-    header_user: Optional[User] = Depends(get_current_user),
 ):
-    """Download a clip MP4 as a file attachment (supports Bearer header or ?token=)."""
-    user = header_user or await resolve_user_from_token_str(token, db)
-    if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    """Download a clip MP4 as a file attachment.
+
+    Authenticates via the media session cookie (set at login), falling back to
+    Bearer header for API clients.
+    """
+    user = await require_media_auth(request, db)
     if not await user_has_current_access(db, user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -519,12 +519,14 @@ async def download_clip_video(
 @router.api_route("/{clip_id}/stream", methods=["GET", "HEAD"])
 async def stream_clip_video(
     clip_id: int,
-    db: AsyncSession = Depends(get_db)
+    request: Request,
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Stream clip video directly from local scratch disk (with HTTP 206 Partial Content range support)
     or redirect to Cloudflare R2 if local copy was purged.
     """
+    await require_media_auth(request, db)
     stmt = select(Clip).where(Clip.id == clip_id)
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
@@ -567,7 +569,8 @@ async def stream_clip_video(
 @router.api_route("/{clip_id}/preview", methods=["GET", "HEAD"])
 async def stream_clip_preview(
     clip_id: int,
-    db: AsyncSession = Depends(get_db)
+    request: Request,
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Stream the lightweight 540x960 playback proxy for in-app viewing, building it
@@ -575,6 +578,7 @@ async def stream_clip_preview(
     view by roughly 6-8x versus the full master. Falls back to the full file when
     no local master is available.
     """
+    await require_media_auth(request, db)
     stmt = select(Clip).where(Clip.id == clip_id)
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
@@ -596,19 +600,21 @@ async def stream_clip_preview(
         )
 
     # No local master to downscale from: fall back to the full-quality stream.
-    return await stream_clip_video(clip_id, db)
+    return await stream_clip_video(clip_id, request, db)
 
 
 @router.api_route("/{clip_id}/thumbnail", methods=["GET", "HEAD"])
 async def stream_clip_thumbnail(
     clip_id: int,
+    request: Request,
     w: Optional[int] = Query(None, ge=64, le=1024, description="Downscale thumbnail to this pixel width"),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Serve thumbnail image directly from local scratch disk or redirect to R2.
     Pass ?w= to get a small grid-sized JPEG instead of the full 1080x1920 still.
     """
+    await require_media_auth(request, db)
     stmt = select(Clip).where(Clip.id == clip_id)
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
@@ -648,13 +654,19 @@ async def stream_clip_thumbnail(
 
 
 @router.api_route("/{clip_id}/layout-preview/{layout}/frame", methods=["GET", "HEAD"])
-async def clip_layout_preview_frame(clip_id: int, layout: str):
+async def clip_layout_preview_frame(
+    clip_id: int,
+    layout: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
     """
     Fast still preview (540x960 JPEG) of a clip rendered in a specific layout.
 
     Powers the Review screen layout cards so the operator can see each framing
     before committing to a full-quality re-render.
     """
+    await require_media_auth(request, db)
     from workers.render_worker import render_worker
     path = await render_worker.preview_layout_still(clip_id, layout)
     if not path or not Path(path).exists():
@@ -668,8 +680,14 @@ async def clip_layout_preview_frame(clip_id: int, layout: str):
 
 
 @router.api_route("/{clip_id}/layout-preview/{layout}/clip", methods=["GET", "HEAD"])
-async def clip_layout_preview_clip(clip_id: int, layout: str):
+async def clip_layout_preview_clip(
+    clip_id: int,
+    layout: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
     """Short, low-resolution preview video of a clip in a specific layout."""
+    await require_media_auth(request, db)
     from workers.render_worker import render_worker
     path = await render_worker.preview_layout_clip(clip_id, layout)
     if not path or not Path(path).exists():

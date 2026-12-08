@@ -151,10 +151,7 @@ export const api = {
   // Small grid-sized thumbnail (downscaled server-side).
   clipThumbUrl: (id: number, width = 320, v?: number | string) =>
     `${API_BASE}/clips/${id}/thumbnail?w=${width}${v !== undefined ? `&v=${v}` : ''}`,
-  clipDownloadUrl: (id: number) => {
-    const token = getAuthToken();
-    return `${API_BASE}/clips/${id}/download${token ? `?token=${encodeURIComponent(token)}` : ''}`;
-  },
+  clipDownloadUrl: (id: number) => `${API_BASE}/clips/${id}/download`,
 
   // Publishing
   getDestinations: () => request<DestinationAccount[]>('/publishing/destinations'),

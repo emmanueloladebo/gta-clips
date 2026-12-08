@@ -34,10 +34,17 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS Configuration
+# CORS Configuration — locked to the dashboard origin.
+_cors_origins = settings.CORS_ORIGINS
+if not _cors_origins:
+    # Derive from the public URL so the default is never "*".
+    from urllib.parse import urlparse
+    _p = urlparse(settings.PUBLIC_BASE_URL)
+    _cors_origins = [f"{_p.scheme}://{_p.netloc}"] if _p.netloc else ["http://localhost:5173"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

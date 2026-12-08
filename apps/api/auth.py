@@ -2,12 +2,14 @@
 Authentication and security helpers for FastAPI.
 """
 from datetime import datetime, timezone, timedelta
-from typing import Optional, Set
+from typing import Optional, Set, Tuple
+import hashlib
+import hmac
 import logging
 import secrets
 import jwt
 import bcrypt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +23,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token", auto_error=Fals
 logger = logging.getLogger(__name__)
 
 ALGORITHM = "HS256"
+MEDIA_COOKIE_NAME = "clip_session"
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
@@ -41,7 +44,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
         expire = datetime.now(timezone.utc) + expires_delta
     else:
         expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    to_encode.update({"exp": expire})
+    to_encode.update({"exp": expire, "iat": datetime.now(timezone.utc)})
     encoded_jwt = jwt.encode(to_encode, settings.SESSION_SECRET, algorithm=ALGORITHM)
     return encoded_jwt
 
@@ -70,6 +73,10 @@ async def get_current_user(
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
     if user is None:
+        raise credentials_exception
+    # Tokens minted before the last revocation are dead.
+    token_gen = payload.get("gen", 0)
+    if token_gen != (user.token_generation or 0):
         raise credentials_exception
     return user
 
@@ -156,6 +163,8 @@ async def resolve_user_from_token_str(token: Optional[str], db: AsyncSession) ->
     user = (await db.execute(select(User).where(User.username == username))).scalar_one_or_none()
     if not user or not user.is_active:
         return None
+    if payload.get("gen", 0) != (user.token_generation or 0):
+        return None
     from packages.shared.activity import get_active_grant, grant_is_expired
 
     if grant_is_expired(await get_active_grant(db, user.id)):
@@ -193,3 +202,93 @@ async def seed_initial_admin(db: AsyncSession) -> None:
                 "Created admin account with generated password: %s (change it after sign-in)",
                 password,
             )
+
+
+# ---------------------------------------------------------------------------
+# Signed media cookie — authenticates <video src>, <img src>, and downloads
+# without putting a JWT in the URL or requiring JavaScript fetch headers.
+#
+# Format: user_id.expires_unix.gen.signature
+# Signature: HMAC-SHA256 of "user_id.expires_unix.gen" with SESSION_SECRET.
+# ---------------------------------------------------------------------------
+
+def _sign_media_value(user_id: int, expires: int, gen: int) -> str:
+    msg = f"{user_id}.{expires}.{gen}"
+    sig = hmac.new(settings.SESSION_SECRET.encode(), msg.encode(), hashlib.sha256).hexdigest()[:32]
+    return f"{msg}.{sig}"
+
+
+def sign_media_cookie(user: User) -> str:
+    expires = int((datetime.now(timezone.utc) + timedelta(seconds=settings.MEDIA_COOKIE_MAX_AGE)).timestamp())
+    return _sign_media_value(user.id, expires, user.token_generation or 0)
+
+
+def set_media_cookie(response: Response, user: User) -> None:
+    is_https = settings.PUBLIC_BASE_URL.startswith("https")
+    response.set_cookie(
+        key=MEDIA_COOKIE_NAME,
+        value=sign_media_cookie(user),
+        max_age=settings.MEDIA_COOKIE_MAX_AGE,
+        httponly=True,
+        secure=is_https,
+        samesite="lax",
+        path="/api/clips",
+    )
+
+
+def clear_media_cookie(response: Response) -> None:
+    response.delete_cookie(key=MEDIA_COOKIE_NAME, path="/api/clips")
+
+
+def verify_media_cookie(request: Request) -> Optional[Tuple[int, int]]:
+    """Return (user_id, generation) if the cookie is valid and not expired."""
+    raw = request.cookies.get(MEDIA_COOKIE_NAME)
+    if not raw:
+        return None
+    parts = raw.split(".")
+    if len(parts) != 4:
+        return None
+    try:
+        user_id, expires_str, gen_str, sig = parts
+        user_id = int(user_id)
+        expires = int(expires_str)
+        gen = int(gen_str)
+    except (ValueError, TypeError):
+        return None
+    # Verify signature
+    expected = hmac.new(
+        settings.SESSION_SECRET.encode(),
+        f"{user_id}.{expires}.{gen}".encode(),
+        hashlib.sha256,
+    ).hexdigest()[:32]
+    if not hmac.compare_digest(sig, expected):
+        return None
+    # Check expiry
+    if datetime.now(timezone.utc).timestamp() > expires:
+        return None
+    return user_id, gen
+
+
+async def require_media_auth(request: Request, db: AsyncSession) -> User:
+    """Authenticate a media request via cookie, then fall back to Bearer token.
+
+    Used by stream/preview/thumbnail/download endpoints — anything that the
+    browser loads as an <img>, <video>, or <a download>.
+    """
+    # Try cookie first (set by login / /me)
+    cookie = verify_media_cookie(request)
+    if cookie is not None:
+        user_id, gen = cookie
+        user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+        if user and user.is_active and gen == (user.token_generation or 0):
+            return user
+
+    # Fall back to Bearer header for API clients
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:]
+        user = await resolve_user_from_token_str(token, db)
+        if user:
+            return user
+
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
