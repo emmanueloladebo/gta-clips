@@ -69,7 +69,7 @@ PREVIEW_H = 960
 PREVIEW_SECONDS = 4.0
 # Bump whenever the headline badge or layout geometry changes so stale cached
 # previews on scratch disk are automatically bypassed.
-PREVIEW_STYLE_VERSION = "v11"
+PREVIEW_STYLE_VERSION = "v12"
 
 # Lightweight playback proxy: the in-app player streams this instead of the
 # full 1080x1920 master, cutting mobile data per view by roughly 6-8x. The
@@ -126,81 +126,103 @@ class FFmpegRenderWorker:
         centered = (HEADLINE_BAND_H - badge_h) // 2
         return min(max(36, HEADLINE_BAND_H - badge_h - 12), max(48, centered + 44))
 
-    def _headline_tail(self, composed: str, badge_y: int) -> str:
+    def _headline_tail(self, composed: str, badge_y: int, vlabel: str = "composed", badge_label: str = "1:v") -> str:
         """Paint the headline plate over the top band and overlay the badge."""
         return (
             f"[{composed}]drawbox=x=0:y=0:w={OUTPUT_W}:h={HEADLINE_BAND_H}:"
             f"color={HEADLINE_PLATE_COLOR}@{HEADLINE_PLATE_ALPHA}:t=fill[plated];"
-            f"[plated][1:v]overlay=x=0:y={badge_y}[final_v]"
+            f"[plated][{badge_label}]overlay=x=0:y={badge_y}[final_v]"
         )
 
-    def _square_filter(self, badge_y: int) -> str:
+    def _square_filter(self, badge_y: int, vlabel: str = "0:v", badge_label: str = "1:v") -> str:
         """
-        Full stream frame fitted as a square over a blurred background fill,
-        with the headline badge on top.
+        A true square card: a centre square is cropped from the source and shown
+        1080x1080 in the middle of the canvas over a blurred fill. This is
+        deliberately different from `letterbox_blur`, which keeps the whole
+        16:9 frame instead of cropping to a square.
         """
         return (
-            f"[0:v]scale={OUTPUT_W}:{OUTPUT_H}:force_original_aspect_ratio=increase,"
+            f"[{vlabel}]scale={OUTPUT_W}:{OUTPUT_H}:force_original_aspect_ratio=increase,"
             f"crop={OUTPUT_W}:{OUTPUT_H},gblur=sigma=30,setsar=1[bg];"
-            f"[0:v]scale={OUTPUT_W}:{OUTPUT_W}:force_original_aspect_ratio=decrease,setsar=1[fg];"
+            f"[{vlabel}]crop=w='min(iw,ih)':h='min(iw,ih)':x='(iw-ow)/2':y='(ih-oh)/2',"
+            f"scale={OUTPUT_W}:{OUTPUT_W}:flags=lanczos,setsar=1[fg];"
             "[bg][fg]overlay=(W-w)/2:(H-h)/2[composed];"
-            + self._headline_tail("composed", badge_y)
+            + self._headline_tail("composed", badge_y, badge_label=badge_label)
         )
 
-    def _follow_speaker_filter(self, crop_filter: Optional[str], badge_y: int) -> str:
+    def _follow_speaker_filter(self, crop_filter: Optional[str], badge_y: int, vlabel: str = "0:v", badge_label: str = "1:v") -> str:
         """
         Portrait 9:16 crop that follows the on-screen speaker, with the headline
         badge on top. Keeps full source height so it is never a tight close-up.
         """
         if crop_filter:
-            chain = f"[0:v]{crop_filter},setsar=1,scale={OUTPUT_W}:{OUTPUT_H}[composed];"
+            chain = f"[{vlabel}]{crop_filter},setsar=1,scale={OUTPUT_W}:{OUTPUT_H}[composed];"
         else:
-            chain = f"[0:v]setsar=1,scale={OUTPUT_W}:{OUTPUT_H}[composed];"
-        return chain + self._headline_tail("composed", badge_y)
+            # No confident face tracking: fall back to a full-bleed crop rather
+            # than stretching the frame and distorting faces.
+            chain = (
+                f"[{vlabel}]scale={OUTPUT_W}:{OUTPUT_H}:force_original_aspect_ratio=increase,"
+                f"crop={OUTPUT_W}:{OUTPUT_H},setsar=1[composed];"
+            )
+        return chain + self._headline_tail("composed", badge_y, badge_label=badge_label)
 
-    def _fullscreen_fill_filter(self, badge_y: int) -> str:
+    def _fullscreen_fill_filter(self, badge_y: int, vlabel: str = "0:v", badge_label: str = "1:v") -> str:
         """Zoom-crop: scale the frame to completely fill 9:16, cropping the edges."""
         chain = (
-            f"[0:v]scale={OUTPUT_W}:{OUTPUT_H}:force_original_aspect_ratio=increase,"
+            f"[{vlabel}]scale={OUTPUT_W}:{OUTPUT_H}:force_original_aspect_ratio=increase,"
             f"crop={OUTPUT_W}:{OUTPUT_H},setsar=1[composed];"
         )
-        return chain + self._headline_tail("composed", badge_y)
+        return chain + self._headline_tail("composed", badge_y, badge_label=badge_label)
 
-    def _letterbox_blur_filter(self, badge_y: int) -> str:
+    def _letterbox_blur_filter(self, badge_y: int, vlabel: str = "0:v", badge_label: str = "1:v") -> str:
         """Show the entire frame uncropped, centered over a blurred zoomed backdrop."""
         chain = (
-            f"[0:v]scale={OUTPUT_W}:{OUTPUT_H}:force_original_aspect_ratio=increase,"
+            f"[{vlabel}]scale={OUTPUT_W}:{OUTPUT_H}:force_original_aspect_ratio=increase,"
             f"crop={OUTPUT_W}:{OUTPUT_H},gblur=sigma=30,setsar=1[bg];"
-            f"[0:v]scale={OUTPUT_W}:{OUTPUT_H}:force_original_aspect_ratio=decrease,setsar=1[fg];"
+            f"[{vlabel}]scale={OUTPUT_W}:{OUTPUT_H}:force_original_aspect_ratio=decrease,setsar=1[fg];"
             "[bg][fg]overlay=(W-w)/2:(H-h)/2[composed];"
         )
-        return chain + self._headline_tail("composed", badge_y)
+        return chain + self._headline_tail("composed", badge_y, badge_label=badge_label)
 
-    def _punch_in_filter(self, badge_y: int) -> str:
-        """Sharp, static center portrait crop (no tracking)."""
+    def _punch_in_filter(self, badge_y: int, vlabel: str = "0:v", badge_label: str = "1:v") -> str:
+        """
+        Sharp, static portrait crop that is deliberately tighter than the
+        full-bleed fill: a 1.35x zoom on the centre of the frame so the person
+        reads much larger. This is the layout that must never look like
+        `fullscreen_fill`.
+        """
+        # 1.35x tighter than a plain 9:16 crop, keeping the portrait aspect.
         chain = (
-            "[0:v]crop=w='min(iw,ih*9/16)':h='min(ih,iw*16/9)':"
+            f"[{vlabel}]crop=w='min(iw,ih*9/16)/1.35':h='min(ih,iw*16/9)/1.35':"
             "x='(iw-ow)/2':y='(ih-oh)/2',"
-            f"scale={OUTPUT_W}:{OUTPUT_H},setsar=1[composed];"
+            f"scale={OUTPUT_W}:{OUTPUT_H}:flags=lanczos,setsar=1[composed];"
         )
-        return chain + self._headline_tail("composed", badge_y)
+        return chain + self._headline_tail("composed", badge_y, badge_label=badge_label)
 
-    def _split_screen_filter(self, badge_y: int) -> str:
-        """Two stacked panels: the wide frame on top, a zoom-crop of it below."""
+    def _split_screen_filter(self, badge_y: int, vlabel: str = "0:v", badge_label: str = "1:v") -> str:
+        """
+        Two stacked panels that show two genuinely different framings:
+        the wide frame (letterboxed over blur) on top, and a tight punch-in
+        crop of the same moment on the bottom.
+        """
         panel_h = OUTPUT_H // 2
         chain = (
-            f"[0:v]scale={OUTPUT_W}:{panel_h}:force_original_aspect_ratio=increase,"
+            # Top: whole frame, uncropped, over a blurred fill.
+            f"[{vlabel}]scale={OUTPUT_W}:{panel_h}:force_original_aspect_ratio=increase,"
             f"crop={OUTPUT_W}:{panel_h},gblur=sigma=25,setsar=1[topbg];"
-            f"[0:v]scale={OUTPUT_W}:{panel_h}:force_original_aspect_ratio=decrease,setsar=1[topfg];"
+            f"[{vlabel}]scale={OUTPUT_W}:{panel_h}:force_original_aspect_ratio=decrease,setsar=1[topfg];"
             "[topbg][topfg]overlay=(W-w)/2:(H-h)/2[top];"
-            f"[0:v]scale={OUTPUT_W}:{panel_h}:force_original_aspect_ratio=increase,"
-            f"crop={OUTPUT_W}:{panel_h},setsar=1[bottom];"
+            # Bottom: tight centre crop (1.4x) so the panel is clearly closer.
+            f"[{vlabel}]crop=w='min(iw,ih*9/16)/1.4':h='min(ih,iw*16/9)/1.4':"
+            "x='(iw-ow)/2':y='(ih-oh)/2',"
+            f"scale={OUTPUT_W}:{panel_h}:flags=lanczos,setsar=1[bottom];"
             "[top][bottom]vstack=inputs=2[composed];"
         )
-        return chain + self._headline_tail("composed", badge_y)
+        return chain + self._headline_tail("composed", badge_y, badge_label=badge_label)
 
     def _twitch_desktop_filter(
-        self, input_file: str, start_sec: float, duration_sec: float, badge_y: int
+        self, input_file: str, start_sec: float, duration_sec: float, badge_y: int,
+        vlabel: str = "0:v", badge_label: str = "1:v",
     ) -> str:
         """
         Three stacked bands: a blurred headline backdrop, the streamer's webcam
@@ -220,7 +242,7 @@ class FFmpegRenderWorker:
             # The webcam square is small, so it is upscaled with Lanczos and a
             # light sharpen to keep the face crisp on the full-width panel.
             face_chain = (
-                f"[0:v]{face_crop},"
+                f"[{vlabel}]{face_crop},"
                 f"scale={OUTPUT_W}:{TWITCH_FACE_PANEL_H}:force_original_aspect_ratio=increase:flags=lanczos,"
                 f"crop={OUTPUT_W}:{TWITCH_FACE_PANEL_H},"
                 f"unsharp=5:5:0.6:5:5:0.0,"
@@ -236,16 +258,16 @@ class FFmpegRenderWorker:
             )
         chain = (
             # Headline backdrop: a blurred slice of the source behind the plate.
-            f"[0:v]scale={OUTPUT_W}:{HEADLINE_BAND_H}:force_original_aspect_ratio=increase,"
+            f"[{vlabel}]scale={OUTPUT_W}:{HEADLINE_BAND_H}:force_original_aspect_ratio=increase,"
             f"crop={OUTPUT_W}:{HEADLINE_BAND_H},gblur=sigma=30,setsar=1[head];"
             # Streamer's webcam face on top.
             f"{face_chain}"
             # Main gameplay at the bottom, edge to edge.
-            f"[0:v]scale={OUTPUT_W}:{TWITCH_GAME_PANEL_H}:force_original_aspect_ratio=increase,"
+            f"[{vlabel}]scale={OUTPUT_W}:{TWITCH_GAME_PANEL_H}:force_original_aspect_ratio=increase,"
             f"crop={OUTPUT_W}:{TWITCH_GAME_PANEL_H},setsar=1[game];"
             "[head][facepanel][game]vstack=inputs=3[composed];"
         )
-        return chain + self._headline_tail("composed", badge_y)
+        return chain + self._headline_tail("composed", badge_y, badge_label=badge_label)
 
     def _build_filter_for_layout(
         self,
@@ -254,30 +276,32 @@ class FFmpegRenderWorker:
         start_sec: float,
         duration_sec: float,
         badge_y: int,
+        vlabel: str = "0:v",
+        badge_label: str = "1:v",
     ) -> str:
         """Build the FFmpeg filter_complex for one layout (shared by render + preview)."""
         if layout_key == ClipLayout.FOLLOW_SPEAKER.value:
             crop_filter, _reason = facecam_detector.build_follow_speaker_crop(
                 video_path=input_file, start_sec=start_sec, duration_sec=duration_sec
             )
-            return self._follow_speaker_filter(crop_filter, badge_y)
+            return self._follow_speaker_filter(crop_filter, badge_y, vlabel, badge_label)
         if layout_key == ClipLayout.AUTO_SPEAKER.value:
             crop_filter, _reason = facecam_detector.build_auto_speaker_crop(
                 video_path=input_file, start_sec=start_sec, duration_sec=duration_sec
             )
             # Hard-cut tracking when it applies, otherwise fall back to a square frame.
-            return self._follow_speaker_filter(crop_filter, badge_y) if crop_filter else self._square_filter(badge_y)
+            return self._follow_speaker_filter(crop_filter, badge_y, vlabel, badge_label) if crop_filter else self._square_filter(badge_y, vlabel, badge_label)
         if layout_key == ClipLayout.FULLSCREEN_FILL.value:
-            return self._fullscreen_fill_filter(badge_y)
+            return self._fullscreen_fill_filter(badge_y, vlabel, badge_label)
         if layout_key == ClipLayout.LETTERBOX_BLUR.value:
-            return self._letterbox_blur_filter(badge_y)
+            return self._letterbox_blur_filter(badge_y, vlabel, badge_label)
         if layout_key == ClipLayout.PUNCH_IN.value:
-            return self._punch_in_filter(badge_y)
+            return self._punch_in_filter(badge_y, vlabel, badge_label)
         if layout_key == ClipLayout.SPLIT_SCREEN.value:
-            return self._split_screen_filter(badge_y)
+            return self._split_screen_filter(badge_y, vlabel, badge_label)
         if layout_key == ClipLayout.TWITCH_DESKTOP.value:
-            return self._twitch_desktop_filter(input_file, start_sec, duration_sec, badge_y)
-        return self._square_filter(badge_y)
+            return self._twitch_desktop_filter(input_file, start_sec, duration_sec, badge_y, vlabel, badge_label)
+        return self._square_filter(badge_y, vlabel, badge_label)
 
     def _run_ffmpeg(
         self,
@@ -289,24 +313,43 @@ class FFmpegRenderWorker:
         badge_file: Path,
         timeout: int = 300,
     ) -> bool:
-        """Execute an FFmpeg render to a 1080x1920 H.264/AAC MP4 with normalized audio."""
+        """Execute an FFmpeg render to a 1080x1920 H.264/AAC MP4 with normalized audio.
+
+        Audio is anchored to the video clock (`aresample=async=1`), padded to the
+        exact clip length, and hard-capped there, so a segment whose audio ends a
+        little early can never leave the clip with a silent tail or drift the
+        speech ahead of the picture.
+        """
+        duration = max(0.05, float(duration_sec))
         cmd = [
             "ffmpeg", "-y",
-            "-fflags", "+discardcorrupt",
+            "-err_detect", "ignore_err",
             "-ss", str(start_sec),
-            "-t", str(duration_sec),
+            "-t", str(duration),
             "-i", input_file,
             "-i", str(badge_file),
             "-filter_complex", filter_str,
             "-map", "[final_v]",
             "-map", "0:a?",
-            "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+            "-af", (
+                "aresample=async=1:first_pts=0,"
+                "loudnorm=I=-14:TP=-1.5:LRA=11,"
+                f"apad,atrim=0:{duration:.3f}"
+            ),
             "-c:v", "libx264",
             "-preset", "veryfast",
             "-b:v", settings.RENDER_BITRATE,
+            # Constant frame rate keeps picture and sound on one clock even when
+            # the capture dropped frames during a glitch.
+            "-r", "30", "-fps_mode", "cfr",
+            # A keyframe every second makes future per-clipper trims cheap and
+            # frame-accurate without re-encoding.
+            "-x264-params", "keyint=30:min-keyint=30:scenecut=0",
             "-c:a", "aac",
             "-b:a", "192k",
             "-ar", "48000",
+            "-t", f"{duration:.3f}",
+            "-max_muxing_queue_size", "2048",
             # Put the moov atom at the front so the browser can read duration and
             # start playing/seeking from a tiny range request instead of pulling
             # the whole file down (critical for mobile data usage).
@@ -426,6 +469,87 @@ class FFmpegRenderWorker:
                 except Exception:
                     pass
 
+    def _build_multi_part_filter(
+        self,
+        layout: str,
+        parts: list,
+        total_duration: float,
+        badge_y: int,
+    ) -> str:
+        """One filter graph for a clip that spans several capture segments.
+
+        Every part is trimmed on its own input, reset to a zero start, joined
+        into a single video+audio timeline, and only then framed. Because the
+        whole clip is encoded once, a part with a short or glitched audio tail
+        cannot push later speech ahead of the picture.
+        """
+        n = len(parts)
+        head = []
+        concat_inputs = []
+        for i, _ in enumerate(parts):
+            head.append(f"[{i}:v]setpts=PTS-STARTPTS[v{i}]")
+            head.append(f"[{i}:a]asetpts=PTS-STARTPTS[a{i}]")
+            concat_inputs.append(f"[v{i}][a{i}]")
+        prefix = (
+            ";".join(head)
+            + ";"
+            + "".join(concat_inputs)
+            + f"concat=n={n}:v=1:a=1[cv][ca]"
+        )
+        layout_chain = self._build_filter_for_layout(
+            layout,
+            parts[0][0],
+            parts[0][1],
+            total_duration,
+            badge_y,
+            vlabel="cv",
+            badge_label=f"{n}:v",
+        )
+        audio_chain = (
+            "[ca]aresample=async=1:first_pts=0,"
+            "loudnorm=I=-14:TP=-1.5:LRA=11,"
+            f"apad,atrim=0:{total_duration:.3f}[final_a]"
+        )
+        return f"{prefix};{layout_chain};{audio_chain}"
+
+    def _run_ffmpeg_parts(
+        self,
+        parts: list,
+        output_file: str,
+        filter_str: str,
+        badge_file: Path,
+        total_duration: float,
+        timeout: int = 600,
+    ) -> bool:
+        """Encode several contiguous source parts as one continuous clip."""
+        duration = max(0.05, float(total_duration))
+        cmd = ["ffmpeg", "-y", "-err_detect", "ignore_err"]
+        for fp, ps, pd in parts:
+            cmd += ["-ss", str(ps), "-t", str(pd), "-i", fp]
+        cmd += ["-i", str(badge_file)]
+        cmd += [
+            "-filter_complex", filter_str,
+            "-map", "[final_v]",
+            "-map", "[final_a]",
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-b:v", settings.RENDER_BITRATE,
+            "-r", "30", "-fps_mode", "cfr",
+            "-x264-params", "keyint=30:min-keyint=30:scenecut=0",
+            "-c:a", "aac",
+            "-b:a", "192k",
+            "-ar", "48000",
+            "-t", f"{duration:.3f}",
+            "-max_muxing_queue_size", "2048",
+            "-movflags", "+faststart",
+            output_file,
+        ]
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+            return res.returncode == 0 and Path(output_file).exists() and Path(output_file).stat().st_size > 50000
+        except Exception:
+            return False
+
     def _render_parts_to_file(
         self,
         parts: list,
@@ -435,8 +559,13 @@ class FFmpegRenderWorker:
         tag: str,
     ) -> bool:
         """
-        Render one or more contiguous parts with the same layout/headline and
-        stitch them into a single MP4 when more than one part is needed.
+        Render one or more contiguous parts with the same layout/headline.
+
+        A single part is a normal render. A span across capture segments is
+        joined inside one FFmpeg graph so audio and video share one clock end to
+        end; if that graph cannot be built (for example the segments have
+        mismatched geometry after a capture glitch), it falls back to the older
+        per-part encode plus concat.
         """
         if not parts:
             return False
@@ -447,6 +576,45 @@ class FFmpegRenderWorker:
                 output_file=output_file, headline_text=headline_text, layout=layout,
             )
 
+        from packages.shared.badge_generator import generate_headline_badge_png
+
+        total_duration = sum(float(pd) for _fp, _ps, pd in parts)
+        temp_dir = self.output_dir / "tmp_badges"
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        badge_file = temp_dir / f"span_{tag}_{os.getpid()}_{int(datetime.now(timezone.utc).timestamp()*1000)}.png"
+        badge_headline = headline_text.strip() or "HIGHLIGHT"
+        ok, badge_h = generate_headline_badge_png(
+            headline=badge_headline,
+            output_png_path=str(badge_file),
+            canvas_w=OUTPUT_W,
+            font_size=46,
+        )
+        badge_y = self._headline_badge_y(badge_h)
+
+        try:
+            layout_key = (layout or "").lower()
+            filter_str = self._build_multi_part_filter(layout_key, parts, total_duration, badge_y)
+            if self._run_ffmpeg_parts(parts, output_file, filter_str, badge_file, total_duration):
+                return True
+
+            logger.warning("Single-timeline multi-part render failed for %s; using per-part fallback", tag)
+            return self._render_parts_legacy(parts, output_file, headline_text, layout, tag)
+        finally:
+            if badge_file.exists():
+                try:
+                    badge_file.unlink()
+                except Exception:
+                    pass
+
+    def _render_parts_legacy(
+        self,
+        parts: list,
+        output_file: str,
+        headline_text: str,
+        layout: str,
+        tag: str,
+    ) -> bool:
+        """Older path: encode parts separately, then stitch. Fallback only."""
         part_files: list = []
         try:
             for i, (fp, ps, pd) in enumerate(parts):
@@ -552,7 +720,6 @@ class FFmpegRenderWorker:
 
             streamer = (await db.execute(select(Streamer).where(Streamer.id == session.streamer_id))).scalar_one_or_none()
             clean_name = (streamer.display_name if streamer else "Streamer").strip() or "Streamer"
-            clean_upper = clean_name.upper()
 
             layout = (streamer.clip_layout if streamer and streamer.clip_layout else ClipLayout.SQUARE.value)
 
@@ -575,12 +742,12 @@ class FFmpegRenderWorker:
                 parts = [(segment.file_path, start_sec, duration_sec)]
 
             meta = candidate.safety_flags if isinstance(candidate.safety_flags, dict) else {}
-            headline = (meta.get("headline") or candidate.hook_summary or "").strip().upper()
+            headline = (meta.get("headline") or candidate.hook_summary or "").strip()
             caption = (meta.get("caption") or candidate.why_highlight or "").strip()
 
-            headline = re.sub(r'\bSTREAMER\b', clean_upper, headline, flags=re.IGNORECASE)
+            headline = re.sub(r'\bSTREAMER\b', clean_name, headline, flags=re.IGNORECASE)
             headline = re.sub(r'\bstreamer\b', clean_name, headline, flags=re.IGNORECASE)
-            caption = re.sub(r'\bSTREAMER\b', clean_upper, caption, flags=re.IGNORECASE)
+            caption = re.sub(r'\bSTREAMER\b', clean_name, caption, flags=re.IGNORECASE)
             caption = re.sub(r'\bstreamer\b', clean_name, caption, flags=re.IGNORECASE)
 
             rendered = self._render_parts_to_file(

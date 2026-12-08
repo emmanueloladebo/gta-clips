@@ -15,8 +15,8 @@ class ClipLayout(str, Enum):
     FOLLOW_SPEAKER = "follow_speaker"    # IRL: portrait crop that smoothly follows whoever is speaking
     FULLSCREEN_FILL = "fullscreen_fill"  # zoom-crop: source scaled to completely fill 9:16, edges cropped
     LETTERBOX_BLUR = "letterbox_blur"    # entire frame shown uncropped over a blurred zoomed backdrop
-    PUNCH_IN = "punch_in"                # sharp, static center portrait crop (no tracking)
-    SPLIT_SCREEN = "split_screen"        # two stacked panels: wide frame over a zoom-crop
+    PUNCH_IN = "punch_in"                # tight ~1.35x portrait crop, clearly closer than full-frame
+    SPLIT_SCREEN = "split_screen"        # two stacked panels: wide frame over a tight punch-in
     AUTO_SPEAKER = "auto_speaker"        # dynamic: hard-cuts to the active speaker, frames both when together
     TWITCH_DESKTOP = "twitch_desktop"    # Twitch desktop: streamer facecam on top, main gameplay on the bottom
 

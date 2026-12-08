@@ -239,7 +239,6 @@ Every new headline must be 100% fresh, creative, and strictly specific to what h
 """
 
         clean_name = streamer_name.strip() or "Host"
-        clean_upper = clean_name.upper()
 
         focus_section = ""
         if content_focus and content_focus.strip():
@@ -282,14 +281,15 @@ WHAT MAKES A GREAT MOMENT:
 - The spoken words carry the moment; the emotion is real, not manufactured.
 
 HEADLINE ON-SCREEN RULES (CRITICAL — READ CAREFULLY):
-- Length: Write a catchy, story-rich headline that is **150 to 200 characters long** (about 22 to 34 words), in UPPERCASE, ending with 1-2 fitting emojis. Never write a short 4-8 word title.
+- Length: Write a catchy, story-rich headline that is **150 to 200 characters long** (about 22 to 34 words), ending with 1-2 fitting emojis. Never write a short 4-8 word title.
+- Casing: Write in natural sentence case. Capitalise only the first word, names, and proper nouns. Never write the whole headline in capitals, and never capitalise every word like a title.
 - Full Context & Concept: Read the whole transcript for this moment, understand what is really happening, what was said, and why it matters. Give the viewer the full setup and tension in plain, natural words.
-- Correct Person & Real Names: Name the person who actually drove the moment. Use "{clean_upper}" only when {clean_name} really spoke; if a guest or co-host spoke, use THEIR name (or "A GUEST" when unnamed). You may also name anyone mentioned in the clip (e.g. "{clean_upper} TOLD NGOZI THAT...", "NGOZI CALLED OUT {clean_upper} FOR...").
-- Catchy & Conversational: Make people stop scrolling immediately. No robotic or big-grammar phrasing, no vague filler like "A MOMENT FROM LIVE" or the generic word "STREAMER". Never invent anything that was not said.
+- Correct Person & Real Names: Name the person who actually drove the moment. Use "{clean_name}" only when {clean_name} really spoke; if a guest or co-host spoke, use THEIR name (or "a guest" when unnamed). You may also name anyone mentioned in the clip (e.g., "{clean_name} told Ngozi that...", "Ngozi called out {clean_name} for...").
+- Catchy & Conversational: Make people stop scrolling immediately. No robotic or big-grammar phrasing, no vague filler like "a moment from live" or the generic word "streamer". Never invent anything that was not said.
 - Good examples (150-200 characters):
-  * "{clean_upper} TOLD NGOZI TO HER FACE WHY HE WOULD NEVER TRUST HER AGAIN AFTER SHE HID THE WHOLE TRUTH FROM THE GROUP CHAT ALL WEEK 😭💀"
-  * "NGOZI EXPOSED {clean_upper} ON LIVE FOR SOMETHING HE SAID BEHIND HER BACK AT THE PARTY LAST NIGHT AND CHAT COULD NOT BELIEVE IT 😳🔥"
-  * "{clean_upper} GOT REAL WITH CHAT ABOUT WHY PEOPLE ALWAYS PULL AWAY RIGHT WHEN THINGS START GETTING SERIOUS IN LONG DISTANCE ❤️😭"
+  * "{clean_name} told Ngozi to her face why he would never trust her again after she hid the whole truth from the group chat all week 😭💀"
+  * "Ngozi exposed {clean_name} on live for something he said behind her back at the party last night and chat could not believe it 😳🔥"
+  * "{clean_name} got real with chat about why people always pull away right when things start getting serious in long distance ❤️😭"
 
 CAPTION RULES (this is the text a TikTok viewer reads — it must SELL the clip):
 - Write 2 to 4 full sentences (roughly 180 to 420 characters). Never a single short line.
@@ -314,7 +314,7 @@ JSON SCHEMA:
   "highlights": [
     {{
       "hook_summary": "Catchy 4-7 word internal note",
-      "headline": "THE TRUTH ABOUT LONG DISTANCE ❤️",
+      "headline": "The truth about long distance ❤️",
       "caption": "Ngozi just explained why so many people pull away right when things start getting real. What began as a joke about dating apps turned into a full lesson on self-worth that hit way too close to home. Wait for the part where the whole chat goes silent — who else needed to hear this today?",
       "spoken_by": "Ngozi",
       "start_second": 185.0,
@@ -539,7 +539,7 @@ Respond with valid JSON only."""
         return [
             HighlightCandidateScoring(
                 hook_summary="Hard truth about relationships",
-                headline="NOBODY LISTENS IN RELATIONSHIPS 😭💔",
+                headline="Nobody listens in relationships 😭💔",
                 caption="Honestly this is the reason most relationships fall apart.",
                 start_second=20.0,
                 end_second=48.0,
@@ -555,7 +555,7 @@ Respond with valid JSON only."""
             ),
             HighlightCandidateScoring(
                 hook_summary="Wild long distance story",
-                headline="THE TRUTH ABOUT LONG DISTANCE ❤️",
+                headline="The truth about long distance ❤️",
                 caption="She really flew all that way just to say sorry, that is love.",
                 start_second=25.0,
                 end_second=55.0,
@@ -706,7 +706,6 @@ Respond with valid JSON only."""
                 segment.disk_bytes = 0
 
             clean_name = streamer_name
-            clean_upper = streamer_name.upper()
 
             db_candidates = []
             for h in viral_highlights:
@@ -722,18 +721,18 @@ Respond with valid JSON only."""
                 precise_duration = round(precise_end - precise_start, 1)
 
                 # Ensure the host name is used instead of a generic "STREAMER"
-                hl = (h.headline or h.hook_summary or clean_upper).strip()
-                hl = re.sub(r'\bSTREAMER\b', clean_upper, hl, flags=re.IGNORECASE)
+                hl = (h.headline or h.hook_summary or clean_name).strip()
+                hl = re.sub(r'\bSTREAMER\b', clean_name, hl, flags=re.IGNORECASE)
                 hl = re.sub(r'\bStreamer\b', clean_name, hl)
                 hl = re.sub(r'\bstreamer\b', clean_name, hl)
 
                 cap = (h.caption or h.why_highlight or "").strip()
-                cap = re.sub(r'\bSTREAMER\b', clean_upper, cap, flags=re.IGNORECASE)
+                cap = re.sub(r'\bSTREAMER\b', clean_name, cap, flags=re.IGNORECASE)
                 cap = re.sub(r'\bStreamer\b', clean_name, cap)
                 cap = re.sub(r'\bstreamer\b', clean_name, cap)
 
                 why_hl = (h.why_highlight or "").strip()
-                why_hl = re.sub(r'\bSTREAMER\b', clean_upper, why_hl, flags=re.IGNORECASE)
+                why_hl = re.sub(r'\bSTREAMER\b', clean_name, why_hl, flags=re.IGNORECASE)
                 why_hl = re.sub(r'\bStreamer\b', clean_name, why_hl)
                 why_hl = re.sub(r'\bstreamer\b', clean_name, why_hl)
 
