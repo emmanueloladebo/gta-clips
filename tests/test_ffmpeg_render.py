@@ -88,6 +88,26 @@ def test_headline_plate_is_opaque():
     assert "[final_v]" in tail
 
 
+def test_silent_tail_detection_measures_real_silence(tmp_path):
+    """The detector must find genuine silence in decoded audio (silencedetect does not)."""
+    import subprocess
+
+    src = str(tmp_path / "tone_then_silence.wav")
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+         "-i", "aevalsrc='0.4*sin(2*PI*440*t)*lt(t,9)':s=8000:d=12",
+         src],
+        check=True,
+    )
+
+    worker = FFmpegRenderWorker()
+    dead = worker._silent_tail_seconds(src, 0.0, 12.0)
+    assert 2.5 <= dead <= 3.5, f"expected about 3s of dead tail, got {dead}"
+
+    # A clip that is audible to the end must report no dead tail.
+    assert worker._silent_tail_seconds(src, 0.0, 8.0) == 0.0
+
+
 def test_silent_tail_guard_trims_dead_audio(monkeypatch):
     """A long clip whose audio stops before its picture must not end in silence."""
     worker = FFmpegRenderWorker()

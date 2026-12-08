@@ -25,6 +25,7 @@ import os
 import re
 import hashlib
 import asyncio
+import array
 import logging
 import subprocess
 from datetime import datetime, timezone, timedelta
@@ -695,46 +696,60 @@ class FFmpegRenderWorker:
         Capture can drop audio packets under load (for example several live
         streams recording at once). The picture keeps running while the sound
         stops, so a clip taken from that stretch ends in silence even though the
-        person is still talking on screen. This measures that dead tail with the
-        same seek the render uses, so the number reflects what would actually be
-        encoded.
+        person is still talking on screen.
+
+        The window is decoded to mono PCM (cheap: a few hundred KB per clip) and
+        measured in half-second blocks. That is more dependable than
+        ``silencedetect``, which stays silent on exactly this kind of damaged
+        capture audio. The same ``-ss``/``-t`` the render uses are passed, so the
+        measurement reflects what would actually be encoded.
         """
-        if duration_sec <= 2.0:
+        duration = float(duration_sec)
+        if duration <= 2.0:
             return 0.0
         cmd = [
-            "ffmpeg", "-hide_banner", "-nostats",
+            "ffmpeg", "-v", "error",
             "-ss", str(max(0.0, start_sec)),
-            "-t", str(float(duration_sec)),
+            "-t", str(duration),
             "-i", input_file,
-            "-vn",
-            "-af", "silencedetect=noise=-40dB:d=1.5",
-            "-f", "null", "-",
+            "-vn", "-ac", "1", "-ar", "8000",
+            "-f", "s16le", "-",
         ]
         try:
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
         except Exception:
             return 0.0
-        text = res.stderr.decode("utf-8", "ignore")
-        last_start = last_end = None
-        for line in text.splitlines():
-            marker = "silence_start:"
-            if marker in line:
-                try:
-                    last_start = float(line.split(marker)[1].split()[0])
-                except (IndexError, ValueError):
-                    pass
-            marker = "silence_end:"
-            if marker in line:
-                try:
-                    last_end = float(line.split(marker)[1].split()[0])
-                except (IndexError, ValueError):
-                    pass
-        # A silence with no matching end runs to the end of the window.
-        if last_start is None:
+        raw = res.stdout
+        samples = array.array("h")
+        samples.frombytes(raw[: len(raw) - (len(raw) % 2)])
+        if len(samples) < 8000:
             return 0.0
-        if last_end is not None and last_end > last_start:
+
+        block = 4000  # 0.5s at 8kHz
+        levels = []
+        for i in range(0, len(samples) - block, block):
+            chunk = samples[i:i + block]
+            total = 0
+            for value in chunk:
+                total += value * value
+            levels.append((total / block) ** 0.5)
+        if len(levels) < 6:
             return 0.0
-        return max(0.0, float(duration_sec) - last_start)
+
+        # -40 dBFS expressed in the int16 domain.
+        quiet = (10 ** (-40 / 20)) * 32768
+        trailing = 0
+        for level in reversed(levels):
+            if level > quiet:
+                break
+            trailing += 1
+        if trailing == 0:
+            return 0.0
+        # A wholly quiet window is not a tail problem and cannot be fixed by
+        # trimming or sliding; leave it alone.
+        if trailing >= len(levels) - 1:
+            return 0.0
+        return min(10.0, trailing * 0.5)
 
     def _guard_silent_tail(self, parts: list) -> list:
         """
