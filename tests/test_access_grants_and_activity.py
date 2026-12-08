@@ -203,3 +203,44 @@ async def test_sweep_is_idempotent(client, db_session, auth_headers, mock_sessio
     second = await expire_due_grants(db_session)
     assert first
     assert second == []  # nothing left to do
+
+
+@pytest.mark.asyncio
+async def test_clipper_is_refused_operator_endpoints(
+    client, auth_headers, mock_session_factory, monkeypatch
+):
+    """Every operator endpoint must refuse a clipper token, not just hide in the UI."""
+    monkeypatch.setattr("packages.shared.activity.AsyncSessionLocal", mock_session_factory)
+
+    created = await client.post(
+        "/api/auth/users",
+        headers=auth_headers,
+        json={
+            "username": "boundarycheck",
+            "email": "boundary@example.com",
+            "password": "secret123",
+            "streamer_ids": [],
+            "access_type": "standard",
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    login = await client.post(
+        "/api/auth/login",
+        data={"username": "boundarycheck", "password": "secret123"},
+    )
+    clipper = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    for path in ("/api/storage/usage", "/api/audit", "/api/permissions", "/api/health/blockers"):
+        resp = await client.get(path, headers=clipper)
+        assert resp.status_code == 403, f"{path} returned {resp.status_code}"
+
+    cleanup = await client.post("/api/storage/cleanup", headers=clipper)
+    assert cleanup.status_code == 403
+
+    # The liveness probe stays public but does not name the mocked integrations.
+    public_health = await client.get("/api/health")
+    assert public_health.status_code == 200
+    assert public_health.json()["blockers"] == []
+    admin_health = await client.get("/api/health", headers=auth_headers)
+    assert admin_health.status_code == 200

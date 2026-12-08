@@ -9,13 +9,14 @@ from packages.shared.database import get_db
 from packages.shared.models import AuditEvent, User
 from packages.shared.schemas import StorageUsageResponse
 from packages.shared.storage import storage_manager
-from apps.api.auth import require_current_user
+from apps.api.auth import require_admin_user
 
 router = APIRouter(prefix="/api/storage", tags=["storage"])
 
 
 @router.get("/usage", response_model=StorageUsageResponse)
-async def get_storage_usage(user: User = Depends(require_current_user)):
+async def get_storage_usage(user: User = Depends(require_admin_user)):
+    """R2 and scratch capacity. Operator data, not clipper-facing."""
     r2_used, r2_count = storage_manager.get_r2_usage()
     scratch_used, scratch_limit = storage_manager.get_scratch_usage()
 
@@ -36,9 +37,13 @@ async def get_storage_usage(user: User = Depends(require_current_user)):
 @router.post("/cleanup")
 async def trigger_cleanup(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user)
+    user: User = Depends(require_admin_user)
 ):
-    """Manually invoke the 24h retention cleanup cycle."""
+    """Manually invoke the 24h retention cleanup cycle.
+
+    Admin only: it deletes files, so it is not something a clipper account should
+    be able to trigger.
+    """
     deleted_scratch = storage_manager.cleanup_expired_scratch_files()
 
     db.add(AuditEvent(

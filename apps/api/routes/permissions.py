@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.shared.database import get_db
 from packages.shared.models import CreatorPermission, Streamer, AuditEvent, User
 from packages.shared.schemas import CreatorPermissionUpdate, CreatorPermissionResponse
-from apps.api.auth import require_current_user
+from apps.api.auth import require_admin_user
 
 router = APIRouter(prefix="/api/permissions", tags=["permissions"])
 
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/api/permissions", tags=["permissions"])
 @router.get("", response_model=List[CreatorPermissionResponse])
 async def list_permissions(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user)
+    user: User = Depends(require_admin_user)
 ):
     stmt = select(CreatorPermission).order_by(CreatorPermission.id.desc())
     result = await db.execute(stmt)
@@ -31,8 +31,9 @@ async def update_permission(
     permission_id: int,
     payload: CreatorPermissionUpdate,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user)
+    user: User = Depends(require_admin_user)
 ):
+    """Change a creator's copyright permission. Admin only: it is an authorisation record."""
     stmt = select(CreatorPermission).where(CreatorPermission.id == permission_id)
     perm = (await db.execute(stmt)).scalar_one_or_none()
     if not perm:

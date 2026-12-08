@@ -18,7 +18,7 @@ async def test_health_endpoint(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_auth_and_protected_routes(client: AsyncClient):
+async def test_auth_and_protected_routes(client: AsyncClient, auth_headers: dict):
     # 1. Register a user
     reg_resp = await client.post(
         "/api/auth/register",
@@ -68,8 +68,10 @@ async def test_auth_and_protected_routes(client: AsyncClient):
     assert list_resp.status_code == 200
     assert len(list_resp.json()) >= 1
 
-    # 6. Check storage usage endpoint
+    # 6. Storage is operator data: the clipper token is refused, an admin token works.
     storage_resp = await client.get("/api/storage/usage", headers=headers)
+    assert storage_resp.status_code == 403
+    storage_resp = await client.get("/api/storage/usage", headers=auth_headers)
     assert storage_resp.status_code == 200
     storage_data = storage_resp.json()
     assert storage_data["r2_hard_limit_bytes"] == 10 * 1024 * 1024 * 1024

@@ -1,7 +1,7 @@
 """
 System health check and credentials blocker tracking.
 """
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,7 +12,7 @@ from packages.shared.database import get_db
 from packages.shared.models import User
 from packages.shared.schemas import HealthStatusResponse
 from packages.shared.storage import storage_manager
-from apps.api.auth import require_admin_user
+from apps.api.auth import require_admin_user, get_current_user
 
 router = APIRouter(prefix="/api/health", tags=["health"])
 
@@ -34,7 +34,15 @@ def get_credentials_blockers() -> List[str]:
 
 
 @router.get("", response_model=HealthStatusResponse)
-async def health_check(db: AsyncSession = Depends(get_db)):
+async def health_check(
+    db: AsyncSession = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user),
+):
+    """Liveness probe. Stays public so monitoring and deploys need no token.
+
+    The credential blocker list names which integrations are still mocked, so it
+    is only filled in for an authenticated admin.
+    """
     db_ok = False
     try:
         await db.execute(text("SELECT 1"))
@@ -44,7 +52,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
 
     scratch_ok = storage_manager.scratch_dir.exists()
     r2_ok = not storage_manager.mock_mode or storage_manager.mock_r2_dir.exists()
-    blockers = get_credentials_blockers()
+    blockers = get_credentials_blockers() if (user and user.is_admin) else []
 
     return HealthStatusResponse(
         status="healthy" if db_ok and scratch_ok else "degraded",
@@ -59,7 +67,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/blockers")
-async def list_blockers():
+async def list_blockers(user: User = Depends(require_admin_user)):
     """Detailed blocker status for setup guidance."""
     return {
         "total_blockers": len(get_credentials_blockers()),
