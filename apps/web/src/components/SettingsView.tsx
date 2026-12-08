@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Sliders, Shield, CheckCircle2, Key, Cpu, Zap, Users, UserPlus, Trash2,
   History, Clock, Download, Eye, LogIn, Loader2,
@@ -52,8 +52,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
 
-  const loadUsers = async () => {
-    try {
+  // Two channels can share a display name (a Twitch Larry and a TikTok Larry).
+  // Add the platform only where names actually collide, so chips stay short.
+  const displayLabel = useMemo(() => {
+    const counts: Record<string, number> = {};
+    streamers.forEach((s) => {
+      counts[s.display_name] = (counts[s.display_name] || 0) + 1;
+    });
+    return (s: Streamer) =>
+      counts[s.display_name] > 1 ? `${s.display_name} (${s.platform})` : s.display_name;
+  }, [streamers]);
+
+  const loadUsers = async () => {    try {
       const list = await api.getUsers();
       setUsers(list);
     } catch {
@@ -649,7 +659,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 }`}
                               >
                                 {hasAccess ? '✓ ' : '+ '}
-                                {s.display_name}
+                                {displayLabel(s)}
                               </button>
                             );
                           })}
