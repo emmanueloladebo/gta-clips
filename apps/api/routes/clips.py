@@ -486,8 +486,20 @@ async def download_clip_video(
     if clip.portrait_video_path:
         local_path = Path(clip.portrait_video_path)
         if local_path.exists():
+            # Give each clipper a slightly different cut of the shared clip so two
+            # people posting the same highlight do not upload identical videos.
+            # Falls back to the shared master if a variant cannot be built.
+            serve_path = local_path
+            try:
+                from workers.render_worker import render_worker
+                variant = await render_worker.ensure_download_variant(clip.id, user.id)
+                if variant and Path(variant).exists():
+                    serve_path = Path(variant)
+            except Exception:
+                serve_path = local_path
+
             return FileResponse(
-                path=str(local_path),
+                path=str(serve_path),
                 media_type="video/mp4",
                 filename=download_name,
                 content_disposition_type="attachment",

@@ -88,6 +88,64 @@ def test_headline_plate_is_opaque():
     assert "[final_v]" in tail
 
 
+def test_download_variant_bucket_is_stable_and_grouped():
+    """The same user always gets the same cut, and users spread across groups."""
+    worker = FFmpegRenderWorker()
+
+    assert worker._download_variant_bucket(7, 42) == worker._download_variant_bucket(7, 42)
+
+    buckets = {worker._download_variant_bucket(user, 42) for user in range(1, 31)}
+    assert len(buckets) >= 2, "users must not all land in one group"
+    assert buckets <= {0, 1, 2}
+
+
+def test_download_variant_offsets_respect_the_minimum_length():
+    worker = FFmpegRenderWorker()
+
+    # A clip already at the minimum length cannot be trimmed at all.
+    for bucket in (1, 2):
+        assert worker._download_variant_offsets(bucket, 30.0) == (0.0, 0.0)
+
+    # A longer clip is trimmed, but never below the minimum.
+    for bucket in (1, 2):
+        start, end = worker._download_variant_offsets(bucket, 60.0)
+        assert start > 0 or end > 0
+        assert 60.0 - start - end >= 30.0
+
+    # Group 0 keeps the full clip.
+    assert worker._download_variant_offsets(0, 90.0) == (0.0, 0.0)
+
+
+def test_download_variant_is_a_shorter_stream_copy(tmp_path):
+    """A delivery variant must be a real, shorter cut of the master."""
+    import subprocess
+
+    master = str(tmp_path / "master.mp4")
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error",
+         "-f", "lavfi", "-i", "testsrc2=size=360x640:rate=30:duration=40",
+         "-c:v", "libx264", "-preset", "ultrafast",
+         "-x264-params", "keyint=30:min-keyint=30:scenecut=0", master],
+        check=True,
+    )
+
+    worker = FFmpegRenderWorker()
+    out = tmp_path / "variant.mp4"
+    result = worker._render_download_variant_sync(master, out, 1.6, 1.2, 40.0)
+
+    assert result is not None and Path(result).exists()
+
+    def duration(path):
+        raw = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "csv=p=0", str(path)],
+            stdout=subprocess.PIPE,
+        ).stdout.decode().strip()
+        return float(raw)
+
+    assert duration(out) < duration(master) - 1.0
+
+
 def test_silent_tail_detection_measures_real_silence(tmp_path):
     """The detector must find genuine silence in decoded audio (silencedetect does not)."""
     import subprocess

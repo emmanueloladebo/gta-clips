@@ -26,6 +26,7 @@ import re
 import hashlib
 import asyncio
 import array
+import zlib
 import logging
 import subprocess
 from datetime import datetime, timezone, timedelta
@@ -1296,6 +1297,106 @@ class FFmpegRenderWorker:
             if cache.exists() and cache.stat().st_size > 20000:
                 return cache
             return await asyncio.to_thread(self._render_playback_proxy_sync, source, cache)
+
+    def _download_variant_bucket(self, user_id: int, clip_id: int) -> int:
+        """
+        Stable group number for one user on one clip.
+
+        Three buckets means roughly two to three clippers land on the same cut,
+        which keeps cache reuse high (one file per bucket, not per user) while
+        nobody gets the exact same start and end as everyone else.
+        """
+        return zlib.crc32(f"{user_id}:{clip_id}".encode("utf-8")) % 3
+
+    def _download_variant_offsets(self, bucket: int, full_duration: float) -> tuple:
+        """Trim amounts for a bucket, kept inside the clip's minimum length."""
+        start_trim = round(bucket * 0.8, 3)
+        end_trim = round(bucket * 0.6, 3)
+        if bucket == 0:
+            return 0.0, 0.0
+        room = max(0.0, float(full_duration) - float(settings.MIN_CLIP_SECONDS))
+        total = start_trim + end_trim
+        if total <= 0:
+            return 0.0, 0.0
+        if total > room:
+            if room < 1.0:
+                return 0.0, 0.0
+            scale = room / total
+            start_trim = round(start_trim * scale, 3)
+            end_trim = round(end_trim * scale, 3)
+        return start_trim, end_trim
+
+    def _download_variant_path(self, clip_id: int, bucket: int, source: str) -> Path:
+        try:
+            sig = int(Path(source).stat().st_mtime)
+        except Exception:
+            sig = 0
+        out_dir = Path(settings.SCRATCH_DIR) / "variants"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        return out_dir / f"var_{clip_id}_b{bucket}_{sig}.mp4"
+
+    def _render_download_variant_sync(
+        self, source_path: str, out_path: Path, start_trim: float, end_trim: float, full_duration: float
+    ) -> Optional[Path]:
+        """
+        Cut a per-clipper variant from the shared master without re-encoding.
+
+        The renderer writes a keyframe every second, so a stream copy starts
+        within a second of the requested point — enough to make each group's
+        clip visibly different at almost no CPU cost.
+        """
+        new_duration = max(1.0, float(full_duration) - start_trim - end_trim)
+        cmd = [
+            "ffmpeg", "-y", "-v", "error",
+            "-ss", f"{start_trim:.3f}",
+            "-i", source_path,
+            "-t", f"{new_duration:.3f}",
+            "-c", "copy",
+            "-avoid_negative_ts", "make_zero",
+            "-movflags", "+faststart",
+            str(out_path),
+        ]
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+        except Exception:
+            return None
+        if res.returncode != 0 or not out_path.exists() or out_path.stat().st_size < 20000:
+            return None
+        return out_path
+
+    async def ensure_download_variant(self, clip_id: int, user_id: int) -> Optional[Path]:
+        """
+        Return this user's slightly different cut of a shared clip, if one can
+        be built cheaply. Returns None when the master is unavailable or the clip
+        is too short to vary, in which case the caller serves the master.
+        """
+        async with AsyncSessionLocal() as db:
+            clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
+        if not clip or not clip.portrait_video_path:
+            return None
+        source = clip.portrait_video_path
+        if not Path(source).exists():
+            return None
+
+        bucket = self._download_variant_bucket(user_id, clip_id)
+        if bucket == 0:
+            return None
+        full_duration = float(clip.duration_seconds or 0.0)
+        start_trim, end_trim = self._download_variant_offsets(bucket, full_duration)
+        if start_trim <= 0 and end_trim <= 0:
+            return None
+
+        cache = self._download_variant_path(clip_id, bucket, source)
+        if cache.exists() and cache.stat().st_size > 20000:
+            return cache
+
+        async with _preview_semaphore():
+            if cache.exists() and cache.stat().st_size > 20000:
+                return cache
+            return await asyncio.to_thread(
+                self._render_download_variant_sync,
+                source, cache, start_trim, end_trim, full_duration,
+            )
 
     def _strip_headline_band(self, source_clip: str, output_file: str) -> bool:
         """
