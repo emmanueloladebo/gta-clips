@@ -255,6 +255,8 @@ CONTENT FOCUS (this creator's usual subject matter):
 - Talk-time speaker map for this segment:
 {speaker_map_section}
 - ATTRIBUTE EVERY STATEMENT TO THE PERSON WHO ACTUALLY SAID IT. If a co-host or guest speaks, do NOT credit their words to "{clean_name}". Misattributing a guest's words to the host is the worst possible error.
+- NEVER assume the loudest or only speaker is "{clean_name}" during a co-host/battle live: "{clean_name}" may be quiet or muted while a guest talks.
+- Context check: if a speaker addresses "{clean_name}" by name (e.g. "{clean_name}, look..." or "{clean_name}, dance"), that speaker is a guest/co-host talking TO "{clean_name}", NOT "{clean_name}".
 - Resolve guest names from the conversation itself: when someone is addressed by name, or introduces themselves, use that name for that speaker.
 - If a guest's name is never stated, refer to them as "a guest" or "the co-host" — NEVER as "{clean_name}".
 - Only state that "{clean_name}" said or did something when {clean_name}'s speaker is the one who said it.

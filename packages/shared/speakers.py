@@ -93,16 +93,27 @@ def build_speaker_directive(
 
     for idx, s in enumerate(stats):
         pct = int(round(s["share"] * 100))
-        if idx == 0:
-            guess = f'most likely "{host}" (the main host — largest talk share)'
+        if idx == 0 and not clean_cohosts:
+            guess = f'most likely "{host}" (largest talk share — verify from context, never force if a guest is speaking)'
         elif clean_cohosts:
-            guess = f'likely one of the co-hosts ({", ".join(clean_cohosts)}) — verify from who is speaking/addressed, never swap with "{host}"'
+            guess = (
+                f'could be "{host}" OR co-host ({", ".join(clean_cohosts)}) — '
+                f'do NOT assume the loudest or only voice is "{host}"; verify from who is speaking/addressed'
+            )
         else:
             guess = "a co-host / guest (name unknown — infer it if they are addressed by name)"
         lines.append(f"- Speaker {s['speaker_id']}: ~{pct}% of talking time -> {guess}")
 
     if len(stats) == 1:
-        lines.append("- Only one voice was detected, so treat every line as said by the host.")
+        if clean_cohosts:
+            lines.append(
+                f'- Only one voice was detected in this segment, but co-host(s) ({", ".join(clean_cohosts)}) are on the live: '
+                f'"{host}" may be quiet or muted while a guest is speaking. Only credit "{host}" if context confirms it is "{host}".'
+            )
+        else:
+            lines.append(
+                f'- Only one voice was detected — usually "{host}", unless they address "{host}" by name or clearly speak as a guest.'
+            )
 
     return "\n".join(lines)
 
