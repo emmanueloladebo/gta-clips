@@ -11,6 +11,7 @@ import { PublishingView } from './components/PublishingView';
 import { StorageView } from './components/StorageView';
 import { SettingsView } from './components/SettingsView';
 import { LoginModal } from './components/LoginModal';
+import { ChangelogModal, CHANGELOG_STORAGE_KEY, CHANGELOG_VERSION } from './components/ChangelogModal';
 import { ThemeToggle, Theme } from './components/ThemeToggle';
 import { Badge } from './ui';
 
@@ -32,6 +33,22 @@ export const App: React.FC = () => {
   const [currentTab, setCurrentTab] = useState<string>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [reviewClipId, setReviewClipId] = useState<number | null>(null);
+  const [changelogOpen, setChangelogOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(CHANGELOG_STORAGE_KEY) !== CHANGELOG_VERSION;
+    } catch {
+      return false;
+    }
+  });
+
+  const handleCloseChangelog = () => {
+    setChangelogOpen(false);
+    try {
+      localStorage.setItem(CHANGELOG_STORAGE_KEY, CHANGELOG_VERSION);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   // Core Data States
   const [streamers, setStreamers] = useState<Streamer[]>([]);
@@ -324,6 +341,7 @@ export const App: React.FC = () => {
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           isAdmin={isAdmin}
+          onOpenChangelog={() => setChangelogOpen(true)}
         />
 
         <header className="hidden h-[72px] shrink-0 items-center justify-between border-b border-line bg-panel px-8 lg:flex xl:px-10">
@@ -339,12 +357,21 @@ export const App: React.FC = () => {
             >
               {liveStreamersCount > 0 ? `${liveStreamersCount} live` : 'Monitoring'}
             </Badge>
+            <button
+              type="button"
+              onClick={() => setChangelogOpen(true)}
+              className="rounded-xl border border-line bg-panel2 px-3 py-1.5 text-xs font-semibold text-dim hover:text-white"
+            >
+              What&apos;s New
+            </button>
             <ThemeToggle
               theme={theme}
               onToggle={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
             />
           </div>
         </header>
+
+        <ChangelogModal open={isAuthenticated && changelogOpen} onClose={handleCloseChangelog} />
 
         <main className="flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-8 lg:pb-12 lg:pt-8 xl:px-10">
           <div className="mx-auto w-full max-w-[1560px] animate-fade-up" key={currentTab}>
