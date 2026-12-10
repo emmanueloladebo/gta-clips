@@ -210,6 +210,24 @@ class BattleWatcher:
             }
         return anchors
 
+    @staticmethod
+    def _handle_from_anchors(anchors: Dict[str, Dict[str, str]], key: str,
+                             members: Optional[Dict[str, str]] = None) -> str:
+        """
+        The handle for one side of a bar, given that side's score key.
+
+        A 1v1 battle keys its scores by anchor user id, so the key is the anchor.
+        A two-team battle keys them by team id, so the key has to be mapped back
+        to the single anchor sitting in that team.
+        """
+        if not key:
+            return ""
+        for uid, meta in anchors.items():
+            if uid != key and (not members or members.get(uid) != key):
+                continue
+            return meta.get("display_id") or ""
+        return ""
+
     # -- battle events -----------------------------------------------------
 
     async def _handle_battle(self, event) -> None:
@@ -228,6 +246,13 @@ class BattleWatcher:
         if status == STATUS_FINISHED or action == ACTION_FINISH:
             await self._close_current()
             return
+
+        # A battle's names can arrive on a later event than the scores that
+        # opened it. Fill them in instead of leaving a nameless side of the bar.
+        if anchors and self._current is not None and (
+            not battle_id or battle_id == self._current.remote_battle_id
+        ):
+            await self._fill_handles(anchors)
 
         if action == ACTION_OPEN:
             # A new invite means whatever we were recording has ended. The
@@ -273,9 +298,9 @@ class BattleWatcher:
         await self._open_battle(
             battle_id=battle_id,
             own=own,
-            own_handle=(meta["anchors"].get(own, {}).get("display_id") or self.handle),
+            own_handle=self._handle_from_anchors(meta["anchors"], own) or self.handle,
             opponent=opponent,
-            opponent_handle=meta["anchors"].get(opponent, {}).get("display_id", ""),
+            opponent_handle=self._handle_from_anchors(meta["anchors"], opponent),
             start_ms=int(meta.get("start_ms") or 0),
             duration=int(meta.get("duration") or 0),
             battle_type=int(meta.get("battle_type") or 0),
@@ -308,7 +333,7 @@ class BattleWatcher:
         pair = (scores[own_key], scores[other_key])
 
         if self._needs_new_battle(battle_id, pair):
-            await self._open_from_scores(battle_id, own_key, other_key, event)
+            await self._open_from_scores(battle_id, own_key, other_key, event, members)
 
         if self._current is None:
             return
@@ -350,7 +375,16 @@ class BattleWatcher:
         """
         return max(pair) <= 10 and max(previous) > 60
 
-    async def _open_from_scores(self, battle_id: str, own_key: str, other_key: str, event) -> None:
+    @staticmethod
+    def _member_of(key: str, members: Optional[Dict[str, str]]) -> str:
+        """The single anchor inside a team key, when the key is a team id."""
+        for uid, team in (members or {}).items():
+            if team == key:
+                return uid
+        return ""
+
+    async def _open_from_scores(self, battle_id: str, own_key: str, other_key: str, event,
+                                members: Optional[Dict[str, str]] = None) -> None:
         """Open a battle from its first observed score pair."""
         if self._current is not None:
             # The previous battle never sent its own finish; close it where its
@@ -365,8 +399,8 @@ class BattleWatcher:
         duration = duration or int(pending.get("duration") or 0)
 
         anchors = pending.get("anchors") or {}
-        own_handle = anchors.get(self.anchor_user_id, {}).get("display_id") or self.handle
-        opponent_handle = anchors.get(other_key, {}).get("display_id", "")
+        own_handle = self._handle_from_anchors(anchors, own_key, members) or self.handle
+        opponent_handle = self._handle_from_anchors(anchors, other_key, members)
         if not battle_id:
             self._synthetic_seq += 1
             battle_id = (
@@ -375,9 +409,9 @@ class BattleWatcher:
             )
         await self._open_battle(
             battle_id=battle_id,
-            own=self.anchor_user_id or own_key,
+            own=self.anchor_user_id or self._member_of(own_key, members) or own_key,
             own_handle=own_handle,
-            opponent=other_key,
+            opponent=self._member_of(other_key, members) or other_key,
             opponent_handle=opponent_handle,
             start_ms=start_ms,
             duration=duration,
@@ -506,6 +540,33 @@ class BattleWatcher:
                 "Battle started for %s: %s vs %s (%ss, start known=%s)",
                 self.handle, own_handle or own, opponent_handle or opponent, duration, start_known,
             )
+
+    async def _fill_handles(self, anchors: Dict[str, Dict[str, str]]) -> None:
+        """
+        Put anchor names on the battle already being recorded.
+
+        Scores for a two-team battle open the row before any event carries the
+        names, so the names are written here as soon as one does.
+        """
+        battle = self._current
+        if battle is None:
+            return
+        names = {
+            "anchor_handle": self._handle_from_anchors(anchors, battle.anchor_user_id or "") or self.handle,
+            "opponent_handle": self._handle_from_anchors(anchors, battle.opponent_user_id or ""),
+        }
+        missing = {f: v for f, v in names.items() if v and not getattr(battle, f, "")}
+        if not missing:
+            return
+        async with AsyncSessionLocal() as db:
+            row = (await db.execute(select(LiveBattle).where(LiveBattle.id == battle.id))).scalar_one_or_none()
+            if row is None:
+                return
+            for field, value in missing.items():
+                if not getattr(row, field, ""):
+                    setattr(row, field, value)
+                    setattr(battle, field, value)
+            await db.commit()
 
     async def _record_scores(self, anchor_score: int, opponent_score: int) -> None:
         if self._current is None:

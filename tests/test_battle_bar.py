@@ -84,6 +84,23 @@ def test_frame_source_reuses_identical_states():
     assert len({id(f) for f in frames}) == len(src._cache)
 
 
+def test_handle_pills_are_drawn_as_a_pair():
+    """A lone handle reads as a label that failed to load, so neither is drawn."""
+    y = BAR_HEIGHT + 8 + 22  # inside the pill band
+
+    def opaque(frame, x0, x1):
+        return any(frame.getpixel((x, y))[3] > 0 for x in range(x0, x1))
+
+    both = render_frame(_timeline(), 1000.0)
+    assert opaque(both, 0, 200) and opaque(both, both.width - 240, both.width)
+
+    nameless = render_frame(_timeline(opponent_handle=""), 1000.0)
+    assert not opaque(nameless, 0, 200)
+    assert not opaque(nameless, nameless.width - 240, nameless.width)
+    # The timer still shows: it is the battle's real time left.
+    assert opaque(nameless, 480, 600)
+
+
 def test_bar_geometry_follows_each_layout():
     worker = FFmpegRenderWorker()
     assert worker._bar_geometry("fullscreen_fill") == (0, HEADLINE_BAND_H, OUTPUT_W)

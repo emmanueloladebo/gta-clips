@@ -48,6 +48,24 @@ def armies_event(pair, battle_id=""):
     )
 
 
+def anchor(uid, display_id):
+    """One entry of the battle event's anchors_info, as the socket sends it."""
+    user = SimpleNamespace(
+        user_id=int(uid), display_id=display_id, nick_name=display_id, room_id="123",
+    )
+    return SimpleNamespace(value=SimpleNamespace(user=user))
+
+
+def team(team_id, user_ids, score):
+    """One side of a team battle: a team id, its single anchor, and its total."""
+    return SimpleNamespace(
+        team_id=int(team_id),
+        team_user=[SimpleNamespace(user_id=int(uid)) for uid in user_ids],
+        team_total_score=score,
+        user_armies=SimpleNamespace(hostscore=score),
+    )
+
+
 async def _watcher(db: AsyncSession, monkeypatch, handle: str) -> BattleWatcher:
     streamer = Streamer(
         platform=PlatformType.TIKTOK.value,
@@ -183,14 +201,6 @@ async def test_a_two_team_battle_needs_one_anchor_per_team(db_session: AsyncSess
     monkeypatch.setattr(battle_worker, "AsyncSessionLocal", mock_session_factory)
     watcher = await _watcher(db_session, monkeypatch, "rec_team")
 
-    def team(team_id, user_ids, score):
-        return SimpleNamespace(
-            team_id=int(team_id),
-            team_user=[SimpleNamespace(user_id=int(uid)) for uid in user_ids],
-            team_total_score=score,
-            user_armies=SimpleNamespace(hostscore=score),
-        )
-
     # 2v2: two teams, two anchors each. No single name fits either side.
     crowd = FakeEvent(
         battle_id="7717466541235604299",
@@ -212,3 +222,54 @@ async def test_a_two_team_battle_needs_one_anchor_per_team(db_session: AsyncSess
     assert len(battles) == 1
     assert await _scores(db_session, battles[0].id) == [(400, 900)]
     assert battles[0].opponent_user_id == THEIRS
+
+
+@pytest.mark.asyncio
+async def test_a_team_battle_is_named_from_its_anchors(db_session: AsyncSession, mock_session_factory, monkeypatch):
+    """A team battle keys its scores by team id, so names need the anchor list."""
+    monkeypatch.setattr(battle_worker, "AsyncSessionLocal", mock_session_factory)
+    watcher = await _watcher(db_session, monkeypatch, "rec_team_names")
+    battle_id = "7717466541235604301"
+
+    # The start event names both anchors; the scores then arrive per team.
+    await watcher._handle_battle(FakeEvent(
+        battle_id=battle_id,
+        action=battle_worker.ACTION_OPEN,
+        anchors_info=[anchor(OURS, "heemwtw"), anchor(THEIRS, "mmeso07")],
+    ))
+    await watcher._handle_armies(FakeEvent(
+        battle_id=battle_id,
+        team_armies=[team("111", [OURS], 300), team("222", [THEIRS], 800)],
+    ))
+
+    battles = await _battles(db_session, watcher.streamer_id)
+    assert len(battles) == 1
+    # 111 and 222 are team ids; the handles are the anchors inside them.
+    assert battles[0].anchor_handle == "heemwtw"
+    assert battles[0].opponent_handle == "mmeso07"
+
+
+@pytest.mark.asyncio
+async def test_a_name_arriving_after_the_scores_is_still_written(db_session: AsyncSession, mock_session_factory, monkeypatch):
+    """Scores can open a battle before any event names the opponent."""
+    monkeypatch.setattr(battle_worker, "AsyncSessionLocal", mock_session_factory)
+    watcher = await _watcher(db_session, monkeypatch, "rec_late_name")
+    battle_id = "7717466541235604302"
+
+    await watcher._handle_armies(FakeEvent(
+        battle_id=battle_id,
+        team_armies=[team("111", [OURS], 300), team("222", [THEIRS], 800)],
+    ))
+    battle = (await _battles(db_session, watcher.streamer_id))[0]
+    assert battle.opponent_handle == ""
+
+    await watcher._handle_battle(FakeEvent(
+        battle_id=battle_id,
+        anchors_info=[anchor(OURS, "heemwtw"), anchor(THEIRS, "mmeso07")],
+    ))
+
+    await db_session.refresh(battle)
+    # Our own side already had a trustworthy name: the handle we monitor.
+    assert battle.anchor_handle == watcher.handle
+    assert battle.opponent_handle == "mmeso07"
+

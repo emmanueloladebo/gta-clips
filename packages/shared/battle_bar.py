@@ -275,12 +275,12 @@ def render_frame(
         minutes, seconds = divmod(remaining, 60)
         _pill(draw, width / 2, pill_y, pill_h, f"{minutes}:{seconds:02d}", pill_font, WHITE + (235,))
 
-    if timeline.anchor_handle:
+    # Both handles or neither. A lonely pill on one side reads as a label that
+    # failed to load, which is exactly what it would be.
+    if timeline.anchor_handle and timeline.opponent_handle:
         handle_w = draw.textlength(timeline.anchor_handle, font=pill_font)
         cx = 24 * scale + handle_w / 2 + HANDLE_PILL_PAD * scale
         _pill(draw, cx, pill_y, pill_h, timeline.anchor_handle, pill_font, PILL_TEXT + (235,))
-
-    if timeline.opponent_handle:
         handle_w = draw.textlength(timeline.opponent_handle, font=pill_font)
         cx = width - 24 * scale - handle_w / 2 - HANDLE_PILL_PAD * scale
         _pill(draw, cx, pill_y, pill_h, timeline.opponent_handle, pill_font, PILL_TEXT + (235,))
