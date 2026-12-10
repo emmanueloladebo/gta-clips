@@ -1,7 +1,7 @@
 import React from 'react';
-import { X, Megaphone, Swords, Music, FolderArchive, LayoutGrid } from 'lucide-react';
+import { X, Megaphone, Swords, Music, FolderArchive, LayoutGrid, Search } from 'lucide-react';
 
-export const CHANGELOG_VERSION = '2026-12-10';
+export const CHANGELOG_VERSION = '2026-12-10-v2';
 export const CHANGELOG_STORAGE_KEY = 'liveclips_changelog_seen';
 
 interface ChangelogModalProps {
@@ -11,12 +11,20 @@ interface ChangelogModalProps {
 
 const UPDATES = [
   {
-    icon: Swords,
+    icon: Search,
     tag: 'New',
     tagTone: 'bg-tally/15 text-tally border-tally/30',
-    title: 'Live Battle Score Bar',
+    title: 'Search & Watch Live Segments',
     description:
-      'Clips from TikTok live battles — including 1v1, 3-way, 4-way, and team battles — now display the live score bar and player handles right on the video.',
+      'Search recent stream recordings by what was said, jump straight to that moment in the player, or join back-to-back parts into one MP4 download.',
+  },
+  {
+    icon: Swords,
+    tag: 'Improved',
+    tagTone: 'bg-tally/15 text-tally border-tally/30',
+    title: 'Animated Live Battle Score Bar',
+    description:
+      'Battle clips — including 1v1, 3-way, 4-way, and team battles — now feature a moving score bar and animated clash divider that react as points climb.',
   },
   {
     icon: Music,
