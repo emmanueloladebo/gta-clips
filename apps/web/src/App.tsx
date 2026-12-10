@@ -7,6 +7,7 @@ import { OverviewView } from './components/OverviewView';
 import { StreamersView } from './components/StreamersView';
 import { CollectionsView } from './components/CollectionsView';
 import { ReviewView } from './components/ReviewView';
+import { SegmentsView } from './components/SegmentsView';
 import { PublishingView } from './components/PublishingView';
 import { StorageView } from './components/StorageView';
 import { SettingsView } from './components/SettingsView';
@@ -308,6 +309,7 @@ export const App: React.FC = () => {
     streamers: 'Streamers',
     collections: 'Collections',
     review: 'Review Station',
+    segments: 'Segments',
     publishing: 'Publishing',
     storage: 'Storage',
     settings: 'Settings',
@@ -424,6 +426,10 @@ export const App: React.FC = () => {
                 onBulkReRenderClips={handleBulkReRenderClips}
                 onDeleteClips={handleDeleteClips}
               />
+            )}
+
+            {currentTab === 'segments' && (
+              <SegmentsView streamers={streamers} />
             )}
 
             {isAdmin && currentTab === 'publishing' && (

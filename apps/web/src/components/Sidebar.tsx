@@ -9,6 +9,7 @@ import {
   Sliders,
   Scissors,
   LogOut,
+  Search,
 } from 'lucide-react';
 import { StorageUsage, UserProfile } from '../types';
 import { Badge } from '../ui';
@@ -72,6 +73,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badge: pendingClipsCount > 0 ? `${pendingClipsCount}` : null,
       badgeTone: 'tally',
     },
+    { id: 'segments', label: 'Segments', icon: Search },
   ];
 
   const operationsItems: NavItem[] = [

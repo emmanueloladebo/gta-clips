@@ -1,7 +1,7 @@
 import {
   Streamer, Clip, Candidate, DestinationAccount,
   PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile,
-  ActivityEvent, AccessType
+  ActivityEvent, AccessType, SegmentSearchItem
 } from './types';
 
 const API_BASE = '/api';
@@ -188,4 +188,41 @@ export const api = {
     request<AiModelSettings>('/settings/ai-models', { method: 'PATCH', body: JSON.stringify(data) }),
   toggleRouterEngine: () =>
     request<AiModelSettings>('/settings/ai-models/toggle-router', { method: 'POST' }),
+
+  // Live Scratch Segments
+  searchSegments: (q?: string, streamerId?: number, limit = 40) => {
+    const params = new URLSearchParams();
+    if (q && q.trim()) params.set('q', q.trim());
+    if (streamerId) params.set('streamer_id', String(streamerId));
+    params.set('limit', String(limit));
+    return request<SegmentSearchItem[]>(`/segments/search?${params.toString()}`);
+  },
+  segmentStreamUrl: (id: number) =>
+    `${API_BASE}/segments/${id}/stream?token=${encodeURIComponent(getAuthToken() || '')}`,
+  segmentDownloadUrl: (id: number) =>
+    `${API_BASE}/segments/${id}/download?token=${encodeURIComponent(getAuthToken() || '')}`,
+  downloadMergedSegments: async (segmentIds: number[]): Promise<void> => {
+    const token = getAuthToken();
+    const res = await fetch(`${API_BASE}/segments/download-merged`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ segment_ids: segmentIds }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Download failed' }));
+      throw new Error(err.detail || `Download failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `merged_${segmentIds.length}_segments.mp4`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
 };

@@ -11,7 +11,7 @@ from packages.shared.config import settings
 from packages.shared.database import init_db, AsyncSessionLocal
 from apps.api.auth import seed_initial_admin
 from apps.api.routes import (
-    auth, streamers, permissions, sessions,
+    auth, streamers, permissions, sessions, segments,
     candidates, clips, publishing, storage,
     metrics, audit, health, settings_router
 )
@@ -55,6 +55,7 @@ app.include_router(auth.router)
 app.include_router(streamers.router)
 app.include_router(permissions.router)
 app.include_router(sessions.router)
+app.include_router(segments.router)
 app.include_router(candidates.router)
 app.include_router(clips.router)
 app.include_router(publishing.router)

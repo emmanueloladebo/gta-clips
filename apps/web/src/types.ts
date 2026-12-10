@@ -252,3 +252,21 @@ export interface ActivityEvent {
   ip_address: string | null;
   created_at: string;
 }
+
+export interface SegmentSearchItem {
+  id: number;
+  session_id: number;
+  sequence_num: number;
+  streamer_id: number;
+  streamer_name: string;
+  streamer_handle: string;
+  start_time: string;
+  end_time?: string | null;
+  duration_seconds: number;
+  status: string;
+  disk_bytes: number;
+  transcript_text: string;
+  snippet: string;
+  match_offset_sec?: number | null;
+  on_disk: boolean;
+}
