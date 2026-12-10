@@ -398,6 +398,7 @@ class CaptureWorker:
         ).order_by(StreamSession.id.desc())
         session = (await db.execute(stmt)).scalars().first()
 
+        created_new_session = False
         if not session:
             session = StreamSession(
                 streamer_id=streamer.id,
@@ -408,6 +409,7 @@ class CaptureWorker:
             )
             db.add(session)
             await db.flush()
+            created_new_session = True
 
         segment_duration = self.segment_duration_for_platform(streamer.platform)
         start_number = await self._next_segment_number(db, session.id)
@@ -422,6 +424,12 @@ class CaptureWorker:
         if proc:
             self.active_processes[streamer.id] = proc
             self.active_sessions[streamer.id] = session.id
+            if created_new_session:
+                try:
+                    from packages.shared.notifications import notify_streamer_live
+                    await notify_streamer_live(db, streamer)
+                except Exception as exc:
+                    logger.warning(f"Live notification failed for {streamer.display_name}: {exc}")
             if cookie:
                 self.active_cookies[streamer.id] = cookie
             logger.info(
