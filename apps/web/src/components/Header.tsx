@@ -1,5 +1,5 @@
 import React from 'react';
-import { Menu, X, Scissors, LogOut, HardDrive } from 'lucide-react';
+import { Menu, X, Scissors, LogOut, HardDrive, Megaphone } from 'lucide-react';
 import { StorageUsage, HealthStatus } from '../types';
 import { ThemeToggle, Theme } from './ThemeToggle';
 
@@ -13,6 +13,7 @@ interface HeaderProps {
   theme: Theme;
   onToggleTheme: () => void;
   isAdmin?: boolean;
+  onOpenChangelog?: () => void;
 }
 
 /**
@@ -29,6 +30,7 @@ export const Header: React.FC<HeaderProps> = ({
   theme,
   onToggleTheme,
   isAdmin = true,
+  onOpenChangelog,
 }) => {
   const r2Pct = storage
     ? Math.min(100, Math.round((storage.r2_used_bytes / storage.r2_hard_limit_bytes) * 100))
@@ -74,6 +76,17 @@ export const Header: React.FC<HeaderProps> = ({
             <HardDrive className="h-3 w-3" />
             {r2Pct}%
           </span>
+        )}
+
+        {onOpenChangelog && (
+          <button
+            type="button"
+            onClick={onOpenChangelog}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-panel2 text-dim hover:text-white"
+            title="What's new"
+          >
+            <Megaphone className="h-4 w-4" />
+          </button>
         )}
 
         <ThemeToggle theme={theme} onToggle={onToggleTheme} />
