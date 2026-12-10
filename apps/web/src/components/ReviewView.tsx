@@ -49,6 +49,8 @@ const FILTERS: { key: FilterKey; label: string }[] = [
   { key: 'all', label: 'All' },
 ];
 
+const MAX_BULK_DOWNLOAD = 40;
+
 /** Quick pick reasons captured on reject; fed back to the scorer as feedback. */
 const REJECT_REASONS = [
   'Not a good moment',
@@ -303,6 +305,23 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
     }
   };
 
+  const handleBulkDownload = () => {
+    if (selectedClipIds.length === 0) return;
+    if (selectedClipIds.length > MAX_BULK_DOWNLOAD) {
+      alert(`Please download up to ${MAX_BULK_DOWNLOAD} clips at a time.`);
+      return;
+    }
+    // The server answers with an attachment, so the browser saves the ZIP and
+    // this page (and its selection) stays exactly as it is.
+    const link = document.createElement('a');
+    link.href = api.bulkClipDownloadUrl(selectedClipIds);
+    link.download = '';
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
   const handleDeleteSelected = async () => {
     if (selectedClipIds.length === 0) return;
     const confirmed = window.confirm(
@@ -406,17 +425,31 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                 />
                 {selectedClipIds.length > 0 ? `${selectedClipIds.length} selected` : `All ${filteredClips.length}`}
               </label>
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={handleDeleteSelected}
-                  disabled={isDeleting || selectedClipIds.length === 0}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-bold text-rose-400 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {isDeleting ? 'Deleting…' : 'Delete'}
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {selectedClipIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleBulkDownload}
+                    disabled={isDeleting}
+                    title="Download the selected clips as one ZIP at full quality"
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-ink px-2.5 py-1.5 text-[11px] font-bold text-white transition-colors hover:border-tally/50 hover:text-tally disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download ZIP
+                  </button>
+                )}
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteSelected}
+                    disabled={isDeleting || selectedClipIds.length === 0}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-bold text-rose-400 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {isDeleting ? 'Deleting…' : 'Delete'}
+                  </button>
+                )}
+              </div>
             </div>
 
             {selectedClipIds.length > 0 && onBulkReRenderClips && (

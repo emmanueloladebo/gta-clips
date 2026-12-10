@@ -152,6 +152,10 @@ export const api = {
   clipThumbUrl: (id: number, width = 320, v?: number | string) =>
     `${API_BASE}/clips/${id}/thumbnail?w=${width}${v !== undefined ? `&v=${v}` : ''}`,
   clipDownloadUrl: (id: number) => `${API_BASE}/clips/${id}/download`,
+  // One ZIP at full quality; the browser stays on the page because the response
+  // is an attachment.
+  bulkClipDownloadUrl: (ids: number[]) =>
+    `${API_BASE}/clips/bulk/download?ids=${ids.join(',')}`,
 
   // Publishing
   getDestinations: () => request<DestinationAccount[]>('/publishing/destinations'),
