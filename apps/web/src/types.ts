@@ -58,6 +58,7 @@ export interface Clip {
   candidate_id?: number;
   streamer_id: number;
   title: string;
+  context_summary?: string;
   description?: string;
   tags?: string;
   portrait_video_path?: string;

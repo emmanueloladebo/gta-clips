@@ -58,6 +58,8 @@ def _ensure_sqlite_streamer_columns(conn) -> None:
     if clip_existing:
         if "clip_layout" not in clip_existing:
             conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN clip_layout VARCHAR(32) DEFAULT 'square'")
+        if "context_summary" not in clip_existing:
+            conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN context_summary TEXT")
         if "score" not in clip_existing:
             conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN score FLOAT")
         if "excitement_score" not in clip_existing:
@@ -98,6 +100,7 @@ def _ensure_postgres_streamer_columns(conn) -> None:
     conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN IF NOT EXISTS clip_layout VARCHAR(32) DEFAULT 'square'")
     conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN IF NOT EXISTS content_focus VARCHAR(255)")
     conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN IF NOT EXISTS clip_layout VARCHAR(32) DEFAULT 'square'")
+    conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN IF NOT EXISTS context_summary TEXT")
     conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN IF NOT EXISTS score DOUBLE PRECISION")
     conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN IF NOT EXISTS excitement_score DOUBLE PRECISION")
     conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN IF NOT EXISTS clarity_score DOUBLE PRECISION")

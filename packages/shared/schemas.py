@@ -229,9 +229,13 @@ class HighlightCandidateScoring(BaseModel):
     hook_summary: str = Field(..., description="Short catchy hook for the clip, 5-10 words")
     headline: Optional[str] = Field(
         default=None,
-        description="Catchy, story-rich headline banner text (150-200 characters) using the streamer's name and any people mentioned",
+        description="Viral, scroll-stopping headline banner text (90-200 characters) using real names and expressive emojis",
     )
-    caption: Optional[str] = Field(default=None, description="Engaging, natural social caption (1 sentence)")
+    context_summary: Optional[str] = Field(
+        default=None,
+        description="Clear, factual 1-2 sentence summary of what happened in the clip so it is easy to find when scrolling",
+    )
+    caption: Optional[str] = Field(default=None, description="Engaging, natural social caption (2-4 sentences)")
     hashtags: Optional[List[str]] = Field(default_factory=list, description="Unused: hashtags are added manually by the operator")
     facecam_position: Optional[str] = Field(default=None, description="Unused legacy field")
     start_second: float = Field(..., description="Start timestamp relative to segment in seconds")
@@ -319,6 +323,7 @@ class ClipResponse(BaseModel):
     candidate_id: Optional[int]
     streamer_id: int
     title: str
+    context_summary: Optional[str] = None
     description: Optional[str]
     tags: Optional[str]
     portrait_video_path: Optional[str]

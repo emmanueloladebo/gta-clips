@@ -99,7 +99,12 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
     return activeCollection.clips.filter((c) => {
       if (statusFilter !== 'all' && c.approval_status !== statusFilter) return false;
       if (!matchesScoreFilter(c.score, scoreFilter)) return false;
-      if (q && !(c.title || '').toLowerCase().includes(q) && !(c.description || '').toLowerCase().includes(q)) {
+      if (
+        q &&
+        !(c.title || '').toLowerCase().includes(q) &&
+        !(c.context_summary || '').toLowerCase().includes(q) &&
+        !(c.description || '').toLowerCase().includes(q)
+      ) {
         return false;
       }
       return true;
@@ -242,6 +247,11 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                       <h3 className="line-clamp-3 text-xs font-semibold leading-snug text-white" title={clip.title}>
                         {clip.title}
                       </h3>
+                      {clip.context_summary && (
+                        <p className="line-clamp-2 text-[11px] leading-relaxed text-dim" title={clip.context_summary}>
+                          {clip.context_summary}
+                        </p>
+                      )}
                       <p className="text-[11px] text-faint">{new Date(clip.created_at).toLocaleString()}</p>
                     </div>
 

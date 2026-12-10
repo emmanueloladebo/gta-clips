@@ -9,7 +9,7 @@ import hashlib
 import logging
 import re
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, List, Optional, Tuple
 import httpx
 from sqlalchemy import select
@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.config import settings
 from packages.shared.database import AsyncSessionLocal
-from packages.shared.models import Segment, Transcript, Candidate, Clip, UsageRecord, Streamer, StreamSession, SystemConfig, AuditEvent
+from packages.shared.models import Segment, Transcript, Candidate, Clip, UsageRecord, Streamer, StreamSession, SystemConfig, AuditEvent, LiveBattle
 from packages.shared.enums import SegmentStatus, CandidateStatus, MetricType, PlatformType
 from packages.shared.schemas import HighlightCandidateScoring, GroqScoringPayload, SpeakerLabel
 from packages.shared import headline_learning
@@ -280,16 +280,24 @@ WHAT MAKES A GREAT MOMENT:
 - It has a clear setup, a peak, and a natural resolution.
 - The spoken words carry the moment; the emotion is real, not manufactured.
 
-HEADLINE ON-SCREEN RULES (CRITICAL — READ CAREFULLY):
-- Length: Write a catchy, story-rich headline that is **150 to 200 characters long** (about 22 to 34 words), ending with 1-2 fitting emojis. Never write a short 4-8 word title.
-- Casing: Write in natural sentence case. Capitalise only the first word, names, and proper nouns. Never write the whole headline in capitals, and never capitalise every word like a title.
-- Full Context & Concept: Read the whole transcript for this moment, understand what is really happening, what was said, and why it matters. Give the viewer the full setup and tension in plain, natural words.
-- Correct Person & Real Names: Name the person who actually drove the moment. Use "{clean_name}" only when {clean_name} really spoke; if a guest or co-host spoke, use THEIR name (or "a guest" when unnamed). You may also name anyone mentioned in the clip (e.g., "{clean_name} told Ngozi that...", "Ngozi called out {clean_name} for...").
-- Catchy & Conversational: Make people stop scrolling immediately. No robotic or big-grammar phrasing, no vague filler like "a moment from live" or the generic word "streamer". Never invent anything that was not said.
-- Good examples (150-200 characters):
-  * "{clean_name} told Ngozi to her face why he would never trust her again after she hid the whole truth from the group chat all week 😭💀"
-  * "Ngozi exposed {clean_name} on live for something he said behind her back at the party last night and chat could not believe it 😳🔥"
-  * "{clean_name} got real with chat about why people always pull away right when things start getting serious in long distance ❤️😭"
+HEADLINE ON-SCREEN RULES (PROVEN VIRAL STYLE — READ CAREFULLY):
+- Your headline is the hook burned directly on the video. It must pull views, NOT sound like a dry news report.
+- Write in the raw, natural everyday social voice (Nigerian/Gen-Z social tone or light Pidgin when it fits the moment, e.g. "her babe", "coz", "Which kind combo be this?", "Omo them don show...", "you'll be shocked...", "reply will shock you").
+- Length: 85 to 190 characters in natural sentence case (capitalise only the first word, names, and proper nouns — NEVER all caps).
+- Curiosity Gap / Cliffhanger: Tease the twist or reaction so people MUST watch to find out (e.g. ending with "...then", "you'll be shocked who she used", "Ngozi's reply will shock you"). Never spoil the final punchline in the headline.
+- Correct Person & Real Names: ALWAYS use the real names of who actually spoke and who they are talking to/about ("{clean_name}", co-hosts, or people mentioned). Never swap speakers, and never write "streamer".
+- Emojis (REQUIRED): Always end with 1-3 expressive emojis matching the vibe — especially laughter (😂, 😭), love/softness (❤️, 🥹, 🥺), or shock/heartbreak (💔, 😳, 😢).
+- Proven 50k+ view headline examples to learn the exact vibe from:
+  * "Mmeso explaining to a friend how hard it is to feel wanted and how hard it is to contact her babe coz her babes phone is always on dnd 💔😢"
+  * "Mmeso asks her babe what he means by he gets bored of someone and this give her babe a chance to express his love to Mmeso 🥺❤️"
+  * "Which kind combo be this ? 😂💔💔 Zeez and Clara 😂💔"
+  * "Zeez tells his babe no one has ever loved him like this with tears in his eyes 🥺"
+  * "Omo them don show Zeez pepper for this live , Zeez insults them and their man then..."
+  * "Which love Zeez and Clara d baddie dey do? Zeez showed he used Clara as his wallpaper then Clara showed her wallpaper too , you'll be shocked who she used 😂🥹💔"
+  * "Clara screaming at Ngozi for sending 250k to him then proceeds to ask \"How much have Enzo give you before\" Ngozi's reply will shock you 😳😳"
+
+CONTEXT SUMMARY RULES (SEPARATE FROM HEADLINE):
+- Write a clear, factual 1-2 sentence "context_summary" explaining what actually happened in this clip (who said what, the topic, and the outcome) so an editor scrolling through dozens of clips can immediately tell what the clip is about and search for it easily.
 
 CAPTION RULES (this is the text a TikTok viewer reads — it must SELL the clip):
 - Write 2 to 4 full sentences (roughly 180 to 420 characters). Never a single short line.
@@ -314,7 +322,8 @@ JSON SCHEMA:
   "highlights": [
     {{
       "hook_summary": "Catchy 4-7 word internal note",
-      "headline": "The truth about long distance ❤️",
+      "headline": "Ngozi asking {clean_name} why he never picks up when she calls then his excuse made the whole live lose it 😂💔",
+      "context_summary": "Ngozi confronts {clean_name} about ignoring her calls all week, and {clean_name} admits he keeps his phone on DND while gaming with friends.",
       "caption": "Ngozi just explained why so many people pull away right when things start getting real. What began as a joke about dating apps turned into a full lesson on self-worth that hit way too close to home. Wait for the part where the whole chat goes silent — who else needed to hear this today?",
       "spoken_by": "Ngozi",
       "start_second": 185.0,
@@ -624,7 +633,7 @@ Respond with valid JSON only."""
             # Fetch transcript
             trans_stmt = select(Transcript).where(Transcript.segment_id == segment_id)
             transcript = (await db.execute(trans_stmt)).scalar_one_or_none()
-            if not transcript or (not transcript.text and not settings.VISUAL_MOMENTS_ENABLED):
+            if not transcript or not transcript.text:
                 return []
 
             # Format timestamped utterances from Deepgram Nova-3 with exact second offsets
@@ -643,10 +652,55 @@ Respond with valid JSON only."""
                 if dialogue_lines:
                     scoring_text = "\n".join(dialogue_lines)
 
-            # Speaker attribution: talk-time heuristic to guess the host, and let
-            # the scoring LLM resolve names from the conversation in the same call.
+            # Resolve active co-host / battle participant display names for this segment window
+            cohost_names: List[str] = []
+            try:
+                sess_row = (
+                    await db.execute(select(StreamSession).where(StreamSession.id == segment.session_id))
+                ).scalar_one_or_none()
+                if sess_row:
+                    seg_start_dt = segment.start_time or (segment.created_at - timedelta(seconds=float(segment.duration_seconds or 300)))
+                    seg_end_dt = segment.end_time or segment.created_at
+                    battles = (
+                        await db.execute(
+                            select(LiveBattle).where(
+                                (LiveBattle.streamer_id == sess_row.streamer_id) &
+                                (LiveBattle.started_at <= seg_end_dt + timedelta(minutes=5))
+                            ).order_by(LiveBattle.started_at.desc()).limit(10)
+                        )
+                    ).scalars().all()
+                    streamer_rows = (await db.execute(select(Streamer.channel_id, Streamer.display_name))).all()
+                    handle_to_display = {
+                        (ch or "").strip().lower(): (dn or "").strip()
+                        for ch, dn in streamer_rows
+                        if ch and dn
+                    }
+                    seen_cohosts = set()
+                    for b in battles:
+                        if b.ended_at and b.ended_at < seg_start_dt - timedelta(minutes=5):
+                            continue
+                        for p in (b.participants_json or []):
+                            if not isinstance(p, dict) or p.get("own"):
+                                continue
+                            handles = p.get("handles") or ([p.get("handle")] if p.get("handle") else [])
+                            nicks = p.get("nicknames") or []
+                            for idx_h, hdl in enumerate(handles):
+                                h_clean = str(hdl or "").strip()
+                                if not h_clean:
+                                    continue
+                                mapped = handle_to_display.get(h_clean.lower())
+                                nick = str(nicks[idx_h]).strip() if idx_h < len(nicks) and nicks[idx_h] else ""
+                                chosen = mapped or nick or h_clean
+                                if chosen and chosen.lower() != streamer_name.lower() and chosen.lower() not in seen_cohosts:
+                                    seen_cohosts.add(chosen.lower())
+                                    cohost_names.append(chosen)
+            except Exception as cohost_err:
+                logger.debug(f"Could not resolve co-host names for segment {segment.id}: {cohost_err}")
+
+            # Speaker attribution: talk-time heuristic to guess the host, plus known
+            # co-host names from live battle/room metadata so the LLM uses real names.
             speaker_stats = speaker_talk_stats(raw_utterances)
-            speaker_directive = build_speaker_directive(raw_utterances, streamer_name)
+            speaker_directive = build_speaker_directive(raw_utterances, streamer_name, cohost_names=cohost_names)
             # Global learned headline style (few-shot examples + distilled guide)
             # plus the operator's recent rejection reasons so weak moments stop
             # being resurfaced.
@@ -658,50 +712,16 @@ Respond with valid JSON only."""
             recent_clips = (await db.execute(select(Clip.title).order_by(Clip.id.desc()).limit(15))).scalars().all()
             all_recent = list(set([h for h in (recent_cands + recent_clips) if h]))
 
-            has_speech = bool((transcript.text or "").strip())
-            raw_highlights: List[HighlightCandidateScoring] = []
-            if has_speech:
-                raw_highlights = await self.score_transcript(
-                    scoring_text,
-                    segment.duration_seconds,
-                    recent_headlines=all_recent,
-                    streamer_name=streamer_name,
-                    content_focus=content_focus,
-                    speaker_directive=speaker_directive,
-                    speaker_count=len(speaker_stats),
-                    learning_block=learning_block,
-                )
-
-            # Detect non-speech visual moments (e.g. dancing, welcoming skits)
-            if settings.VISUAL_MOMENTS_ENABLED and segment.file_path and Path(segment.file_path).exists():
-                try:
-                    from workers.visual_moment_detector import visual_moment_detector
-                    router_enabled_cfg = True
-                    router_model_cfg = self.router_model_id
-                    cfg_rows = (await db.execute(select(SystemConfig))).scalars().all()
-                    for c in cfg_rows:
-                        if c.key == "router_enabled":
-                            router_enabled_cfg = (c.value.lower() == "true")
-                        elif c.key == "router_model_id" and c.value.strip():
-                            router_model_cfg = c.value.strip()
-
-                    visual_highlights = await visual_moment_detector.detect_visual_highlights(
-                        video_path=segment.file_path,
-                        utterances=raw_utterances,
-                        segment_duration=float(segment.duration_seconds),
-                        streamer_name=streamer_name,
-                        recent_headlines=all_recent,
-                        router_enabled=router_enabled_cfg,
-                        router_model=router_model_cfg,
-                    )
-                    if visual_highlights:
-                        logger.info(
-                            f"Segment {segment.id} found {len(visual_highlights)} visual/dance highlight(s)."
-                        )
-                        raw_highlights.extend(visual_highlights)
-                except Exception as vis_err:
-                    logger.warning(f"Visual moment scan skipped for segment {segment.id}: {vis_err}")
-
+            raw_highlights = await self.score_transcript(
+                scoring_text,
+                segment.duration_seconds,
+                recent_headlines=all_recent,
+                streamer_name=streamer_name,
+                content_focus=content_focus,
+                speaker_directive=speaker_directive,
+                speaker_count=len(speaker_stats),
+                learning_block=learning_block,
+            )
             deduped = self.deduplicate_candidates(raw_highlights)
 
             # Persist the resolved speaker map so attribution stays reusable.
@@ -743,19 +763,14 @@ Respond with valid JSON only."""
 
             db_candidates = []
             for h in viral_highlights:
-                is_visual = isinstance(h.safety_flags, list) and "visual_moment" in h.safety_flags
-                if is_visual:
-                    precise_start = round(max(0.0, float(h.start_second)), 1)
-                    precise_end = round(min(float(segment.duration_seconds), float(h.end_second)), 1)
-                else:
-                    # Ground-truth alignment: anchor timestamps to actual Deepgram utterance and expand to viral 35-50s window
-                    precise_start, precise_end = find_utterance_bounds(
-                        utterances=raw_utterances,
-                        evidence_quote=h.evidence_quote,
-                        fallback_start=float(h.start_second),
-                        fallback_end=float(h.end_second),
-                        segment_duration=float(segment.duration_seconds)
-                    )
+                # Ground-truth alignment: anchor timestamps to actual Deepgram utterance and expand to viral 35-50s window
+                precise_start, precise_end = find_utterance_bounds(
+                    utterances=raw_utterances,
+                    evidence_quote=h.evidence_quote,
+                    fallback_start=float(h.start_second),
+                    fallback_end=float(h.end_second),
+                    segment_duration=float(segment.duration_seconds)
+                )
 
                 precise_duration = round(precise_end - precise_start, 1)
 
@@ -775,6 +790,11 @@ Respond with valid JSON only."""
                 why_hl = re.sub(r'\bStreamer\b', clean_name, why_hl)
                 why_hl = re.sub(r'\bstreamer\b', clean_name, why_hl)
 
+                ctx_sum = (h.context_summary or why_hl or "").strip()
+                ctx_sum = re.sub(r'\bSTREAMER\b', clean_name, ctx_sum, flags=re.IGNORECASE)
+                ctx_sum = re.sub(r'\bStreamer\b', clean_name, ctx_sum)
+                ctx_sum = re.sub(r'\bstreamer\b', clean_name, ctx_sum)
+
                 # Dedupe key based on segment and time window
                 time_key = f"{segment.id}_{int(precise_start)}_{int(precise_end)}"
                 dedupe_hash = hashlib.sha256(time_key.encode()).hexdigest()[:16]
@@ -793,12 +813,13 @@ Respond with valid JSON only."""
                     safety_flags={
                         "flags": h.safety_flags if isinstance(h.safety_flags, list) else [],
                         "headline": hl,
+                        "context_summary": ctx_sum,
                         "caption": cap,
                         "spoken_by": (h.spoken_by or "").strip() or None,
                         "automatic_fallback": automatic_fallback,
                     },
-                    visual_score=h.visual_score,
-                    visual_description=h.visual_description,
+                    visual_score=h.visual_score if self.vision_enabled else None,
+                    visual_description=h.visual_description if self.vision_enabled else None,
                     status=(
                         CandidateStatus.SHORTLISTED.value
                         if automatic_fallback

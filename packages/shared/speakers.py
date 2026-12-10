@@ -71,21 +71,32 @@ def dominant_speaker_id(utterances: Optional[List[Dict[str, Any]]]) -> Optional[
 def build_speaker_directive(
     utterances: Optional[List[Dict[str, Any]]],
     host_name: str = "Host",
+    cohost_names: Optional[List[str]] = None,
 ) -> str:
     """
     A compact, token-cheap attribution directive for the scoring prompt: one line
-    per speaker with their talk share and a tentative identity to verify.
+    per speaker with their talk share, plus any known co-host display names from
+    the live room / battle metadata so the LLM uses real names instead of "a guest".
     """
     stats = speaker_talk_stats(utterances)
     if not stats:
         return ""
 
     host = (host_name or "Host").strip() or "Host"
+    clean_cohosts = [c.strip() for c in (cohost_names or []) if c and c.strip() and c.strip().lower() != host.lower()]
     lines: List[str] = []
+    if clean_cohosts:
+        lines.append(
+            f'- Known co-host(s) / battle guest(s) on this live: {", ".join(clean_cohosts)}. '
+            f'Use these real names (not "a guest") when attributing their lines!'
+        )
+
     for idx, s in enumerate(stats):
         pct = int(round(s["share"] * 100))
         if idx == 0:
             guess = f'most likely "{host}" (the main host — largest talk share)'
+        elif clean_cohosts:
+            guess = f'likely one of the co-hosts ({", ".join(clean_cohosts)}) — verify from who is speaking/addressed, never swap with "{host}"'
         else:
             guess = "a co-host / guest (name unknown — infer it if they are addressed by name)"
         lines.append(f"- Speaker {s['speaker_id']}: ~{pct}% of talking time -> {guess}")

@@ -1087,6 +1087,7 @@ class FFmpegRenderWorker:
                 candidate_id=candidate.id,
                 streamer_id=session.streamer_id,
                 title=headline,
+                context_summary=(meta.get("context_summary") or candidate.why_highlight or None),
                 description=caption,
                 tags=None,
                 portrait_video_path=clip_path,

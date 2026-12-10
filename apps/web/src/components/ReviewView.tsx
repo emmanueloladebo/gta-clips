@@ -691,6 +691,15 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                       <div className="h-px flex-1 bg-line" />
                     </div>
 
+                    {activeClip.context_summary && (
+                      <div className="rounded-xl border border-line bg-panel2/80 p-3 space-y-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-faint">
+                          What happens in this clip (Context)
+                        </span>
+                        <p className="text-xs leading-relaxed text-dim">{activeClip.context_summary}</p>
+                      </div>
+                    )}
+
                     <div>
                       <div className="flex items-center justify-between">
                         <label className={labelCls}>

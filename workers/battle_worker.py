@@ -447,6 +447,25 @@ class BattleWatcher:
         ids = [uid for uid, team in (members or {}).items() if team == key]
         return ids or [key]
 
+    @staticmethod
+    def _nicknames_for_members(member_ids, anchors: Dict[str, Dict[str, str]],
+                               fallback_key: str = "") -> list:
+        """TikTok display names (`nick_name`) for a side from its member user ids."""
+        names: list = []
+        for uid in member_ids or []:
+            meta = (anchors or {}).get(str(uid))
+            if not meta:
+                continue
+            nick = (meta.get("nick_name") or "").strip()
+            if nick and nick not in names:
+                names.append(nick)
+        if not names and fallback_key:
+            meta = (anchors or {}).get(str(fallback_key))
+            nick = (meta.get("nick_name") or "").strip() if meta else ""
+            if nick:
+                names.append(nick)
+        return names
+
     def _build_participants(self, own_key: str, keys, anchors: Dict[str, Dict[str, str]],
                             members: Optional[Dict[str, str]] = None) -> list:
         """
@@ -462,6 +481,7 @@ class BattleWatcher:
             key = str(key)
             member_ids = self._member_ids(key, members)
             handles = self._handles_for_members(member_ids, anchors, key)
+            nicknames = self._nicknames_for_members(member_ids, anchors, key)
             own = key == str(own_key)
             if own and not handles and self.handle:
                 handles = [self.handle]
@@ -470,6 +490,7 @@ class BattleWatcher:
                 "key": key,
                 "handle": handles[0] if handles else "",
                 "handles": handles,
+                "nicknames": nicknames,
                 "members": member_ids,
                 "own": own,
             })
