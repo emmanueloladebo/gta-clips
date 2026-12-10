@@ -236,7 +236,8 @@ async def test_render_candidate_to_clip_and_24h_ttl(db_session: AsyncSession, tm
     # The dummy segment is not a real decodable video, so stub the ffmpeg encode
     # step; this test verifies clip bookkeeping (record fields + 24h TTL), not
     # the actual encoder output.
-    def fake_run_ffmpeg(input_file, start_sec, duration_sec, output_file, filter_str, badge_file, timeout=300):
+    def fake_run_ffmpeg(input_file, start_sec, duration_sec, output_file, filter_str, badge_file, bar_frames=None, timeout=300):
+        assert bar_frames is None  # no battle on this Twitch segment
         with open(output_file, "wb") as fh:
             fh.write(b"\x00" * 60000)
         return True

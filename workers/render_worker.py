@@ -29,6 +29,7 @@ import array
 import zlib
 import logging
 import subprocess
+import threading
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Optional
@@ -38,6 +39,7 @@ from packages.shared.config import settings
 from packages.shared.database import AsyncSessionLocal
 from packages.shared.models import Candidate, Segment, StreamSession, Streamer, Clip, UsageRecord
 from packages.shared.enums import CandidateStatus, ApprovalStatus, MetricType, ClipLayout
+from packages.shared.battle_bar import FrameSource, load_battle_timeline, load_battle_timeline_by_id
 from workers.facecam_detector import facecam_detector
 
 logger = logging.getLogger("render_worker")
@@ -71,7 +73,12 @@ PREVIEW_H = 960
 PREVIEW_SECONDS = 4.0
 # Bump whenever the headline badge or layout geometry changes so stale cached
 # previews on scratch disk are automatically bypassed.
-PREVIEW_STYLE_VERSION = "v13"
+PREVIEW_STYLE_VERSION = "v14"
+
+# Live battle bar: drawn at the top edge of the video panel (the headline plate
+# ends exactly at HEADLINE_BAND_H). Sampled at 10 fps — scores change a few times
+# a second at most, and FFmpeg holds each frame in between.
+BATTLE_OVERLAY_FPS = 10
 
 # Lightweight playback proxy: the in-app player streams this instead of the
 # full 1080x1920 master, cutting mobile data per view by roughly 6-8x. The
@@ -135,6 +142,96 @@ class FFmpegRenderWorker:
             f"color={HEADLINE_PLATE_COLOR}@{HEADLINE_PLATE_ALPHA}:t=fill[plated];"
             f"[plated][{badge_label}]overlay=x=0:y={badge_y}[final_v]"
         )
+
+    def _bar_geometry(self, layout_key: str) -> tuple:
+        """
+        Where the battle bar sits for this layout: (x, y, width).
+
+        The bar belongs at the top edge of the picture, directly under the
+        headline plate. Full-bleed layouts use the whole canvas; inset card
+        layouts keep the bar inside the card so it never floats in the margin.
+        """
+        if layout_key == ClipLayout.SQUARE.value:
+            card = int(OUTPUT_W * 0.82)
+            return (OUTPUT_W - card) // 2, (OUTPUT_H - card) // 2, card
+        if layout_key == ClipLayout.LETTERBOX_BLUR.value:
+            box_w = int(OUTPUT_W * 0.86)
+            return (OUTPUT_W - box_w) // 2, HEADLINE_BAND_H, box_w
+        return 0, HEADLINE_BAND_H, OUTPUT_W
+
+    def _bar_tail(self, filter_str: str, bar_label: str, geometry: tuple) -> str:
+        """Append the score-bar overlay to a graph that ends in `[final_v]`."""
+        x, y, _w = geometry
+        return (
+            filter_str
+            + f";[final_v][{bar_label}]overlay=x={x}:y={y}:format=auto,"
+            + "format=yuv420p[final_bar]"
+        )
+
+    def _battle_frames(self, battle, clip_start_epoch: float, duration: float, layout_key: str) -> Optional[FrameSource]:
+        """Frame source for an overlapping battle, or None when there is none."""
+        if battle is None or clip_start_epoch is None or not settings.BATTLE_BAR_ENABLED:
+            return None
+        try:
+            _x, _y, bar_w = self._bar_geometry(layout_key)
+            frames = FrameSource(battle, float(clip_start_epoch), BATTLE_OVERLAY_FPS, bar_w)
+            frames.duration = max(0.1, float(duration))
+            return frames
+        except Exception as exc:
+            # A bad frame source must never cost us the clip.
+            logger.warning("Battle bar could not be prepared (%s); rendering without it", exc)
+            return None
+
+    def _run_ffmpeg_process(self, cmd: list, bar_frames: Optional[FrameSource], timeout: int) -> bool:
+        """
+        Run FFmpeg, optionally streaming the animated bar into its raw-video
+        input. Nothing is written to disk for the overlay.
+        """
+        if bar_frames is None:
+            try:
+                res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+                return res.returncode == 0
+            except Exception:
+                return False
+
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+        except Exception:
+            return False
+
+        def _pump():
+            try:
+                for frame in bar_frames.frames(bar_frames.duration):
+                    proc.stdin.write(frame)
+            except Exception:
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except Exception:
+                    pass
+
+        writer = threading.Thread(target=_pump, daemon=True)
+        writer.start()
+        try:
+            # Read stderr to EOF so a chatty FFmpeg can never block on a full pipe.
+            proc.stderr.read()
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            return False
+        except Exception:
+            return False
+        return proc.returncode == 0
+
 
     def _square_filter(self, badge_y: int, vlabel: str = "0:v", badge_label: str = "1:v") -> str:
         """
@@ -321,6 +418,7 @@ class FFmpegRenderWorker:
         output_file: str,
         filter_str: str,
         badge_file: Path,
+        bar_frames: Optional[FrameSource] = None,
         timeout: int = 300,
     ) -> bool:
         """Execute an FFmpeg render to a 1080x1920 H.264/AAC MP4 with normalized audio.
@@ -329,6 +427,9 @@ class FFmpegRenderWorker:
         exact clip length, and hard-capped there, so a segment whose audio ends a
         little early can never leave the clip with a silent tail or drift the
         speech ahead of the picture.
+
+        When `bar_frames` is given, the animated battle bar is fed in as a raw
+        RGBA stream on stdin and composited in the same encode — no second pass.
         """
         duration = max(0.05, float(duration_sec))
         cmd = [
@@ -338,8 +439,17 @@ class FFmpegRenderWorker:
             "-t", str(duration),
             "-i", input_file,
             "-i", str(badge_file),
+        ]
+        if bar_frames is not None:
+            cmd += [
+                "-f", "rawvideo", "-pix_fmt", "rgba",
+                "-s", f"{bar_frames.width}x{bar_frames.height}",
+                "-r", str(bar_frames.fps),
+                "-i", "pipe:0",
+            ]
+        cmd += [
             "-filter_complex", filter_str,
-            "-map", "[final_v]",
+            "-map", "[final_bar]" if bar_frames is not None else "[final_v]",
             "-map", "0:a?",
             "-af", (
                 "aresample=async=1:first_pts=0,"
@@ -367,8 +477,8 @@ class FFmpegRenderWorker:
             output_file
         ]
         try:
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
-            return res.returncode == 0 and Path(output_file).exists() and Path(output_file).stat().st_size > 50000
+            ok = self._run_ffmpeg_process(cmd, bar_frames, timeout)
+            return ok and Path(output_file).exists() and Path(output_file).stat().st_size > 50000
         except Exception:
             return False
 
@@ -446,6 +556,44 @@ class FFmpegRenderWorker:
 
         return parts, remaining <= 0.5
 
+    async def _battle_for_render(self, db, streamer_id: int, segment: Optional[Segment], parts: list) -> tuple:
+        """
+        Battle timeline covering this clip's own wall-clock window.
+
+        The clip starts at a known point inside a capture segment, so the real
+        time can be derived exactly. Returns (timeline, clip_start_epoch) or
+        (None, None) when the clip has no recorded battle behind it.
+        """
+        if not settings.BATTLE_BAR_ENABLED or segment is None or not parts:
+            return None, None
+        seg_start = segment.start_time
+        if seg_start is None:
+            return None, None
+        if seg_start.tzinfo is None:
+            seg_start = seg_start.replace(tzinfo=timezone.utc)
+
+        abs_start = seg_start + timedelta(seconds=float(parts[0][1]))
+        total = sum(float(pd) for _fp, _ps, pd in parts)
+        abs_end = abs_start + timedelta(seconds=max(0.1, total))
+        try:
+            timeline = await load_battle_timeline(db, streamer_id, abs_start, abs_end)
+        except Exception as exc:
+            logger.warning("Battle lookup failed for streamer %s: %s", streamer_id, exc)
+            return None, None
+        if timeline is None:
+            return None, None
+        return timeline, abs_start.timestamp()
+
+    async def _battle_from_clip(self, db, clip) -> Optional["BattleTimeline"]:
+        """Recorded battle already attached to a rendered clip."""
+        if not settings.BATTLE_BAR_ENABLED or not clip.battle_id:
+            return None
+        try:
+            return await load_battle_timeline_by_id(db, int(clip.battle_id))
+        except Exception as exc:
+            logger.warning("Battle %s could not be reloaded: %s", clip.battle_id, exc)
+            return None
+
     def _concat_videos(self, part_files: list, output_file: str) -> bool:
         """Concatenate identically-encoded clip parts into a single MP4."""
         if not part_files:
@@ -485,6 +633,7 @@ class FFmpegRenderWorker:
         parts: list,
         total_duration: float,
         badge_y: int,
+        bar_geometry: Optional[tuple] = None,
     ) -> str:
         """One filter graph for a clip that spans several capture segments.
 
@@ -515,6 +664,8 @@ class FFmpegRenderWorker:
             vlabel="cv",
             badge_label=f"{n}:v",
         )
+        if bar_geometry is not None:
+            layout_chain = self._bar_tail(layout_chain, f"{n + 1}:v", bar_geometry)
         audio_chain = (
             "[ca]aresample=async=1:first_pts=0,"
             "loudnorm=I=-14:TP=-1.5:LRA=11,"
@@ -529,6 +680,7 @@ class FFmpegRenderWorker:
         filter_str: str,
         badge_file: Path,
         total_duration: float,
+        bar_frames: Optional[FrameSource] = None,
         timeout: int = 600,
     ) -> bool:
         """Encode several contiguous source parts as one continuous clip."""
@@ -537,9 +689,16 @@ class FFmpegRenderWorker:
         for fp, ps, pd in parts:
             cmd += ["-ss", str(ps), "-t", str(pd), "-i", fp]
         cmd += ["-i", str(badge_file)]
+        if bar_frames is not None:
+            cmd += [
+                "-f", "rawvideo", "-pix_fmt", "rgba",
+                "-s", f"{bar_frames.width}x{bar_frames.height}",
+                "-r", str(bar_frames.fps),
+                "-i", "pipe:0",
+            ]
         cmd += [
             "-filter_complex", filter_str,
-            "-map", "[final_v]",
+            "-map", "[final_bar]" if bar_frames is not None else "[final_v]",
             "-map", "[final_a]",
             "-c:v", "libx264",
             "-preset", "veryfast",
@@ -555,8 +714,8 @@ class FFmpegRenderWorker:
             output_file,
         ]
         try:
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
-            return res.returncode == 0 and Path(output_file).exists() and Path(output_file).stat().st_size > 50000
+            ok = self._run_ffmpeg_process(cmd, bar_frames, timeout)
+            return ok and Path(output_file).exists() and Path(output_file).stat().st_size > 50000
         except Exception:
             return False
 
@@ -567,6 +726,8 @@ class FFmpegRenderWorker:
         headline_text: str,
         layout: str,
         tag: str,
+        battle=None,
+        clip_start_epoch: Optional[float] = None,
     ) -> bool:
         """
         Render one or more contiguous parts with the same layout/headline.
@@ -579,16 +740,17 @@ class FFmpegRenderWorker:
         """
         if not parts:
             return False
+        total_duration = sum(float(pd) for _fp, _ps, pd in parts)
         if len(parts) == 1:
             fp, ps, pd = parts[0]
             return self.render_clip(
                 input_file=fp, start_sec=ps, duration_sec=pd,
                 output_file=output_file, headline_text=headline_text, layout=layout,
+                battle=battle, clip_start_epoch=clip_start_epoch,
             )
 
         from packages.shared.badge_generator import generate_headline_badge_png
 
-        total_duration = sum(float(pd) for _fp, _ps, pd in parts)
         temp_dir = self.output_dir / "tmp_badges"
         temp_dir.mkdir(parents=True, exist_ok=True)
         badge_file = temp_dir / f"span_{tag}_{os.getpid()}_{int(datetime.now(timezone.utc).timestamp()*1000)}.png"
@@ -600,15 +762,27 @@ class FFmpegRenderWorker:
             font_size=46,
         )
         badge_y = self._headline_badge_y(badge_h)
+        layout_key = (layout or "").lower()
+        bar_frames = self._battle_frames(battle, clip_start_epoch, total_duration, layout_key)
+        bar_geometry = self._bar_geometry(layout_key) if bar_frames is not None else None
 
         try:
-            layout_key = (layout or "").lower()
-            filter_str = self._build_multi_part_filter(layout_key, parts, total_duration, badge_y)
-            if self._run_ffmpeg_parts(parts, output_file, filter_str, badge_file, total_duration):
+            filter_str = self._build_multi_part_filter(
+                layout_key, parts, total_duration, badge_y, bar_geometry=bar_geometry
+            )
+            if self._run_ffmpeg_parts(parts, output_file, filter_str, badge_file, total_duration, bar_frames):
                 return True
 
             logger.warning("Single-timeline multi-part render failed for %s; using per-part fallback", tag)
-            return self._render_parts_legacy(parts, output_file, headline_text, layout, tag)
+            if self._render_parts_legacy(
+                parts, output_file, headline_text, layout, tag,
+                battle=battle, clip_start_epoch=clip_start_epoch,
+            ):
+                return True
+            if bar_frames is not None:
+                logger.warning("Battle bar broke the multi-part render for %s; rendering without it", tag)
+                return self._render_parts_legacy(parts, output_file, headline_text, layout, tag)
+            return False
         finally:
             if badge_file.exists():
                 try:
@@ -623,18 +797,25 @@ class FFmpegRenderWorker:
         headline_text: str,
         layout: str,
         tag: str,
+        battle=None,
+        clip_start_epoch: Optional[float] = None,
     ) -> bool:
         """Older path: encode parts separately, then stitch. Fallback only."""
         part_files: list = []
+        offset = 0.0
         try:
             for i, (fp, ps, pd) in enumerate(parts):
                 part_out = str(self.output_dir / f"span_{tag}_part{i}.mp4")
                 if not self.render_clip(
                     input_file=fp, start_sec=ps, duration_sec=pd,
                     output_file=part_out, headline_text=headline_text, layout=layout,
+                    battle=battle,
+                    clip_start_epoch=(clip_start_epoch + offset
+                                      if battle is not None and clip_start_epoch is not None else None),
                 ):
                     return False
                 part_files.append(part_out)
+                offset += float(pd)
             return self._concat_videos(part_files, output_file)
         finally:
             for p in part_files:
@@ -652,6 +833,8 @@ class FFmpegRenderWorker:
         output_file: str,
         headline_text: str,
         layout: str = ClipLayout.SQUARE.value,
+        battle=None,
+        clip_start_epoch: Optional[float] = None,
     ) -> bool:
         """Render a clip using the requested layout (square or follow-speaker)."""
         from packages.shared.badge_generator import generate_headline_badge_png
@@ -669,12 +852,15 @@ class FFmpegRenderWorker:
             font_size=46
         )
         badge_y = self._headline_badge_y(badge_h)
+        layout_key = (layout or "").lower()
+        bar_frames = self._battle_frames(battle, clip_start_epoch, duration_sec, layout_key)
 
         try:
-            layout_key = (layout or "").lower()
             filter_str = self._build_filter_for_layout(
                 layout_key, input_file, start_sec, duration_sec, badge_y
             )
+            if bar_frames is not None:
+                filter_str = self._bar_tail(filter_str, "2:v", self._bar_geometry(layout_key))
             return self._run_ffmpeg(
                 input_file=input_file,
                 start_sec=start_sec,
@@ -682,6 +868,7 @@ class FFmpegRenderWorker:
                 output_file=output_file,
                 filter_str=filter_str,
                 badge_file=badge_file,
+                bar_frames=bar_frames,
             )
         finally:
             if badge_file.exists():
@@ -856,6 +1043,7 @@ class FFmpegRenderWorker:
                 parts = [(segment.file_path, start_sec, duration_sec)]
             # Never let a clip end in silence where the capture dropped audio.
             parts = self._guard_silent_tail(parts)
+            battle, battle_start = await self._battle_for_render(db, session.streamer_id, segment, parts)
 
             meta = candidate.safety_flags if isinstance(candidate.safety_flags, dict) else {}
             headline = (meta.get("headline") or candidate.hook_summary or "").strip()
@@ -872,6 +1060,8 @@ class FFmpegRenderWorker:
                 headline_text=headline,
                 layout=layout,
                 tag=f"cand{candidate.id}_{int(datetime.now(timezone.utc).timestamp())}",
+                battle=battle,
+                clip_start_epoch=battle_start,
             )
 
             if not rendered or not Path(clip_path).exists() or Path(clip_path).stat().st_size < 50000:
@@ -906,6 +1096,8 @@ class FFmpegRenderWorker:
                 resolution="1080x1920",
                 aspect_ratio="9:16",
                 clip_layout=layout,
+                battle_id=(battle.battle_id if battle is not None else None),
+                clip_start_epoch=battle_start,
                 score=candidate.score,
                 excitement_score=candidate.excitement_score,
                 clarity_score=candidate.clarity_score,
@@ -1001,12 +1193,18 @@ class FFmpegRenderWorker:
                 if not parts:
                     parts = [(segment.file_path, start_sec, duration_sec)]
                 parts = self._guard_silent_tail(parts)
+                battle, battle_start = await self._battle_for_render(db, clip.streamer_id, segment, parts)
+                if battle is None:
+                    battle = await self._battle_from_clip(db, clip)
+                    battle_start = clip.clip_start_epoch if battle is not None else None
                 rendered = self._render_parts_to_file(
                     parts=parts,
                     output_file=new_clip_path,
                     headline_text=new_headline,
                     layout=layout,
                     tag=f"re{cand_id_tag}_{ts}",
+                    battle=battle,
+                    clip_start_epoch=battle_start,
                 )
                 probed = self._probe_duration(new_clip_path)
                 if probed > 0.0:
@@ -1019,6 +1217,9 @@ class FFmpegRenderWorker:
                 frame_src = clip.portrait_video_path
                 if self._strip_headline_band(clip.portrait_video_path, clean_src):
                     frame_src = clean_src
+                # The bar was cropped off with the band; redraw it from the same
+                # battle so the re-framed clip still shows the score.
+                battle = await self._battle_from_clip(db, clip)
                 rendered = self.render_clip(
                     input_file=frame_src,
                     start_sec=0.0,
@@ -1026,6 +1227,8 @@ class FFmpegRenderWorker:
                     output_file=new_clip_path,
                     headline_text=new_headline,
                     layout=layout,
+                    battle=battle,
+                    clip_start_epoch=clip.clip_start_epoch,
                 )
                 if clean_src != frame_src or Path(clean_src).exists():
                     try:

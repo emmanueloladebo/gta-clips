@@ -224,6 +224,7 @@ async def _fetch_tiktok_room(username: str, live_url: str) -> Optional[Dict[str,
         "status": user.get("status", room.get("status")),
         "viewers": viewers,
         "room_id": user.get("roomId") or room.get("streamId"),
+        "user_id": user.get("id"),
         "title": room.get("title") or "",
     }
 

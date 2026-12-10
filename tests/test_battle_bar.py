@@ -1,0 +1,230 @@
+"""
+Live battle score bar: recorded scores, interpolation, and render wiring.
+"""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from packages.shared.battle_bar import (
+    BAR_HEIGHT,
+    SHARE_MAX,
+    SHARE_MIN,
+    BattleTimeline,
+    FrameSource,
+    load_battle_timeline,
+    load_battle_timeline_by_id,
+    render_frame,
+)
+from packages.shared.models import BattleScore, LiveBattle, Segment, StreamSession, Streamer
+from packages.shared.enums import PlatformType, SessionStatus, SegmentStatus
+from workers.render_worker import HEADLINE_BAND_H, OUTPUT_H, OUTPUT_W, FFmpegRenderWorker
+
+
+def _timeline(**over):
+    data = dict(
+        battle_id=1,
+        anchor_handle="heemwtw",
+        opponent_handle="mmeso07",
+        started_at=1000.0,
+        ended_at=1301.0,
+        duration_seconds=301,
+        start_time_known=True,
+        snapshots=[(1000.0, 100, 300), (1010.0, 500, 100)],
+    )
+    data.update(over)
+    return BattleTimeline(**data)
+
+
+def test_scores_interpolate_between_recorded_snapshots():
+    tl = _timeline()
+    # Halfway between the two real snapshots.
+    assert tl.scores_at(1005.0) == (300, 200)
+    # Held flat outside the recorded range instead of inventing movement.
+    assert tl.scores_at(999.0) == (100, 300)
+    assert tl.scores_at(1200.0) == (500, 100)
+
+
+def test_share_is_clamped_so_the_trailing_side_never_collapses():
+    frame = render_frame(_timeline(), 1000.0)
+    assert frame.size == (1080, BAR_HEIGHT + 8 + 44)
+    frame = render_frame(_timeline(snapshots=[(1000.0, 5000, 1)]), 1000.0)
+    # One white split line, never a sliver: the losing side keeps 32%.
+    row = [frame.getpixel((x, 30)) for x in range(1080)]
+    pink_end = max(i for i, px in enumerate(row) if px[0] > 200 and px[1] < 90)
+    assert pink_end / 1080 <= SHARE_MAX + 0.01
+    assert pink_end / 1080 >= SHARE_MIN - 0.01
+
+
+def test_frame_is_fully_transparent_outside_the_battle_window():
+    tl = _timeline()
+    for t in (900.0, 1400.0):
+        frame = render_frame(tl, t)
+        assert frame.getbbox() is None
+
+
+def test_countdown_uses_the_real_battle_duration():
+    tl = _timeline()
+    assert tl.seconds_remaining(1000.0) == 301
+    assert tl.seconds_remaining(1271.0) == 30
+    # An unknown start means no honest timer to show.
+    assert _timeline(start_time_known=False).seconds_remaining(1000.0) is None
+
+
+def test_frame_source_reuses_identical_states():
+    # Scores hold steady for the whole second, so the only thing that can change
+    # is the countdown; the renderer must not redraw per frame.
+    tl = _timeline(snapshots=[(1000.0, 500, 100), (1100.0, 500, 100)])
+    src = FrameSource(tl, 1000.0, 10, 1080)
+    assert src.height == BAR_HEIGHT + 8 + 44
+    frames = list(src.frames(1.0))
+    assert len(frames) == 10
+    assert len(frames[0]) == 1080 * src.height * 4
+    assert len(src._cache) <= 2
+    assert len({id(f) for f in frames}) == len(src._cache)
+
+
+def test_bar_geometry_follows_each_layout():
+    worker = FFmpegRenderWorker()
+    assert worker._bar_geometry("fullscreen_fill") == (0, HEADLINE_BAND_H, OUTPUT_W)
+    assert worker._bar_geometry("follow_speaker") == (0, HEADLINE_BAND_H, OUTPUT_W)
+    square = worker._bar_geometry("square")
+    card = int(OUTPUT_W * 0.82)
+    assert square == ((OUTPUT_W - card) // 2, (OUTPUT_H - card) // 2, card)
+    letterbox = worker._bar_geometry("letterbox_blur")
+    box_w = int(OUTPUT_W * 0.86)
+    assert letterbox == ((OUTPUT_W - box_w) // 2, HEADLINE_BAND_H, box_w)
+
+
+def test_bar_is_skipped_without_a_battle():
+    worker = FFmpegRenderWorker()
+    assert worker._battle_frames(None, 1000.0, 30.0, "fullscreen_fill") is None
+    assert worker._battle_frames(_timeline(), None, 30.0, "fullscreen_fill") is None
+    src = worker._battle_frames(_timeline(), 1000.0, 30.0, "fullscreen_fill")
+    assert src is not None and src.fps == 10
+
+
+async def _seed_battle(db: AsyncSession, start: datetime, snapshots=None) -> tuple:
+    streamer = Streamer(
+        platform=PlatformType.TIKTOK.value,
+        channel_id="heemwtw",
+        channel_url="https://www.tiktok.com/@heemwtw/live",
+        display_name="Heem",
+    )
+    db.add(streamer)
+    await db.flush()
+
+    session = StreamSession(streamer_id=streamer.id, status=SessionStatus.ACTIVE.value)
+    db.add(session)
+    await db.flush()
+
+    battle = LiveBattle(
+        streamer_id=streamer.id,
+        session_id=session.id,
+        remote_battle_id="7717446347766450952",
+        anchor_user_id="7003390974584226821",
+        anchor_handle="heemwtw",
+        opponent_user_id="6953237915414856709",
+        opponent_handle="mmeso07",
+        started_at=start,
+        ended_at=start + timedelta(seconds=301),
+        duration_seconds=301,
+        start_time_known=True,
+    )
+    db.add(battle)
+    await db.flush()
+
+    for offset, a, b in (snapshots or ((0, 402, 900), (5, 1200, 700), (40, 2110, 640), (60, 3194, 400))):
+        db.add(BattleScore(
+            battle_id=battle.id,
+            captured_at=start + timedelta(seconds=offset),
+            anchor_score=a,
+            opponent_score=b,
+        ))
+    await db.commit()
+    return streamer, session, battle
+
+
+@pytest.mark.asyncio
+async def test_render_worker_maps_a_clip_to_its_battle_window(db_session: AsyncSession, tmp_path):
+    start = datetime(2026, 12, 9, 20, 0, 0, tzinfo=timezone.utc)
+    streamer, session, battle = await _seed_battle(db_session, start)
+
+    seg_file = tmp_path / "seg_0.mp4"
+    seg_file.write_bytes(b"\x00" * 1000)
+    segment = Segment(
+        session_id=session.id,
+        sequence_num=0,
+        file_path=str(seg_file),
+        start_time=start,
+        end_time=start + timedelta(seconds=300),
+        duration_seconds=300.0,
+        status=SegmentStatus.RECORDED.value,
+    )
+    db_session.add(segment)
+    await db_session.commit()
+
+    worker = FFmpegRenderWorker()
+    # Clip starts 40s into the segment, which is 40s into the battle.
+    timeline, clip_start = await worker._battle_for_render(
+        db_session, streamer.id, segment, [(str(seg_file), 40.0, 30.0)]
+    )
+    assert timeline is not None
+    assert timeline.battle_id == battle.id
+    assert clip_start == pytest.approx(start.timestamp() + 40.0)
+    # Snapshot exactly at the clip start, so the very first frame is real.
+    assert timeline.scores_at(clip_start) == (2110, 640)
+
+
+@pytest.mark.asyncio
+async def test_clip_outside_the_battle_gets_no_bar(db_session: AsyncSession, tmp_path):
+    start = datetime(2026, 12, 9, 20, 0, 0, tzinfo=timezone.utc)
+    streamer, session, _battle = await _seed_battle(db_session, start)
+
+    seg_file = tmp_path / "seg_1.mp4"
+    seg_file.write_bytes(b"\x00" * 1000)
+    segment = Segment(
+        session_id=session.id,
+        sequence_num=1,
+        file_path=str(seg_file),
+        start_time=start + timedelta(hours=2),
+        duration_seconds=300.0,
+        status=SegmentStatus.RECORDED.value,
+    )
+    db_session.add(segment)
+    await db_session.commit()
+
+    worker = FFmpegRenderWorker()
+    timeline, clip_start = await worker._battle_for_render(
+        db_session, streamer.id, segment, [(str(seg_file), 10.0, 30.0)]
+    )
+    assert timeline is None and clip_start is None
+
+
+@pytest.mark.asyncio
+async def test_stored_battle_is_reloadable_for_a_re_render(db_session: AsyncSession):
+    start = datetime(2026, 12, 9, 21, 0, 0, tzinfo=timezone.utc)
+    _streamer, _session, battle = await _seed_battle(db_session, start)
+
+    by_id = await load_battle_timeline_by_id(db_session, battle.id)
+    assert by_id is not None and len(by_id.snapshots) == 4
+
+    by_window = await load_battle_timeline(
+        db_session,
+        battle.streamer_id,
+        start + timedelta(seconds=20),
+        start + timedelta(seconds=50),
+    )
+    assert by_window is not None and by_window.battle_id == battle.id
+
+    # A window with no recorded scores behind it stays untouched.
+    far = await load_battle_timeline(
+        db_session,
+        battle.streamer_id,
+        start + timedelta(seconds=200),
+        start + timedelta(seconds=230),
+    )
+    assert far is None
+
+    # An unknown battle id cannot be drawn honestly.
+    assert await load_battle_timeline_by_id(db_session, 99999) is None

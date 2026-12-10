@@ -4,7 +4,8 @@ SQLAlchemy Async database models for the livestream clipping platform.
 from datetime import datetime, timezone
 from typing import List, Optional, Any
 from sqlalchemy import (
-    String, Integer, BigInteger, Float, Boolean, Text, JSON, DateTime, ForeignKey, Enum as SQLEnum
+    String, Integer, BigInteger, Float, Boolean, Text, JSON, DateTime, ForeignKey, Index,
+    Enum as SQLEnum
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -243,12 +244,68 @@ class Clip(Base):
     clarity_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     approval_status: Mapped[str] = mapped_column(String(32), default=ApprovalStatus.PENDING_REVIEW.value, index=True)
     auto_post_eligible: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The battle whose scores are burned into this clip, plus the clip's own
+    # start on the wall clock. Kept so a later layout re-render can redraw the
+    # bar at the same point in the battle.
+    battle_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("live_battles.id", ondelete="SET NULL"), nullable=True)
+    clip_start_epoch: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     candidate: Mapped[Optional["Candidate"]] = relationship("Candidate", back_populates="clips")
     streamer: Mapped["Streamer"] = relationship("Streamer", back_populates="clips")
     publish_jobs: Mapped[List["PublishJob"]] = relationship("PublishJob", back_populates="clip", cascade="all, delete-orphan")
+
+
+class LiveBattle(Base):
+    """
+    One TikTok live battle seen from a streamer's room.
+
+    Scores are only obtainable while the battle is running, so the watcher
+    records the score timeline as it moves. A clip rendered later is matched to
+    the battle that covered its own wall-clock window.
+    """
+    __tablename__ = "live_battles"
+    __table_args__ = (
+        Index("ix_live_battles_streamer_started", "streamer_id", "started_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    streamer_id: Mapped[int] = mapped_column(Integer, ForeignKey("streamers.id", ondelete="CASCADE"), nullable=False, index=True)
+    session_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("stream_sessions.id", ondelete="SET NULL"), nullable=True, index=True)
+    remote_battle_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    anchor_user_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    anchor_handle: Mapped[str] = mapped_column(String(128), default="")
+    opponent_user_id: Mapped[str] = mapped_column(String(64), default="")
+    opponent_handle: Mapped[str] = mapped_column(String(128), default="")
+    battle_type: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    start_time_known: Mapped[bool] = mapped_column(Boolean, default=False)
+    peak_anchor_score: Mapped[int] = mapped_column(BigInteger, default=0)
+    peak_opponent_score: Mapped[int] = mapped_column(BigInteger, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    scores: Mapped[List["BattleScore"]] = relationship(
+        "BattleScore", back_populates="battle", cascade="all, delete-orphan"
+    )
+
+
+class BattleScore(Base):
+    """A recorded score snapshot for both anchors of a battle."""
+    __tablename__ = "battle_scores"
+    __table_args__ = (
+        Index("ix_battle_scores_battle_captured", "battle_id", "captured_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    battle_id: Mapped[int] = mapped_column(Integer, ForeignKey("live_battles.id", ondelete="CASCADE"), nullable=False, index=True)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    anchor_score: Mapped[int] = mapped_column(BigInteger, default=0)
+    opponent_score: Mapped[int] = mapped_column(BigInteger, default=0)
+
+    battle: Mapped["LiveBattle"] = relationship("LiveBattle", back_populates="scores")
 
 
 class DestinationAccount(Base):

@@ -5,15 +5,15 @@ scratch capture segments / temp audio after RAW_SEGMENT_TTL_HOURS (4h) so the
 small capture volume does not fill up. Rendered clips on scratch follow the 24h
 clip-expiry policy so they can still be re-rendered locally.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, Any
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.config import settings
 from packages.shared.database import AsyncSessionLocal
-from packages.shared.models import StorageObject, Clip, Segment, AuditEvent
+from packages.shared.models import StorageObject, Clip, Segment, AuditEvent, LiveBattle, BattleScore
 from packages.shared.enums import StorageType
 from packages.shared.storage import storage_manager
 
@@ -86,7 +86,22 @@ class MediaRetentionWorker:
                 ],
             )
 
-            # 4. Log audit event
+            # 4. Drop battle score timelines that no clip can reference any more.
+            #    Scores accrue about one row a second per live battle, so they are
+            #    kept only long enough for a clip to be re-rendered.
+            battle_cutoff = now - timedelta(hours=settings.BATTLE_BAR_CLEANUP_HOURS)
+            scores_deleted = (await db.execute(
+                delete(BattleScore).where(BattleScore.captured_at < battle_cutoff)
+            )).rowcount or 0
+            referenced = select(Clip.battle_id).where(Clip.battle_id.isnot(None))
+            battles_deleted = (await db.execute(
+                delete(LiveBattle).where(
+                    func.coalesce(LiveBattle.ended_at, LiveBattle.started_at) < battle_cutoff,
+                    LiveBattle.id.notin_(referenced),
+                )
+            )).rowcount or 0
+
+            # 5. Log audit event
             db.add(AuditEvent(
                 actor="cleanup_worker",
                 action="retention_purge",
@@ -95,6 +110,8 @@ class MediaRetentionWorker:
                     "r2_deleted_count": r2_deleted_count,
                     "r2_freed_bytes": r2_freed_bytes,
                     "scratch_deleted_count": scratch_deleted_count,
+                    "battle_scores_deleted": scores_deleted,
+                    "battles_deleted": battles_deleted,
                     "media_ttl_hours": self.ttl_hours,
                     "raw_ttl_hours": self.raw_ttl_hours
                 }
@@ -106,6 +123,8 @@ class MediaRetentionWorker:
             "r2_deleted_count": r2_deleted_count,
             "r2_freed_bytes": r2_freed_bytes,
             "scratch_deleted_count": scratch_deleted_count,
+            "battle_scores_deleted": scores_deleted,
+            "battles_deleted": battles_deleted,
             "ttl_hours": self.ttl_hours,
             "raw_ttl_hours": self.raw_ttl_hours
         }

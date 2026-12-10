@@ -62,6 +62,12 @@ class CaptureWorker:
         self.active_processes: Dict[int, subprocess.Popen] = {}
         # Maps a streamer id to the TikTok session cookie reserved for its capture.
         self.active_cookies: Dict[int, str] = {}
+        # Maps a streamer id to the stream session its capture is writing.
+        self.active_sessions: Dict[int, int] = {}
+        # First moment each segment file was observed on disk, keyed by
+        # (session_id, sequence_number). Used to anchor a segment to wall clock
+        # within one poll interval instead of the slower 30s capture cycle.
+        self.segment_first_seen: Dict[tuple, datetime] = {}
         self.scratch_dir = Path(settings.SCRATCH_DIR) / "captures"
         self.scratch_dir.mkdir(parents=True, exist_ok=True)
         self.segment_duration = settings.SEGMENT_SECONDS
@@ -124,6 +130,39 @@ class CaptureWorker:
                     seg.error_message = "Capture interrupted by server restart"
 
             await db.commit()
+
+    def track_segment_files(self) -> None:
+        """
+        Remember when each capture segment file first appeared.
+
+        ffmpeg starts a new file at a keyframe boundary, so the first moment the
+        file exists on disk is the wall-clock start of that segment (within the
+        caller's poll interval). Recording it here gives the renderer a tight
+        anchor for matching a clip to live battle scores, instead of the 30s
+        capture cycle.
+        """
+        now = datetime.now(timezone.utc)
+        for streamer_id, session_id in list(self.active_sessions.items()):
+            proc = self.active_processes.get(streamer_id)
+            if proc is not None and proc.poll() is not None:
+                continue
+            for f in self.scratch_dir.glob(f"sess_{session_id}_seg_*.*"):
+                if f.suffix.lower() not in (".ts", ".mp4"):
+                    continue
+                try:
+                    if f.stat().st_size <= 0:
+                        continue
+                    seq = int(f.stem.rsplit("_", 1)[1])
+                except (OSError, ValueError, IndexError):
+                    continue
+                key = (session_id, seq)
+                if key not in self.segment_first_seen:
+                    self.segment_first_seen[key] = now
+
+        # Drop entries for sessions that are no longer being captured.
+        live = set(self.active_sessions.values())
+        for key in [k for k in self.segment_first_seen if k[0] not in live]:
+            self.segment_first_seen.pop(key, None)
 
     async def check_and_capture_streamers(self) -> None:
         """Poll monitored streamers and manage capture lifecycles."""
@@ -382,6 +421,7 @@ class CaptureWorker:
         )
         if proc:
             self.active_processes[streamer.id] = proc
+            self.active_sessions[streamer.id] = session.id
             if cookie:
                 self.active_cookies[streamer.id] = cookie
             logger.info(
@@ -413,6 +453,7 @@ class CaptureWorker:
         # Terminate any running capture process for this streamer
         if streamer.id in self.active_processes:
             self._terminate_process(self.active_processes.pop(streamer.id))
+        self.active_sessions.pop(streamer.id, None)
         # Release the capture account so it can serve another streamer.
         self.active_cookies.pop(streamer.id, None)
 
@@ -444,12 +485,34 @@ class CaptureWorker:
 
         size_bytes = Path(file_path).stat().st_size if Path(file_path).exists() else 0
         now = datetime.now(timezone.utc)
+        # Prefer the moment this segment file was first seen on disk; it lines up
+        # with the real keyframe boundary (within one poll tick). The file's own
+        # number is used as the key, not the DB sequence number, because they can
+        # drift apart after a worker restart.
+        file_number = None
+        try:
+            file_number = int(Path(file_path).stem.split("_")[3])
+        except (IndexError, ValueError):
+            file_number = None
+        start_time = self.segment_first_seen.get((session_id, file_number)) if file_number is not None else None
+        if start_time is None:
+            # Second choice: continue exactly where the previous segment ended.
+            prev = (await db.execute(
+                select(Segment).where(
+                    Segment.session_id == session_id,
+                    Segment.sequence_num == seq - 1,
+                )
+            )).scalar_one_or_none()
+            if prev is not None and prev.end_time is not None:
+                start_time = prev.end_time
+        if start_time is None:
+            start_time = now - timedelta(seconds=duration_seconds)
         segment = Segment(
             session_id=session_id,
             sequence_num=seq,
             file_path=file_path,
-            start_time=now - timedelta(seconds=duration_seconds),
-            end_time=now,
+            start_time=start_time,
+            end_time=start_time + timedelta(seconds=duration_seconds),
             duration_seconds=duration_seconds,
             status=SegmentStatus.RECORDED.value,
             disk_bytes=size_bytes,

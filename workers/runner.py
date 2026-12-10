@@ -22,6 +22,7 @@ from workers.storage_worker import storage_worker
 from workers.cleanup_worker import cleanup_worker
 from workers.publish_worker import publish_worker
 from workers.access_worker import expire_due_grants
+from workers.battle_worker import battle_supervisor
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("worker_runner")
@@ -41,6 +42,26 @@ async def capture_loop():
         except Exception as e:
             logger.error(f"Error in capture loop: {e}")
         await asyncio.sleep(30)
+
+
+async def segment_clock_loop():
+    """Watch segment files appear so each one gets a wall-clock start time."""
+    while not _shutdown_event.is_set():
+        try:
+            capture_worker.track_segment_files()
+        except Exception as e:
+            logger.error(f"Error in segment clock loop: {e}")
+        await asyncio.sleep(2)
+
+
+async def battle_loop():
+    """Record live TikTok battle scores while streams are being captured."""
+    while not _shutdown_event.is_set():
+        try:
+            await battle_supervisor.refresh()
+        except Exception as e:
+            logger.error(f"Error in battle loop: {e}")
+        await asyncio.sleep(20)
 
 
 async def transcription_loop():
@@ -164,6 +185,8 @@ async def main():
     # Launch worker tasks
     tasks = [
         asyncio.create_task(capture_loop()),
+        asyncio.create_task(segment_clock_loop()),
+        asyncio.create_task(battle_loop()),
         asyncio.create_task(transcription_loop()),
         asyncio.create_task(candidate_loop()),
         asyncio.create_task(render_loop()),
@@ -178,6 +201,10 @@ async def main():
         await _shutdown_event.wait()
     finally:
         logger.info("Cancelling worker tasks...")
+        try:
+            await battle_supervisor.shutdown()
+        except Exception:
+            pass
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

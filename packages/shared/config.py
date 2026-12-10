@@ -119,6 +119,12 @@ class Settings(BaseSettings):
     # a moment the model itself judged weak is worse than no clip at all.
     FALLBACK_MIN_SCORE: float = 65.0
 
+    # Live battle score bar (TikTok only). When a recorded battle overlaps a
+    # clip's own time window, the running score is drawn at the top of the video
+    # panel. Clips with no battle keep exactly their current look.
+    BATTLE_BAR_ENABLED: bool = True
+    BATTLE_BAR_CLEANUP_HOURS: int = 72
+
     # Headline learning (learn the operator's headline style from re-render edits)
     HEADLINE_LEARNING_ENABLED: bool = True
     # How many recent (transcript excerpt -> edited headline) examples to show the
