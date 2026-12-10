@@ -15,6 +15,7 @@ two recorded snapshots the number is interpolated, which is how the TikTok app
 itself animates a score jump.
 """
 import logging
+import math
 import os
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -460,6 +461,144 @@ def _timer_text(timeline: BattleTimeline, wall_time: float) -> Optional[str]:
     return f"{minutes}:{seconds:02d}"
 
 
+def _score_intensity(value: int) -> float:
+    """Normalized 0..1 visual energy from a side's score."""
+    if value <= 0:
+        return 0.0
+    return min(1.0, math.log10(value + 1.0) / 4.5)
+
+
+def _draw_animated_fill(
+    bar: Image.Image,
+    x0: int,
+    x1: int,
+    base_color: tuple,
+    value: int,
+    wall_time: float,
+    scale: float,
+    direction: int = 1,
+) -> None:
+    """
+    Fill one side's bar segment with subtle moving energy stripes and a glossy top edge.
+
+    More points produce denser, brighter moving stripes flowing toward the clash divider.
+    Uses a 1-second periodic phase so FrameSource can cache the animation loop cleanly.
+    """
+    seg_w = x1 - x0
+    if seg_w <= 0:
+        return
+    h = bar.height
+    bd = ImageDraw.Draw(bar)
+    bd.rectangle([x0, 0, x1, h], fill=base_color + (255,))
+
+    phase = wall_time % 1.0
+    intensity = _score_intensity(value)
+
+    # Subtle top glossy highlight so the bar feels 3D.
+    gloss_h = max(2, int(round(5 * scale)))
+    overlay = Image.new("RGBA", (seg_w, h), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    od.rectangle([0, 0, seg_w, gloss_h], fill=(255, 255, 255, 28))
+
+    if value > 0:
+        # Higher points -> tighter spacing (more stripes) and stronger shimmer.
+        pitch = max(22.0, (74.0 - 34.0 * intensity)) * scale
+        stripe_w = max(4.0, (8.0 + 7.0 * intensity) * scale)
+        alpha = int(round(18 + 34 * intensity))
+        slant = h * 0.55
+        # Integer cycles per second keeps the 1.0s animation loop seamless.
+        cycles_per_sec = 1 if intensity < 0.5 else 2
+        shift = (phase * cycles_per_sec) * pitch * (1 if direction >= 0 else -1)
+
+        start_x = -slant - pitch * 2
+        end_x = seg_w + slant + pitch * 2
+        k_start = int(math.floor((start_x - shift) / pitch)) - 1
+        k_end = int(math.ceil((end_x - shift) / pitch)) + 1
+        for k in range(k_start, k_end + 1):
+            bx = k * pitch + shift
+            # Tilted forward in the direction of flow.
+            top_dx = slant if direction >= 0 else -slant
+            pts = [
+                (bx, h),
+                (bx + stripe_w, h),
+                (bx + stripe_w + top_dx, 0),
+                (bx + top_dx, 0),
+            ]
+            od.polygon(pts, fill=(255, 255, 255, alpha))
+
+    bar.alpha_composite(overlay, dest=(x0, 0))
+
+
+def _draw_clash_divider(
+    bar: Image.Image,
+    split: int,
+    combined_score: int,
+    wall_time: float,
+    scale: float,
+) -> None:
+    """
+    Draw an animated slanted clash divider between two sides.
+
+    As combined points grow, extra animated energy ripple lines and a traveling
+    highlight pulse along the split.
+    """
+    h = bar.height
+    phase = wall_time % 1.0
+    intensity = _score_intensity(combined_score)
+
+    overlay = Image.new("RGBA", (bar.width, h), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+
+    tilt = 7.0 * scale
+    pulse = 0.5 + 0.5 * math.sin(phase * 2.0 * math.pi)
+    base_w = max(2, int(round((SPLIT_LINE + 0.6 * intensity) * scale)))
+
+    def _slanted_line(cx: float, width_px: int, rgba: tuple) -> None:
+        od.line(
+            [(cx + tilt * 0.5, -1), (cx - tilt * 0.5, h + 1)],
+            fill=rgba,
+            width=max(1, width_px),
+        )
+
+    # Extra animated ripple lines radiating out when points are higher.
+    ripple_pairs = 0
+    if combined_score >= 25:
+        ripple_pairs = 1
+    if combined_score >= 400:
+        ripple_pairs = 2
+    if combined_score >= 3000:
+        ripple_pairs = 3
+
+    for idx in range(1, ripple_pairs + 1):
+        # Wave travels outward from the center divider and fades out.
+        wave_p = (phase + (idx - 1) / max(1, ripple_pairs)) % 1.0
+        dist = (4.0 + wave_p * (11.0 + 7.0 * intensity)) * scale
+        ripple_alpha = int(round((1.0 - wave_p) * (95 + 85 * intensity)))
+        if ripple_alpha > 6:
+            rw = max(1, int(round(1.6 * scale)))
+            _slanted_line(split - dist, rw, (255, 255, 255, ripple_alpha))
+            _slanted_line(split + dist, rw, (255, 255, 255, ripple_alpha))
+
+    # Soft pulsing glow around the main clash beam.
+    glow_w = max(base_w + 2, int(round((7.0 + 5.0 * intensity + 3.0 * pulse) * scale)))
+    glow_alpha = int(round(65 + 55 * intensity + 35 * pulse))
+    _slanted_line(split, glow_w, (255, 255, 255, glow_alpha))
+
+    # Crisp white core beam.
+    _slanted_line(split, base_w, (255, 255, 255, 255))
+
+    # Bright traveling glint sliding vertically along the divider.
+    glint_y = h * (1.0 - phase)
+    glint_x = split + tilt * (0.5 - (glint_y / max(1.0, float(h))))
+    glint_r = max(2.0, (3.5 + 2.0 * intensity) * scale)
+    od.ellipse(
+        [glint_x - glint_r, glint_y - glint_r * 1.6, glint_x + glint_r, glint_y + glint_r * 1.6],
+        fill=(255, 255, 255, 240),
+    )
+
+    bar.alpha_composite(overlay)
+
+
 def _draw_two(img: Image.Image, sides: List[BattleSide], values: List[int],
               colors: Dict[str, tuple], timeline: BattleTimeline,
               wall_time: float, scale: float) -> None:
@@ -474,12 +613,10 @@ def _draw_two(img: Image.Image, sides: List[BattleSide], values: List[int],
     split = int(round(width * share))
 
     bar = Image.new("RGBA", (width, max(1, int(round(bar_h)))), (0, 0, 0, 0))
-    bd = ImageDraw.Draw(bar)
     h = bar.height
-    bd.rectangle([0, 0, split, h], fill=colors[sides[0].key] + (255,))
-    bd.rectangle([split, 0, width, h], fill=colors[sides[1].key] + (255,))
-    line = max(1, int(round(SPLIT_LINE * scale)))
-    bd.rectangle([split - line // 2, 0, split + line // 2, h], fill=WHITE + (255,))
+    _draw_animated_fill(bar, 0, split, colors[sides[0].key], values[0], wall_time, scale, direction=1)
+    _draw_animated_fill(bar, split, width, colors[sides[1].key], values[1], wall_time, scale, direction=-1)
+    _draw_clash_divider(bar, split, values[0] + values[1], wall_time, scale)
 
     mask = Image.new("L", (width, h), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, width - 1, h - 1], radius=radius, fill=255)
@@ -536,14 +673,27 @@ def _draw_multi(img: Image.Image, sides: List[BattleSide], values: List[int],
     bounds[-1] = width
 
     bar = Image.new("RGBA", (width, max(1, int(round(bar_h)))), (0, 0, 0, 0))
-    bd = ImageDraw.Draw(bar)
     h = bar.height
-    line = max(1, int(round(SPLIT_LINE * scale)))
     for index, side in enumerate(sides):
-        bd.rectangle([bounds[index], 0, bounds[index + 1], h], fill=colors[side.key] + (255,))
-        if index > 0:
-            edge = bounds[index]
-            bd.rectangle([edge - line // 2, 0, edge + line // 2, h], fill=WHITE + (255,))
+        direction = 1 if index == 0 else -1
+        _draw_animated_fill(
+            bar,
+            bounds[index],
+            bounds[index + 1],
+            colors[side.key],
+            values[index],
+            wall_time,
+            scale,
+            direction=direction,
+        )
+    for index in range(1, len(sides)):
+        _draw_clash_divider(
+            bar,
+            bounds[index],
+            values[index - 1] + values[index],
+            wall_time,
+            scale,
+        )
 
     mask = Image.new("L", (width, h), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, width - 1, h - 1], radius=radius, fill=255)
@@ -622,9 +772,11 @@ class FrameSource:
             if self.timeline.active_at(wall):
                 scores = self.timeline.scores_at(wall)
                 remaining = self.timeline.seconds_remaining(wall)
+                anim_tick = int(round((wall % 1.0) * self.fps)) % self.fps
                 key = (
                     tuple((side.key, int(scores.get(side.key, 0))) for side in self.timeline.sides),
                     remaining,
+                    anim_tick,
                 )
             else:
                 key = None

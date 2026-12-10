@@ -147,16 +147,30 @@ def test_countdown_uses_the_real_battle_duration():
 
 
 def test_frame_source_reuses_identical_states():
-    # Scores hold steady for the whole second, so the only thing that can change
-    # is the countdown; the renderer must not redraw per frame.
-    tl = _timeline(snapshots=[(1000.0, 500, 100), (1100.0, 500, 100)])
+    # Scores hold steady across multiple seconds, so the 1-second (10-frame)
+    # animation loop is cached and reused without redrawing every frame.
+    tl = _timeline(start_time_known=False, snapshots=[(1000.0, 500, 100), (1100.0, 500, 100)])
     src = FrameSource(tl, 1000.0, 10, 1080)
     assert src.height == BAR_HEIGHT + 8 + 44
-    frames = list(src.frames(1.0))
-    assert len(frames) == 10
+    frames = list(src.frames(2.0))
+    assert len(frames) == 20
     assert len(frames[0]) == 1080 * src.height * 4
-    assert len(src._cache) <= 2
+    assert len(src._cache) == 10
     assert len({id(f) for f in frames}) == len(src._cache)
+
+
+def test_battle_bar_animates_across_frames_and_scales_with_points():
+    low = _timeline(snapshots=[(1000.0, 0, 0), (1010.0, 0, 0)])
+    high = _timeline(snapshots=[(1000.0, 12000, 8000), (1010.0, 12000, 8000)])
+
+    f_high_a = render_frame(high, 1000.0).tobytes()
+    f_high_b = render_frame(high, 1000.3).tobytes()
+    assert f_high_a != f_high_b
+
+    # Higher points add more animated fill stripes and clash ripple lines.
+    f_low_a = render_frame(low, 1000.0)
+    f_high_img = render_frame(high, 1000.0)
+    assert f_low_a.tobytes() != f_high_img.tobytes()
 
 
 def test_handle_pills_are_drawn_as_a_pair():
