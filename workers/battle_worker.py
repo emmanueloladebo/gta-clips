@@ -128,6 +128,8 @@ class BattleWatcher:
         TikTokLiveClient, BattleEvent, ArmiesEvent = _load_client()
         if TikTokLiveClient is None:
             return
+        # Proves the socket really came up, not just that a task was spawned.
+        from TikTokLive.events import ConnectEvent
 
         delay = RECONNECT_SECONDS
         while not self._stop.is_set():
@@ -143,6 +145,10 @@ class BattleWatcher:
             async def _on_armies(event, watcher=self):
                 async with watcher._lock:
                     await watcher._handle_armies(event)
+
+            @client.on(ConnectEvent)
+            async def _on_connect(event, watcher=self):
+                logger.info("Battle listener connected for %s", watcher.handle)
 
             began = asyncio.get_running_loop().time()
             try:
