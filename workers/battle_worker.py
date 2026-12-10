@@ -45,6 +45,9 @@ ACTION_FINISH = 5
 STATUS_STARTED = 1
 STATUS_FINISHED = 2
 TRIGGER_BATTLE_END = 2
+# BattleSetting.battle_type: a team battle keys its scores by team id, so it
+# must be opened from its first score event, not from the invite's anchor list.
+BATTLE_TYPE_TEAM = 2
 
 _CLIENT_AVAILABLE: Optional[bool] = None
 
@@ -94,11 +97,11 @@ class BattleWatcher:
         # scores are actually running.
         self._pending: dict = {}
         self._last_write = datetime.min.replace(tzinfo=timezone.utc)
-        self._last_scores = (0, 0)
+        # Last recorded vector and last vector seen (every side keyed). A score
+        # inside one battle only ever goes up, so a reset means the next battle.
+        self._last_scores: dict = {}
+        self._last_seen: Optional[dict] = None
         self._last_score_at: Optional[datetime] = None
-        # Last pair seen, oriented as (ours, theirs). A score inside one battle
-        # only ever goes up, so a drop means the next battle has started.
-        self._last_pair: Optional[tuple] = None
         # Battles without an id on the event still need a unique local key.
         self._synthetic_seq = 0
         # The client dispatches events as concurrent tasks, so a battle start and
@@ -248,6 +251,7 @@ class BattleWatcher:
         duration = int(getattr(settings_obj, "duration", 0) or 0) if settings_obj is not None else 0
         battle_type = int(getattr(settings_obj, "battle_type", 0) or 0) if settings_obj is not None else 0
         anchors = self._anchors_from_event(event)
+        members = self._members_from_teams(getattr(event, "team_member", None) or [])
 
         if status == STATUS_FINISHED or action == ACTION_FINISH:
             await self._close_current()
@@ -258,7 +262,7 @@ class BattleWatcher:
         if anchors and self._current is not None and (
             not battle_id or battle_id == self._current.remote_battle_id
         ):
-            await self._fill_handles(anchors)
+            await self._fill_handles(anchors, members)
 
         if action == ACTION_OPEN:
             # A new invite means whatever we were recording has ended. The
@@ -271,16 +275,18 @@ class BattleWatcher:
                 "duration": duration,
                 "battle_type": battle_type,
                 "anchors": anchors or self._pending.get("anchors") or {},
+                "members": members or self._pending.get("members") or {},
             }
             return
 
-        if start_ms or duration or battle_type or anchors:
+        if start_ms or duration or battle_type or anchors or members:
             self._pending = {
                 "battle_id": battle_id or self._pending.get("battle_id", ""),
                 "start_ms": start_ms or int(self._pending.get("start_ms") or 0),
                 "duration": duration or int(self._pending.get("duration") or 0),
                 "battle_type": battle_type or int(self._pending.get("battle_type") or 0),
                 "anchors": anchors or self._pending.get("anchors") or {},
+                "members": members or self._pending.get("members") or {},
             }
 
         # Some start events carry no battle id at all; the first scores open
@@ -289,39 +295,56 @@ class BattleWatcher:
             return
         if self._current is not None and self._current.remote_battle_id == battle_id:
             return
+        # A team battle keys its scores by team id, which the invite's anchor
+        # list does not carry. Let the first score event open it so the sides
+        # are keyed correctly from the start.
+        if members or getattr(event, "team_armies", None) or battle_type == BATTLE_TYPE_TEAM:
+            return
 
         await self._ensure_identity()
-        own = self._pick_anchor(self._pending.get("anchors") or anchors)
+        pending = self._pending
+        own = self._pick_anchor(pending.get("anchors") or anchors)
         if not own:
             logger.info("Battle %s on %s: could not tell which anchor is ours; waiting for scores", battle_id, self.handle)
             return
         if not self.anchor_user_id:
             self.anchor_user_id = own
 
-        opponent = next((uid for uid in (self._pending.get("anchors") or anchors) if uid != own), "")
-        meta = self._pending
+        all_anchors = pending.get("anchors") or anchors
+        participants = self._build_participants(own, list(all_anchors.keys()), all_anchors, {})
         await self._close_current()
         await self._open_battle(
             battle_id=battle_id,
             own=own,
-            own_handle=self._handle_from_anchors(meta["anchors"], own) or self.handle,
-            opponent=opponent,
-            opponent_handle=self._handle_from_anchors(meta["anchors"], opponent),
-            start_ms=int(meta.get("start_ms") or 0),
-            duration=int(meta.get("duration") or 0),
-            battle_type=int(meta.get("battle_type") or 0),
+            own_handle=self._handle_from_anchors(all_anchors, own) or self.handle,
+            opponent=next((uid for uid in all_anchors if uid != own), ""),
+            opponent_handle=self._handle_from_anchors(
+                all_anchors, next((uid for uid in all_anchors if uid != own), "")
+            ),
+            start_ms=int(pending.get("start_ms") or 0),
+            duration=int(pending.get("duration") or 0),
+            battle_type=int(pending.get("battle_type") or 0),
+            participants=participants,
         )
 
     async def _handle_armies(self, event) -> None:
         battle_id = str(getattr(event, "battle_id", "") or "")
         if battle_id == "0":
             battle_id = ""
-        scores, members = self._scores_from_event(event)
-        # A two-sided bar only: two named sides each with one anchor.
-        if len(scores) != 2:
+        scores, members = self._sides_from_event(event)
+        if len(scores) < 2:
             self._log_once(
                 ("shape", battle_id or "?"),
-                "Battle %s on %s reports %d sides; a two-sided bar needs exactly 2",
+                "Battle %s on %s reports %d sides; a score bar needs at least 2",
+                battle_id or "(no id)", self.handle, len(scores),
+            )
+            return
+        if len(scores) > 4:
+            # Four is the widest clean bar; a larger crowd has no honest
+            # four-colour layout, so it is left out rather than squeezed.
+            self._log_once(
+                ("wide", battle_id or "?"),
+                "Battle %s on %s reports %d sides; only 2-4 are drawn",
                 battle_id or "(no id)", self.handle, len(scores),
             )
             return
@@ -335,17 +358,15 @@ class BattleWatcher:
                 battle_id or "(no id)", self.handle, self.anchor_user_id or "?", sorted(scores),
             )
             return
-        other_key = next(k for k in scores if k != own_key)
-        pair = (scores[own_key], scores[other_key])
 
-        if self._needs_new_battle(battle_id, pair):
-            await self._open_from_scores(battle_id, own_key, other_key, event, members)
+        if self._needs_new_battle(battle_id, scores):
+            await self._open_from_scores(battle_id, own_key, scores, event, members)
 
         if self._current is None:
             return
 
-        self._last_pair = pair
-        await self._record_scores(pair[0], pair[1])
+        self._last_seen = dict(scores)
+        await self._record_scores(scores)
 
         if int(getattr(event, "trigger_reason", 0) or 0) == TRIGGER_BATTLE_END:
             await self._close_current()
@@ -358,40 +379,105 @@ class BattleWatcher:
         self._logged.add(key)
         logger.info(message, *args)
 
-    def _needs_new_battle(self, battle_id: str, pair: tuple) -> bool:
-        """True when this score pair belongs to a battle we are not recording."""
+    def _needs_new_battle(self, battle_id: str, scores: dict) -> bool:
+        """True when these scores belong to a battle we are not recording."""
         current = self._current
         if current is None:
             return True
         if battle_id and current.remote_battle_id != battle_id:
             return True
-        previous = self._last_pair
-        if previous is not None and self._is_reset(previous, pair):
+        previous = self._last_seen
+        if previous and self._is_reset(previous, scores):
             return True
         return False
 
     @staticmethod
-    def _is_reset(previous: tuple, pair: tuple) -> bool:
+    def _is_reset(previous: dict, scores: dict) -> bool:
         """
-        Both sides falling back to single digits marks the next battle.
+        Every side falling back to single digits marks the next battle.
 
         Scores run up over a battle and start again from zero for the next one.
         A mid-battle dip does happen (TikTok occasionally revises a gift), but
         it never takes a live score back down to zero.
         """
-        return max(pair) <= 10 and max(previous) > 60
+        if not previous or not scores:
+            return False
+        return max(scores.values()) <= 10 and max(previous.values()) > 60
 
     @staticmethod
     def _member_of(key: str, members: Optional[Dict[str, str]]) -> str:
-        """The single anchor inside a team key, when the key is a team id."""
+        """One anchor inside a team key, when the key is a team id."""
         for uid, team in (members or {}).items():
             if team == key:
                 return uid
         return ""
 
-    async def _open_from_scores(self, battle_id: str, own_key: str, other_key: str, event,
+    @staticmethod
+    def _members_from_teams(items) -> Dict[str, str]:
+        """Team membership from a battle event's `team_member` list."""
+        members: Dict[str, str] = {}
+        for item in items or []:
+            team_id = str(getattr(item, "team_id", "") or "")
+            uid = str(getattr(item, "user_id", "") or "")
+            if team_id and uid:
+                members[uid] = team_id
+        return members
+
+    @staticmethod
+    def _handles_for_members(member_ids, anchors: Dict[str, Dict[str, str]],
+                             fallback_key: str = "") -> list:
+        """Display names for a side from its member user ids, in order."""
+        handles: list = []
+        for uid in member_ids or []:
+            meta = (anchors or {}).get(str(uid))
+            if not meta:
+                continue
+            display = (meta.get("display_id") or "").strip()
+            if display and display not in handles:
+                handles.append(display)
+        if not handles and fallback_key:
+            meta = (anchors or {}).get(str(fallback_key))
+            display = (meta.get("display_id") or "").strip() if meta else ""
+            if display:
+                handles.append(display)
+        return handles
+
+    @staticmethod
+    def _member_ids(key: str, members: Optional[Dict[str, str]] = None) -> list:
+        ids = [uid for uid, team in (members or {}).items() if team == key]
+        return ids or [key]
+
+    def _build_participants(self, own_key: str, keys, anchors: Dict[str, Dict[str, str]],
+                            members: Optional[Dict[str, str]] = None) -> list:
+        """
+        Stable left-to-right sides: our own first, then the others.
+
+        Order is fixed when the battle opens so a colour never moves to another
+        person while the battle is running.
+        """
+        ordered = [own_key]
+        ordered += sorted(str(k) for k in keys if str(k) != str(own_key))
+        participants = []
+        for key in ordered:
+            key = str(key)
+            member_ids = self._member_ids(key, members)
+            handles = self._handles_for_members(member_ids, anchors, key)
+            own = key == str(own_key)
+            if own and not handles and self.handle:
+                handles = [self.handle]
+                member_ids = member_ids or [key]
+            participants.append({
+                "key": key,
+                "handle": handles[0] if handles else "",
+                "handles": handles,
+                "members": member_ids,
+                "own": own,
+            })
+        return participants
+
+    async def _open_from_scores(self, battle_id: str, own_key: str, scores: Dict[str, int], event,
                                 members: Optional[Dict[str, str]] = None) -> None:
-        """Open a battle from its first observed score pair."""
+        """Open a battle from its first observed score snapshot."""
         if self._current is not None:
             # The previous battle never sent its own finish; close it where its
             # last score landed so it cannot absorb this one.
@@ -405,74 +491,72 @@ class BattleWatcher:
         duration = duration or int(pending.get("duration") or 0)
 
         anchors = pending.get("anchors") or {}
-        own_handle = self._handle_from_anchors(anchors, own_key, members) or self.handle
-        opponent_handle = self._handle_from_anchors(anchors, other_key, members)
+        members = members or pending.get("members") or {}
+        participants = self._build_participants(own_key, list(scores.keys()), anchors, members)
+        own_handle = next((p["handle"] for p in participants if p["own"]), "") or self.handle
+        opponents = [p for p in participants if not p["own"]]
+        opponent = opponents[0] if opponents else None
         if not battle_id:
             self._synthetic_seq += 1
             battle_id = (
-                f"{own_key}-{other_key}-"
+                f"{own_key}-{len(scores)}way-"
                 f"{int(datetime.now(timezone.utc).timestamp() * 1000)}-{self._synthetic_seq}"
             )
         await self._open_battle(
             battle_id=battle_id,
             own=self.anchor_user_id or self._member_of(own_key, members) or own_key,
             own_handle=own_handle,
-            opponent=self._member_of(other_key, members) or other_key,
-            opponent_handle=opponent_handle,
+            opponent=(self._member_of(opponent["key"], members) or opponent["key"]) if opponent else "",
+            opponent_handle=opponent["handle"] if opponent else "",
             start_ms=start_ms,
             duration=duration,
             battle_type=int(pending.get("battle_type") or 0),
+            participants=participants,
         )
 
     @staticmethod
-    def _scores_from_event(event) -> tuple:
+    def _sides_from_event(event) -> tuple:
         """
-        Running scores for both sides, plus team membership when available.
+        Running scores for every side, plus team membership when available.
 
-        A normal 1v1 battle reports one score per anchor in `armies`. A team
-        battle leaves `armies` empty and reports team totals in `team_armies`
-        keyed by team id. Only a two-team battle where each team is a single
-        anchor is used: that keeps one real name on each side of the bar. A
-        3-way battle, or a team with several members, has no honest left/right
-        pair and is left out.
+        A solo battle reports one score per anchor in `armies`, whether there
+        are two, three, or four anchors. A team battle reports team totals in
+        `team_armies` keyed by team id; each team can have one or more members.
         """
-        scores: Dict[str, int] = {}
-        members: Dict[str, str] = {}
+        teams = getattr(event, "team_armies", None) or []
+        if teams:
+            scores: Dict[str, int] = {}
+            members: Dict[str, str] = {}
+            for team in teams:
+                users = getattr(team, "team_user", None) or []
+                team_id = str(getattr(team, "team_id", "") or "")
+                if not team_id and users:
+                    team_id = str(getattr(users[0], "user_id", "") or "")
+                if not team_id:
+                    return {}, {}
+                army = getattr(team, "user_armies", None)
+                score = getattr(army, "hostscore", None) if army is not None else None
+                if score is None:
+                    score = getattr(team, "team_total_score", 0)
+                try:
+                    scores[team_id] = int(score or 0)
+                except Exception:
+                    return {}, {}
+                for user in users:
+                    uid = str(getattr(user, "user_id", "") or "")
+                    if uid:
+                        members[uid] = team_id
+            if len(scores) >= 2:
+                return scores, members
 
+        # A solo battle reports one score per anchor, however many anchors.
+        scores = {}
         for anchor_id, payload in (getattr(event, "armies", None) or {}).items():
             try:
                 scores[str(anchor_id)] = int(getattr(payload, "hostscore", 0) or 0)
             except Exception:
                 continue
-        if len(scores) >= 2:
-            return scores, members
-
-        scores = {}
-        teams = getattr(event, "team_armies", None) or []
-        if len(teams) != 2:
-            return {}, {}
-        if sum(len(getattr(t, "team_user", None) or []) for t in teams) != 2:
-            return {}, {}
-        for team in teams:
-            users = getattr(team, "team_user", None) or []
-            team_id = str(getattr(team, "team_id", "") or "")
-            if not team_id and users:
-                team_id = str(getattr(users[0], "user_id", "") or "")
-            if not team_id:
-                return {}, {}
-            army = getattr(team, "user_armies", None)
-            score = getattr(army, "hostscore", None) if army is not None else None
-            if score is None:
-                score = getattr(team, "team_total_score", 0)
-            try:
-                scores[team_id] = int(score or 0)
-            except Exception:
-                return {}, {}
-            for user in users:
-                uid = str(getattr(user, "user_id", "") or "")
-                if uid:
-                    members[uid] = team_id
-        return scores, members
+        return (scores, {}) if len(scores) >= 2 else ({}, {})
 
     def _match_side(self, scores: Dict[str, int], members: Dict[str, str]) -> Optional[str]:
         """Which key in `scores` is the streamer we are watching."""
@@ -494,7 +578,8 @@ class BattleWatcher:
     # -- persistence -------------------------------------------------------
 
     async def _open_battle(self, battle_id: str, own: str, own_handle: str, opponent: str,
-                           opponent_handle: str, start_ms: int, duration: int, battle_type: int) -> None:
+                           opponent_handle: str, start_ms: int, duration: int, battle_type: int,
+                           participants: Optional[list] = None) -> None:
         now = datetime.now(timezone.utc)
         started_at = now
         start_known = False
@@ -518,7 +603,8 @@ class BattleWatcher:
                 self._current = existing
                 self._last_write = datetime.min.replace(tzinfo=timezone.utc)
                 self._last_score_at = None
-                self._last_pair = None
+                self._last_scores = {}
+                self._last_seen = None
                 return
 
             battle = LiveBattle(
@@ -533,6 +619,7 @@ class BattleWatcher:
                 started_at=started_at,
                 duration_seconds=max(0, duration),
                 start_time_known=start_known,
+                participants_json=participants or None,
             )
             db.add(battle)
             await db.commit()
@@ -540,61 +627,117 @@ class BattleWatcher:
             self._current = battle
             self._last_write = datetime.min.replace(tzinfo=timezone.utc)
             self._last_score_at = None
-            self._last_scores = (0, 0)
-            self._last_pair = None
+            self._last_scores = {}
+            self._last_seen = None
             logger.info(
-                "Battle started for %s: %s vs %s (%ss, start known=%s)",
-                self.handle, own_handle or own, opponent_handle or opponent, duration, start_known,
+                "Battle started for %s: %s vs %s (%d sides, %ss, start known=%s)",
+                self.handle, own_handle or own, opponent_handle or opponent,
+                len(participants or []), duration, start_known,
             )
 
-    async def _fill_handles(self, anchors: Dict[str, Dict[str, str]]) -> None:
+    async def _fill_handles(self, anchors: Dict[str, Dict[str, str]],
+                            members: Optional[Dict[str, str]] = None) -> None:
         """
         Put anchor names on the battle already being recorded.
 
-        Scores for a two-team battle open the row before any event carries the
-        names, so the names are written here as soon as one does.
+        Scores can open a battle before any event carries names, so the names
+        are written here as soon as one does. Team sides collect every member.
         """
         battle = self._current
         if battle is None:
-            return
-        names = {
-            "anchor_handle": self._handle_from_anchors(anchors, battle.anchor_user_id or "") or self.handle,
-            "opponent_handle": self._handle_from_anchors(anchors, battle.opponent_user_id or ""),
-        }
-        missing = {f: v for f, v in names.items() if v and not getattr(battle, f, "")}
-        if not missing:
             return
         async with AsyncSessionLocal() as db:
             row = (await db.execute(select(LiveBattle).where(LiveBattle.id == battle.id))).scalar_one_or_none()
             if row is None:
                 return
-            for field, value in missing.items():
-                if not getattr(row, field, ""):
+            parts = [dict(p) for p in (getattr(row, "participants_json", None) or []) if isinstance(p, dict)]
+            changed = False
+            if parts:
+                for part in parts:
+                    key = str(part.get("key") or "")
+                    if not key:
+                        continue
+                    member_ids = part.get("members") or self._member_ids(key, members)
+                    handles = self._handles_for_members(member_ids, anchors, key)
+                    if not handles:
+                        continue
+                    if not part.get("handles") or not part.get("handle"):
+                        part["handles"] = handles
+                        part["handle"] = handles[0]
+                        changed = True
+                own_part = next((p for p in parts if p.get("own")), None)
+                opp_part = next((p for p in parts if not p.get("own")), None)
+                own_handle = (own_part or {}).get("handle") or self.handle
+                opp_handle = (opp_part or {}).get("handle") or ""
+                if changed:
+                    row.participants_json = parts
+                    battle.participants_json = parts
+            else:
+                own_handle = self._handle_from_anchors(anchors, row.anchor_user_id or "") or self.handle
+                opp_handle = self._handle_from_anchors(anchors, row.opponent_user_id or "")
+
+            for field, value in (("anchor_handle", own_handle), ("opponent_handle", opp_handle)):
+                if value and not getattr(row, field, ""):
                     setattr(row, field, value)
                     setattr(battle, field, value)
             await db.commit()
 
-    async def _record_scores(self, anchor_score: int, opponent_score: int) -> None:
+    async def _record_scores(self, scores: dict) -> None:
         if self._current is None:
             return
         now = datetime.now(timezone.utc)
         if (now - self._last_write).total_seconds() < SCORE_WRITE_INTERVAL:
             return
         self._last_write = now
-        self._last_scores = (anchor_score, opponent_score)
+        values = {str(key): int(value) for key, value in scores.items()}
+        self._last_scores = dict(values)
         self._last_score_at = now
         battle_id = self._current.id
         async with AsyncSessionLocal() as db:
+            battle = (await db.execute(select(LiveBattle).where(LiveBattle.id == battle_id))).scalar_one_or_none()
+            if battle is None:
+                return
+
+            parts = [dict(p) for p in (getattr(battle, "participants_json", None) or []) if isinstance(p, dict)]
+            known = {str(p.get("key")) for p in parts}
+            pending = self._pending
+            changed = False
+            for key in values:
+                if key in known:
+                    continue
+                member_ids = self._member_ids(key, pending.get("members") or {})
+                handles = self._handles_for_members(
+                    member_ids, pending.get("anchors") or {}, key,
+                )
+                parts.append({
+                    "key": key,
+                    "handle": handles[0] if handles else "",
+                    "handles": handles,
+                    "members": member_ids,
+                    "own": False,
+                })
+                known.add(key)
+                changed = True
+            if changed:
+                battle.participants_json = parts
+                self._current.participants_json = parts
+
+            own_key = next((str(p.get("key")) for p in parts if p.get("own")), "")
+            if not own_key:
+                own_key = str(self._current.anchor_user_id or "")
+            anchor_score = int(values.get(own_key, 0))
+            others = [value for key, value in values.items() if key != own_key]
+            opponent_score = max(others) if others else 0
+
             db.add(BattleScore(
                 battle_id=battle_id,
                 captured_at=now,
                 anchor_score=anchor_score,
                 opponent_score=opponent_score,
+                scores_json=values,
             ))
-            battle = (await db.execute(select(LiveBattle).where(LiveBattle.id == battle_id))).scalar_one_or_none()
-            if battle is not None:
-                battle.peak_anchor_score = max(int(battle.peak_anchor_score or 0), anchor_score)
-                battle.peak_opponent_score = max(int(battle.peak_opponent_score or 0), opponent_score)
+            battle.peak_anchor_score = max(int(battle.peak_anchor_score or 0), anchor_score)
+            battle.peak_opponent_score = max(int(battle.peak_opponent_score or 0), opponent_score)
             await db.commit()
 
     async def _close_current(self) -> None:
@@ -615,14 +758,19 @@ class BattleWatcher:
             if battle is not None:
                 started = _aware(battle.started_at) or ended_at
                 battle.ended_at = max(ended_at, started)
-                anchor_score, opponent_score = self._last_scores
+                parts = [p for p in (getattr(battle, "participants_json", None) or []) if isinstance(p, dict)]
+                own_key = next((str(p.get("key")) for p in parts if p.get("own")), "")
+                anchor_score = int(self._last_scores.get(own_key, 0))
+                others = [v for k, v in self._last_scores.items() if k != own_key]
+                opponent_score = max(others) if others else 0
                 battle.peak_anchor_score = max(int(battle.peak_anchor_score or 0), anchor_score)
                 battle.peak_opponent_score = max(int(battle.peak_opponent_score or 0), opponent_score)
                 await db.commit()
         logger.info("Battle finished for %s (%s)", self.handle, battle_id)
         self._current = None
         self._last_score_at = None
-        self._last_pair = None
+        self._last_scores = {}
+        self._last_seen = None
         self._pending = {}
 
 

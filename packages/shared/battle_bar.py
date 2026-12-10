@@ -6,6 +6,10 @@ and stored as timestamped snapshots. When a clip is rendered, the battle that
 covered that clip's wall-clock window is looked up and the bar is drawn for the
 clip's own timecode.
 
+A battle can have two sides (1v1), three (a three-way), or four (a four-way).
+A team battle (2v2, 2v1) is drawn as two sides using the real team totals, with
+each side's members named under its segment.
+
 Everything drawn here comes from recorded events: no scores are invented. Between
 two recorded snapshots the number is interpolated, which is how the TikTok app
 itself animates a score jump.
@@ -14,7 +18,7 @@ import logging
 import os
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -31,17 +35,29 @@ PILL_GAP = 8
 PILL_HEIGHT = 44
 HANDLE_PILL_PAD = 18
 SPLIT_LINE = 3
-# Fraction of the bar the leading side is clamped to, so the trailing score
-# never collapses into a sliver.
+
+# A two-sided bar keeps the trailing side from collapsing into a sliver.
 SHARE_MIN = 0.32
 SHARE_MAX = 0.68
 
+# A three- or four-sided bar needs a smaller floor so every person stays
+# readable, while a dominant score still gets the room it earned.
+MULTI_MIN_SHARE = {3: 0.18, 4: 0.14}
+MULTI_TIMER_GAP = 6
+
 PINK = (247, 36, 107)
-CYAN = (34, 198, 222)
+BLUE = (38, 108, 245)
+YELLOW = (240, 170, 0)
+PURPLE = (150, 80, 230)
 WHITE = (255, 255, 255)
 PILL_BG = (18, 20, 26)
 PILL_TEXT = (233, 235, 239)
 SCORE_SHADOW = (0, 0, 0)
+
+# Left-to-right fallback palette for sides that are not ours: blue, yellow,
+# purple. Our own side is always pink.
+SIDE_COLORS = (PINK, BLUE, YELLOW, PURPLE)
+FALLBACK_COLORS = (BLUE, YELLOW, PURPLE)
 
 ZONE_HEIGHT = BAR_HEIGHT + PILL_GAP + PILL_HEIGHT
 
@@ -54,8 +70,8 @@ FONT_CANDIDATES = (
 _font_cache: dict = {}
 
 
-def _font(size: int) -> ImageFont.ImageFont:
-    size = max(8, int(size))
+def _font(size: float) -> ImageFont.ImageFont:
+    size = max(8, int(round(size)))
     cached = _font_cache.get(size)
     if cached is not None:
         return cached
@@ -82,18 +98,79 @@ def _epoch(value: Optional[datetime]) -> Optional[float]:
     return value.timestamp()
 
 
+def _zone_height(side_count: int) -> int:
+    """Source frame height: two sides fit one pill row, three/four need two."""
+    if side_count <= 2:
+        return ZONE_HEIGHT
+    return BAR_HEIGHT + PILL_GAP + PILL_HEIGHT + MULTI_TIMER_GAP + PILL_HEIGHT
+
+
+@dataclass
+class BattleSide:
+    """One person, or one team, taking part in a battle."""
+
+    key: str
+    handle: str = ""
+    own: bool = False
+    handles: List[str] = field(default_factory=list)
+
+    def label(self) -> str:
+        names = [h for h in (self.handles or []) if h]
+        if names:
+            return " + ".join(names)
+        return self.handle
+
+
 @dataclass
 class BattleTimeline:
     """A recorded battle plus its score snapshots, in epoch seconds."""
 
     battle_id: int
-    anchor_handle: str
-    opponent_handle: str
     started_at: float
     ended_at: Optional[float]
     duration_seconds: int
     start_time_known: bool
-    snapshots: List[Tuple[float, int, int]] = field(default_factory=list)
+    snapshots: List[Tuple[float, Dict[str, int]]] = field(default_factory=list)
+    sides: List[BattleSide] = field(default_factory=list)
+    # Kept for older call sites and for rows recorded before multi-side storage.
+    anchor_handle: str = ""
+    opponent_handle: str = ""
+
+    def __post_init__(self) -> None:
+        self.sides = list(self.sides or [])
+        if not self.sides:
+            # Legacy two-side shape: the anchor is our side.
+            self.sides = [
+                BattleSide(
+                    key="a",
+                    handle=(self.anchor_handle or "").strip(),
+                    own=True,
+                    handles=[(self.anchor_handle or "").strip()] if self.anchor_handle else [],
+                ),
+                BattleSide(
+                    key="b",
+                    handle=(self.opponent_handle or "").strip(),
+                    own=False,
+                    handles=[(self.opponent_handle or "").strip()] if self.opponent_handle else [],
+                ),
+            ]
+        # Old constructors and tests use (t, ours, theirs); normalise to dicts.
+        normalised: List[Tuple[float, Dict[str, int]]] = []
+        for snap in self.snapshots:
+            if len(snap) == 3:
+                t, ours, theirs = snap
+                values = {self.sides[0].key: int(ours or 0)}
+                if len(self.sides) > 1:
+                    values[self.sides[1].key] = int(theirs or 0)
+                normalised.append((float(t), values))
+            else:
+                t, values = snap
+                normalised.append((
+                    float(t),
+                    {str(k): int(v or 0) for k, v in (values or {}).items()},
+                ))
+        normalised.sort(key=lambda item: item[0])
+        self.snapshots = normalised
 
     def active_at(self, t: float) -> bool:
         if t < self.started_at - 0.25:
@@ -102,15 +179,16 @@ class BattleTimeline:
             return False
         return True
 
-    def scores_at(self, t: float) -> Tuple[int, int]:
-        """Score pair at `t`, interpolated between recorded snapshots."""
+    def scores_at(self, t: float) -> Dict[str, int]:
+        """Every side's score at `t`, interpolated between real snapshots."""
         snaps = self.snapshots
         if not snaps:
-            return 0, 0
+            return {side.key: 0 for side in self.sides}
         if t <= snaps[0][0]:
-            return snaps[0][1], snaps[0][2]
+            return dict(snaps[0][1])
         if t >= snaps[-1][0]:
-            return snaps[-1][1], snaps[-1][2]
+            return dict(snaps[-1][1])
+
         lo = 0
         hi = len(snaps) - 1
         while lo + 1 < hi:
@@ -119,13 +197,18 @@ class BattleTimeline:
                 lo = mid
             else:
                 hi = mid
-        t0, a0, b0 = snaps[lo]
-        t1, a1, b1 = snaps[hi]
+        t0, v0 = snaps[lo]
+        t1, v1 = snaps[hi]
         span = t1 - t0
         if span <= 0:
-            return a1, b1
+            return dict(v1)
+
         k = (t - t0) / span
-        return int(round(a0 + (a1 - a0) * k)), int(round(b0 + (b1 - b0) * k))
+        keys = set(v0) | set(v1) | {side.key for side in self.sides}
+        return {
+            key: int(round(v0.get(key, 0) + (v1.get(key, 0) - v0.get(key, 0)) * k))
+            for key in keys
+        }
 
     def seconds_remaining(self, t: float) -> Optional[int]:
         if not self.start_time_known or self.duration_seconds <= 0:
@@ -143,11 +226,43 @@ class BattleTimeline:
         return self.snapshots[-1][0] >= start - 1.0
 
 
+def _sides_from_participants(participants, anchor_handle: str, opponent_handle: str) -> List[BattleSide]:
+    """Turn stored participants JSON into sides, or fall back to the pair."""
+    sides: List[BattleSide] = []
+    for item in participants or []:
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("key") or "")
+        if not key:
+            continue
+        handles = [str(h) for h in (item.get("handles") or []) if h]
+        handle = str(item.get("handle") or (handles[0] if handles else ""))
+        if handle and handle not in handles:
+            handles.insert(0, handle)
+        sides.append(BattleSide(key=key, handle=handle, own=bool(item.get("own")), handles=handles))
+    if sides:
+        return sides
+    return [
+        BattleSide(
+            key="a",
+            handle=(anchor_handle or "").strip(),
+            own=True,
+            handles=[(anchor_handle or "").strip()] if anchor_handle else [],
+        ),
+        BattleSide(
+            key="b",
+            handle=(opponent_handle or "").strip(),
+            own=False,
+            handles=[(opponent_handle or "").strip()] if opponent_handle else [],
+        ),
+    ]
+
+
 async def load_battle_timeline(db, streamer_id: int, start: datetime, end: datetime) -> Optional[BattleTimeline]:
     """Battle whose live window overlaps [start, end] for this streamer."""
     from sqlalchemy import or_, select
 
-    from packages.shared.models import BattleScore, LiveBattle
+    from packages.shared.models import LiveBattle
 
     battles = (await db.execute(
         select(LiveBattle).where(
@@ -183,37 +298,87 @@ async def _timeline_for(db, battle) -> Optional[BattleTimeline]:
 
     from packages.shared.models import BattleScore
 
+    sides = _sides_from_participants(
+        getattr(battle, "participants_json", None),
+        getattr(battle, "anchor_handle", "") or "",
+        getattr(battle, "opponent_handle", "") or "",
+    )
+
     rows = (await db.execute(
-        select(BattleScore.captured_at, BattleScore.anchor_score, BattleScore.opponent_score)
+        select(
+            BattleScore.captured_at,
+            BattleScore.anchor_score,
+            BattleScore.opponent_score,
+            BattleScore.scores_json,
+        )
         .where(BattleScore.battle_id == battle.id)
         .order_by(BattleScore.captured_at.asc())
     )).all()
 
     snapshots = []
-    for captured_at, anchor_score, opponent_score in rows:
+    for captured_at, anchor_score, opponent_score, scores_json in rows:
         ts = _epoch(captured_at)
         if ts is None:
             continue
-        snapshots.append((ts, int(anchor_score or 0), int(opponent_score or 0)))
+        stored = getattr(scores_json, "items", None)
+        if stored is not None and scores_json:
+            values = {str(k): int(v or 0) for k, v in stored()}
+        else:
+            values = {sides[0].key: int(anchor_score or 0)}
+            if len(sides) > 1:
+                values[sides[1].key] = int(opponent_score or 0)
+        for side in sides:
+            values.setdefault(side.key, 0)
+        snapshots.append((ts, values))
 
     if not snapshots:
         return None
 
     return BattleTimeline(
         battle_id=battle.id,
-        anchor_handle=(battle.anchor_handle or "").strip(),
-        opponent_handle=(battle.opponent_handle or "").strip(),
         started_at=_epoch(battle.started_at) or 0.0,
         ended_at=_epoch(battle.ended_at),
         duration_seconds=int(battle.duration_seconds or 0),
         start_time_known=bool(battle.start_time_known),
         snapshots=snapshots,
+        sides=sides,
+        anchor_handle=(battle.anchor_handle or "").strip(),
+        opponent_handle=(battle.opponent_handle or "").strip(),
     )
 
 
-def _pill(draw, cx: float, y0: float, h: float, text: str, font, fill, bg=PILL_BG, pad: float = HANDLE_PILL_PAD):
+def _fit_text(draw, text: str, font, max_width: float) -> str:
+    """Shorten a label with an ellipsis rather than letting it spill over."""
+    if not text or max_width <= 0:
+        return ""
+    if draw.textlength(text, font=font) <= max_width:
+        return text
+    ellipsis = "…"
+    trimmed = text
+    while trimmed and draw.textlength(trimmed + ellipsis, font=font) > max_width:
+        trimmed = trimmed[:-1]
+    return (trimmed + ellipsis) if trimmed else ""
+
+
+def _score_font(draw, text: str, max_width: float, base: float):
+    """Largest bold size that keeps a full score inside its segment."""
+    size = max(12.0, base)
+    while size > 16.0:
+        font = _font(size)
+        if draw.textlength(text, font=font) <= max_width:
+            return font
+        size -= 2.0
+    return _font(size)
+
+
+def _pill(draw, cx: float, y0: float, h: float, text: str, font, fill,
+          bg=PILL_BG, pad: float = HANDLE_PILL_PAD, max_width: Optional[float] = None):
     if not text:
         return
+    if max_width is not None:
+        text = _fit_text(draw, text, font, max(1.0, max_width - 2 * pad))
+        if not text:
+            return
     width = draw.textlength(text, font=font)
     x0 = cx - width / 2 - pad
     x1 = cx + width / 2 + pad
@@ -221,33 +386,98 @@ def _pill(draw, cx: float, y0: float, h: float, text: str, font, fill, bg=PILL_B
     draw.text((cx, y0 + h / 2), text, font=font, fill=fill, anchor="mm")
 
 
-def render_frame(
-    timeline: BattleTimeline,
-    wall_time: float,
-    width: int = 1080,
-) -> Image.Image:
-    """One RGBA frame of the score bar at `wall_time` (epoch seconds)."""
-    scale = width / 1080.0
-    height = max(1, int(round(ZONE_HEIGHT * scale)))
-    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    if not timeline.active_at(wall_time):
-        return img
+def _side_colors(sides: List[BattleSide]) -> Dict[str, tuple]:
+    """Own side is always pink; opponents take blue, yellow, then purple."""
+    colors: Dict[str, tuple] = {}
+    if any(side.own for side in sides):
+        next_color = 0
+        for side in sides:
+            if side.own:
+                colors[side.key] = PINK
+            else:
+                colors[side.key] = FALLBACK_COLORS[min(next_color, len(FALLBACK_COLORS) - 1)]
+                next_color += 1
+        return colors
+    if sides:
+        colors[sides[0].key] = PINK
+    for index, side in enumerate(sides[1:]):
+        colors[side.key] = FALLBACK_COLORS[min(index, len(FALLBACK_COLORS) - 1)]
+    return colors
 
-    anchor_score, opponent_score = timeline.scores_at(wall_time)
+
+def _allocate(values: List[int], floor: float) -> List[float]:
+    """
+    Turn scores into bar widths with a floor per side.
+
+    The floor is what keeps a trailing player from becoming a one-pixel sliver.
+    Any deficit is taken proportionally from the sides that are above it, so the
+    widths still add up to the full bar.
+    """
+    count = len(values)
+    if count == 0:
+        return []
+    total = sum(max(0, int(v)) for v in values)
+    if total <= 0:
+        return [1.0 / count] * count
+
+    shares = [max(0, int(v)) / float(total) for v in values]
+    for _ in range(8):
+        below = [i for i, share in enumerate(shares) if share < floor - 1e-12]
+        if not below:
+            break
+        reserved = len(below) * floor
+        above_total = sum(shares[i] for i in range(count) if i not in below)
+        if above_total <= 1e-12:
+            return [1.0 / count] * count
+        scale = (1.0 - reserved) / above_total
+        for i in range(count):
+            shares[i] = floor if i in below else shares[i] * scale
+
+    current = sum(shares)
+    if current > 0:
+        shares = [share / current for share in shares]
+    return shares
+
+
+def _draw_scores(draw, img_width: float, bar_h: float, scale: float,
+                 values: List[int], centers: List[float], widths: List[float]) -> None:
+    for value, center, available in zip(values, centers, widths):
+        text = f"{value:,}"
+        font = _score_font(draw, text, max(1.0, available - 12 * scale), SCORE_FONT * scale)
+        mid_y = bar_h / 2
+        draw.text(
+            (center + 2 * scale, mid_y + 2 * scale),
+            text, font=font, fill=SCORE_SHADOW + (110,), anchor="mm",
+        )
+        draw.text((center, mid_y), text, font=font, fill=WHITE + (255,), anchor="mm")
+
+
+def _timer_text(timeline: BattleTimeline, wall_time: float) -> Optional[str]:
+    remaining = timeline.seconds_remaining(wall_time)
+    if remaining is None:
+        return None
+    minutes, seconds = divmod(remaining, 60)
+    return f"{minutes}:{seconds:02d}"
+
+
+def _draw_two(img: Image.Image, sides: List[BattleSide], values: List[int],
+              colors: Dict[str, tuple], timeline: BattleTimeline,
+              wall_time: float, scale: float) -> None:
+    width = img.width
     draw = ImageDraw.Draw(img)
-
     bar_h = BAR_HEIGHT * scale
     radius = BAR_RADIUS * scale
-    total = anchor_score + opponent_score
-    share = 0.5 if total <= 0 else anchor_score / float(total)
+
+    total = sum(values)
+    share = 0.5 if total <= 0 else values[0] / float(total)
     share = min(SHARE_MAX, max(SHARE_MIN, share))
     split = int(round(width * share))
 
     bar = Image.new("RGBA", (width, max(1, int(round(bar_h)))), (0, 0, 0, 0))
     bd = ImageDraw.Draw(bar)
     h = bar.height
-    bd.rectangle([0, 0, split, h], fill=PINK + (255,))
-    bd.rectangle([split, 0, width, h], fill=CYAN + (255,))
+    bd.rectangle([0, 0, split, h], fill=colors[sides[0].key] + (255,))
+    bd.rectangle([split, 0, width, h], fill=colors[sides[1].key] + (255,))
     line = max(1, int(round(SPLIT_LINE * scale)))
     bd.rectangle([split - line // 2, 0, split + line // 2, h], fill=WHITE + (255,))
 
@@ -258,33 +488,110 @@ def render_frame(
     score_font = _font(SCORE_FONT * scale)
     edge = EDGE_PAD * scale
     mid_y = h / 2
-    for text, anchor, x in (
-        (f"{anchor_score:,}", "lm", edge),
-        (f"{opponent_score:,}", "rm", width - edge),
+    for side, value, anchor, x in (
+        (sides[0], values[0], "lm", edge),
+        (sides[1], values[1], "rm", width - edge),
     ):
+        text = f"{value:,}"
         # A soft shadow keeps white numbers legible on pale moments.
-        draw.text((x + 2 * scale, mid_y + 2 * scale), text, font=score_font, fill=SCORE_SHADOW + (110,), anchor=anchor)
+        draw.text((x + 2 * scale, mid_y + 2 * scale), text, font=score_font,
+                  fill=SCORE_SHADOW + (110,), anchor=anchor)
         draw.text((x, mid_y), text, font=score_font, fill=WHITE + (255,), anchor=anchor)
 
     pill_font = _font(PILL_FONT * scale)
     pill_y = h + PILL_GAP * scale
     pill_h = PILL_HEIGHT * scale
 
-    remaining = timeline.seconds_remaining(wall_time)
-    if remaining is not None:
-        minutes, seconds = divmod(remaining, 60)
-        _pill(draw, width / 2, pill_y, pill_h, f"{minutes}:{seconds:02d}", pill_font, WHITE + (235,))
+    timer = _timer_text(timeline, wall_time)
+    if timer is not None:
+        _pill(draw, width / 2, pill_y, pill_h, timer, pill_font, WHITE + (235,))
 
     # Both handles or neither. A lonely pill on one side reads as a label that
     # failed to load, which is exactly what it would be.
-    if timeline.anchor_handle and timeline.opponent_handle:
-        handle_w = draw.textlength(timeline.anchor_handle, font=pill_font)
-        cx = 24 * scale + handle_w / 2 + HANDLE_PILL_PAD * scale
-        _pill(draw, cx, pill_y, pill_h, timeline.anchor_handle, pill_font, PILL_TEXT + (235,))
-        handle_w = draw.textlength(timeline.opponent_handle, font=pill_font)
-        cx = width - 24 * scale - handle_w / 2 - HANDLE_PILL_PAD * scale
-        _pill(draw, cx, pill_y, pill_h, timeline.opponent_handle, pill_font, PILL_TEXT + (235,))
+    left_label, right_label = sides[0].label(), sides[1].label()
+    if left_label and right_label:
+        left_w = draw.textlength(left_label, font=pill_font)
+        cx = 24 * scale + left_w / 2 + HANDLE_PILL_PAD * scale
+        _pill(draw, cx, pill_y, pill_h, left_label, pill_font, PILL_TEXT + (235,))
+        right_w = draw.textlength(right_label, font=pill_font)
+        cx = width - 24 * scale - right_w / 2 - HANDLE_PILL_PAD * scale
+        _pill(draw, cx, pill_y, pill_h, right_label, pill_font, PILL_TEXT + (235,))
 
+
+def _draw_multi(img: Image.Image, sides: List[BattleSide], values: List[int],
+                colors: Dict[str, tuple], timeline: BattleTimeline,
+                wall_time: float, scale: float) -> None:
+    width = img.width
+    draw = ImageDraw.Draw(img)
+    bar_h = BAR_HEIGHT * scale
+    radius = BAR_RADIUS * scale
+    floor = MULTI_MIN_SHARE.get(len(sides), MULTI_MIN_SHARE[4])
+
+    shares = _allocate(values, floor)
+    bounds = [0]
+    running = 0.0
+    for share in shares:
+        running += share
+        bounds.append(int(round(width * running)))
+    bounds[-1] = width
+
+    bar = Image.new("RGBA", (width, max(1, int(round(bar_h)))), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(bar)
+    h = bar.height
+    line = max(1, int(round(SPLIT_LINE * scale)))
+    for index, side in enumerate(sides):
+        bd.rectangle([bounds[index], 0, bounds[index + 1], h], fill=colors[side.key] + (255,))
+        if index > 0:
+            edge = bounds[index]
+            bd.rectangle([edge - line // 2, 0, edge + line // 2, h], fill=WHITE + (255,))
+
+    mask = Image.new("L", (width, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, width - 1, h - 1], radius=radius, fill=255)
+    img.paste(bar, (0, 0), mask)
+
+    centers = [(bounds[i] + bounds[i + 1]) / 2 for i in range(len(sides))]
+    widths = [bounds[i + 1] - bounds[i] for i in range(len(sides))]
+    _draw_scores(draw, width, h, scale, values, centers, widths)
+
+    pill_font = _font(PILL_FONT * scale)
+    pill_h = PILL_HEIGHT * scale
+    handle_y = h + PILL_GAP * scale
+    for index, side in enumerate(sides):
+        _pill(
+            draw, centers[index], handle_y, pill_h, side.label(), pill_font,
+            PILL_TEXT + (235,), max_width=max(1.0, widths[index] - 8 * scale),
+        )
+
+    timer = _timer_text(timeline, wall_time)
+    if timer is not None:
+        timer_y = handle_y + pill_h + MULTI_TIMER_GAP * scale
+        _pill(draw, width / 2, timer_y, pill_h, timer, pill_font, WHITE + (235,))
+
+
+def render_frame(
+    timeline: BattleTimeline,
+    wall_time: float,
+    width: int = 1080,
+) -> Image.Image:
+    """One RGBA frame of the score bar at `wall_time` (epoch seconds)."""
+    scale = width / 1080.0
+    sides = list(timeline.sides[:4]) if len(timeline.sides) > 4 else list(timeline.sides)
+    while len(sides) < 2:
+        sides.append(BattleSide(key=f"__empty{len(sides)}"))
+    side_count = len(sides)
+    height = max(1, int(round(_zone_height(side_count) * scale)))
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    if not timeline.active_at(wall_time):
+        return img
+
+    scores = timeline.scores_at(wall_time)
+    values = [max(0, int(scores.get(side.key, 0))) for side in sides]
+    colors = _side_colors(sides)
+
+    if side_count <= 2:
+        _draw_two(img, sides, values, colors, timeline, wall_time, scale)
+    else:
+        _draw_multi(img, sides, values, colors, timeline, wall_time, scale)
     return img
 
 
@@ -313,9 +620,12 @@ class FrameSource:
         for i in range(count):
             wall = self.clip_start + i / self.fps
             if self.timeline.active_at(wall):
-                a, b = self.timeline.scores_at(wall)
+                scores = self.timeline.scores_at(wall)
                 remaining = self.timeline.seconds_remaining(wall)
-                key = (a, b, remaining)
+                key = (
+                    tuple((side.key, int(scores.get(side.key, 0))) for side in self.timeline.sides),
+                    remaining,
+                )
             else:
                 key = None
             if key is None:

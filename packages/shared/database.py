@@ -84,6 +84,14 @@ def _ensure_sqlite_streamer_columns(conn) -> None:
     if user_existing and "token_generation" not in user_existing:
         conn.exec_driver_sql("ALTER TABLE users ADD COLUMN token_generation INTEGER DEFAULT 0")
 
+    battle_existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(live_battles)").fetchall()}
+    if battle_existing and "participants_json" not in battle_existing:
+        conn.exec_driver_sql("ALTER TABLE live_battles ADD COLUMN participants_json JSON")
+
+    score_existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(battle_scores)").fetchall()}
+    if score_existing and "scores_json" not in score_existing:
+        conn.exec_driver_sql("ALTER TABLE battle_scores ADD COLUMN scores_json JSON")
+
 
 def _ensure_postgres_streamer_columns(conn) -> None:
     """Add columns introduced after the initial schema to an existing PostgreSQL DB."""
@@ -101,6 +109,8 @@ def _ensure_postgres_streamer_columns(conn) -> None:
     )
     conn.exec_driver_sql("ALTER TABLE transcripts ADD COLUMN IF NOT EXISTS speaker_labels_json JSON")
     conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_generation INTEGER DEFAULT 0")
+    conn.exec_driver_sql("ALTER TABLE live_battles ADD COLUMN IF NOT EXISTS participants_json JSON")
+    conn.exec_driver_sql("ALTER TABLE battle_scores ADD COLUMN IF NOT EXISTS scores_json JSON")
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

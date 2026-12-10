@@ -285,6 +285,11 @@ class LiveBattle(Base):
     start_time_known: Mapped[bool] = mapped_column(Boolean, default=False)
     peak_anchor_score: Mapped[int] = mapped_column(BigInteger, default=0)
     peak_opponent_score: Mapped[int] = mapped_column(BigInteger, default=0)
+    # Every side of the battle in stable left-to-right order, own side first:
+    # [{"key", "handle", "handles", "own"}]. A 1v1 has two entries; a 4-way has
+    # four. Kept as JSON so the number of sides is not baked into the schema.
+    # `anchor_*`/`opponent_*` above stay for older rows and the first two sides.
+    participants_json: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
     scores: Mapped[List["BattleScore"]] = relationship(
@@ -293,7 +298,7 @@ class LiveBattle(Base):
 
 
 class BattleScore(Base):
-    """A recorded score snapshot for both anchors of a battle."""
+    """A recorded score snapshot for every side of a battle."""
     __tablename__ = "battle_scores"
     __table_args__ = (
         Index("ix_battle_scores_battle_captured", "battle_id", "captured_at"),
@@ -304,6 +309,9 @@ class BattleScore(Base):
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     anchor_score: Mapped[int] = mapped_column(BigInteger, default=0)
     opponent_score: Mapped[int] = mapped_column(BigInteger, default=0)
+    # {"<side key>": score} for every side present at capture time. Older rows
+    # have only the pair above and are read through the two-side fallback.
+    scores_json: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
 
     battle: Mapped["LiveBattle"] = relationship("LiveBattle", back_populates="scores")
 

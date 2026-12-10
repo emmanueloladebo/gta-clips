@@ -104,6 +104,15 @@ async def _scores(db: AsyncSession, battle_id: int):
     )).all()]
 
 
+async def _score_vectors(db: AsyncSession, battle_id: int):
+    rows = (await db.execute(
+        select(BattleScore.scores_json)
+        .where(BattleScore.battle_id == battle_id)
+        .order_by(BattleScore.captured_at)
+    )).all()
+    return [row[0] for row in rows]
+
+
 @pytest.mark.asyncio
 async def test_scores_are_oriented_to_our_side(db_session: AsyncSession, mock_session_factory, monkeypatch):
     monkeypatch.setattr(battle_worker, "AsyncSessionLocal", mock_session_factory)
@@ -178,9 +187,10 @@ async def test_a_finish_event_closes_the_battle(db_session: AsyncSession, mock_s
 
 
 @pytest.mark.asyncio
-async def test_three_sided_battles_are_left_out(db_session: AsyncSession, mock_session_factory, monkeypatch):
+async def test_a_three_way_battle_records_every_side(db_session: AsyncSession, mock_session_factory, monkeypatch):
     monkeypatch.setattr(battle_worker, "AsyncSessionLocal", mock_session_factory)
     watcher = await _watcher(db_session, monkeypatch, "rec_three")
+    third = "7680183960554816534"
 
     event = FakeEvent(
         battle_id="7717469334137948950",
@@ -188,20 +198,50 @@ async def test_three_sided_battles_are_left_out(db_session: AsyncSession, mock_s
         armies={
             OURS: SimpleNamespace(hostscore=100),
             THEIRS: SimpleNamespace(hostscore=200),
-            "7680183960554816534": SimpleNamespace(hostscore=300),
+            third: SimpleNamespace(hostscore=300),
         },
     )
     await watcher._handle_armies(event)
 
-    assert await _battles(db_session, watcher.streamer_id) == []
+    battles = await _battles(db_session, watcher.streamer_id)
+    assert len(battles) == 1
+    parts = battles[0].participants_json
+    assert [p["key"] for p in parts] == [OURS, THEIRS, third]
+    assert parts[0]["own"] is True
+    assert await _score_vectors(db_session, battles[0].id) == [
+        {OURS: 100, THEIRS: 200, third: 300},
+    ]
 
 
 @pytest.mark.asyncio
-async def test_a_two_team_battle_needs_one_anchor_per_team(db_session: AsyncSession, mock_session_factory, monkeypatch):
+async def test_a_four_way_battle_records_every_side(db_session: AsyncSession, mock_session_factory, monkeypatch):
+    monkeypatch.setattr(battle_worker, "AsyncSessionLocal", mock_session_factory)
+    watcher = await _watcher(db_session, monkeypatch, "rec_four")
+    second, third, fourth = "111", "222", "333"
+
+    await watcher._handle_armies(FakeEvent(
+        battle_id="7717469334137948951",
+        armies={
+            OURS: SimpleNamespace(hostscore=100),
+            second: SimpleNamespace(hostscore=200),
+            third: SimpleNamespace(hostscore=300),
+            fourth: SimpleNamespace(hostscore=400),
+        },
+    ))
+
+    battle = (await _battles(db_session, watcher.streamer_id))[0]
+    assert len(battle.participants_json) == 4
+    assert await _score_vectors(db_session, battle.id) == [
+        {OURS: 100, second: 200, third: 300, fourth: 400},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_two_team_battle_shows_team_totals(db_session: AsyncSession, mock_session_factory, monkeypatch):
     monkeypatch.setattr(battle_worker, "AsyncSessionLocal", mock_session_factory)
     watcher = await _watcher(db_session, monkeypatch, "rec_team")
 
-    # 2v2: two teams, two anchors each. No single name fits either side.
+    # 2v2: two teams, two anchors each. The bar uses the real team totals.
     crowd = FakeEvent(
         battle_id="7717466541235604299",
         team_armies=[
@@ -210,18 +250,25 @@ async def test_a_two_team_battle_needs_one_anchor_per_team(db_session: AsyncSess
         ],
     )
     await watcher._handle_armies(crowd)
-    assert await _battles(db_session, watcher.streamer_id) == []
 
-    # 1v1 played as a team battle: one anchor each, so both sides have a name.
-    pair = FakeEvent(
-        battle_id="7717466541235604300",
-        team_armies=[team(OURS, [OURS], 400), team(THEIRS, [THEIRS], 900)],
-    )
-    await watcher._handle_armies(pair)
     battles = await _battles(db_session, watcher.streamer_id)
     assert len(battles) == 1
-    assert await _scores(db_session, battles[0].id) == [(400, 900)]
-    assert battles[0].opponent_user_id == THEIRS
+    battle = battles[0]
+    assert await _scores(db_session, battle.id) == [(400, 900)]
+    assert len(battle.participants_json) == 2
+    own, other = battle.participants_json
+    assert own["own"] is True and own["key"] == OURS
+    assert own["members"] == [OURS, "111"]
+    assert other["key"] == THEIRS and other["members"] == [THEIRS, "222"]
+
+    # 1v1 played as a team battle stays a clean two-side bar.
+    await watcher._handle_armies(FakeEvent(
+        battle_id="7717466541235604300",
+        team_armies=[team(OURS, [OURS], 300), team(THEIRS, [THEIRS], 700)],
+    ))
+    battles = await _battles(db_session, watcher.streamer_id)
+    assert len(battles) == 2
+    assert await _scores(db_session, battles[1].id) == [(300, 700)]
 
 
 @pytest.mark.asyncio
@@ -247,6 +294,62 @@ async def test_a_team_battle_is_named_from_its_anchors(db_session: AsyncSession,
     # 111 and 222 are team ids; the handles are the anchors inside them.
     assert battles[0].anchor_handle == "heemwtw"
     assert battles[0].opponent_handle == "mmeso07"
+
+
+@pytest.mark.asyncio
+async def test_a_team_start_event_waits_for_team_scores(db_session: AsyncSession, mock_session_factory, monkeypatch):
+    """A team battle must open on its team keys, not on the anchor ids."""
+    monkeypatch.setattr(battle_worker, "AsyncSessionLocal", mock_session_factory)
+    watcher = await _watcher(db_session, monkeypatch, "rec_team_start")
+    battle_id = "7717466541235604304"
+
+    await watcher._handle_battle(FakeEvent(
+        battle_id=battle_id,
+        action=0,
+        battle_settings=SimpleNamespace(status=battle_worker.STATUS_STARTED, start_time_ms=0,
+                                        duration=300, battle_type=battle_worker.BATTLE_TYPE_TEAM),
+        anchors_info=[anchor(OURS, "heemwtw"), anchor(THEIRS, "mmeso07")],
+    ))
+    assert await _battles(db_session, watcher.streamer_id) == []
+
+    await watcher._handle_armies(FakeEvent(
+        battle_id=battle_id,
+        team_armies=[team(OURS, [OURS], 300), team(THEIRS, [THEIRS], 800)],
+    ))
+    battle = (await _battles(db_session, watcher.streamer_id))[0]
+    assert [p["key"] for p in battle.participants_json] == [OURS, THEIRS]
+    assert await _scores(db_session, battle.id) == [(300, 800)]
+
+
+@pytest.mark.asyncio
+async def test_a_two_v_two_battle_names_both_members_per_side(db_session: AsyncSession, mock_session_factory, monkeypatch):
+    monkeypatch.setattr(battle_worker, "AsyncSessionLocal", mock_session_factory)
+    watcher = await _watcher(db_session, monkeypatch, "rec_team_two")
+    battle_id = "7717466541235604303"
+
+    await watcher._handle_battle(FakeEvent(
+        battle_id=battle_id,
+        action=battle_worker.ACTION_OPEN,
+        anchors_info=[
+            anchor(OURS, "heemwtw"), anchor("111", "mate"),
+            anchor(THEIRS, "mmeso07"), anchor("222", "other"),
+        ],
+        team_member=[
+            SimpleNamespace(team_id=int(OURS), user_id=int(OURS)),
+            SimpleNamespace(team_id=int(OURS), user_id=111),
+            SimpleNamespace(team_id=int(THEIRS), user_id=int(THEIRS)),
+            SimpleNamespace(team_id=int(THEIRS), user_id=222),
+        ],
+    ))
+    await watcher._handle_armies(FakeEvent(
+        battle_id=battle_id,
+        team_armies=[team(OURS, [OURS, "111"], 400), team(THEIRS, [THEIRS, "222"], 900)],
+    ))
+
+    battle = (await _battles(db_session, watcher.streamer_id))[0]
+    own, other = battle.participants_json
+    assert own["handles"] == ["heemwtw", "mate"]
+    assert other["handles"] == ["mmeso07", "other"]
 
 
 @pytest.mark.asyncio
