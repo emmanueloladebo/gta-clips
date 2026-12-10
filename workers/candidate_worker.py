@@ -624,7 +624,7 @@ Respond with valid JSON only."""
             # Fetch transcript
             trans_stmt = select(Transcript).where(Transcript.segment_id == segment_id)
             transcript = (await db.execute(trans_stmt)).scalar_one_or_none()
-            if not transcript or not transcript.text:
+            if not transcript or (not transcript.text and not settings.VISUAL_MOMENTS_ENABLED):
                 return []
 
             # Format timestamped utterances from Deepgram Nova-3 with exact second offsets
@@ -658,16 +658,50 @@ Respond with valid JSON only."""
             recent_clips = (await db.execute(select(Clip.title).order_by(Clip.id.desc()).limit(15))).scalars().all()
             all_recent = list(set([h for h in (recent_cands + recent_clips) if h]))
 
-            raw_highlights = await self.score_transcript(
-                scoring_text,
-                segment.duration_seconds,
-                recent_headlines=all_recent,
-                streamer_name=streamer_name,
-                content_focus=content_focus,
-                speaker_directive=speaker_directive,
-                speaker_count=len(speaker_stats),
-                learning_block=learning_block,
-            )
+            has_speech = bool((transcript.text or "").strip())
+            raw_highlights: List[HighlightCandidateScoring] = []
+            if has_speech:
+                raw_highlights = await self.score_transcript(
+                    scoring_text,
+                    segment.duration_seconds,
+                    recent_headlines=all_recent,
+                    streamer_name=streamer_name,
+                    content_focus=content_focus,
+                    speaker_directive=speaker_directive,
+                    speaker_count=len(speaker_stats),
+                    learning_block=learning_block,
+                )
+
+            # Detect non-speech visual moments (e.g. dancing, welcoming skits)
+            if settings.VISUAL_MOMENTS_ENABLED and segment.file_path and Path(segment.file_path).exists():
+                try:
+                    from workers.visual_moment_detector import visual_moment_detector
+                    router_enabled_cfg = True
+                    router_model_cfg = self.router_model_id
+                    cfg_rows = (await db.execute(select(SystemConfig))).scalars().all()
+                    for c in cfg_rows:
+                        if c.key == "router_enabled":
+                            router_enabled_cfg = (c.value.lower() == "true")
+                        elif c.key == "router_model_id" and c.value.strip():
+                            router_model_cfg = c.value.strip()
+
+                    visual_highlights = await visual_moment_detector.detect_visual_highlights(
+                        video_path=segment.file_path,
+                        utterances=raw_utterances,
+                        segment_duration=float(segment.duration_seconds),
+                        streamer_name=streamer_name,
+                        recent_headlines=all_recent,
+                        router_enabled=router_enabled_cfg,
+                        router_model=router_model_cfg,
+                    )
+                    if visual_highlights:
+                        logger.info(
+                            f"Segment {segment.id} found {len(visual_highlights)} visual/dance highlight(s)."
+                        )
+                        raw_highlights.extend(visual_highlights)
+                except Exception as vis_err:
+                    logger.warning(f"Visual moment scan skipped for segment {segment.id}: {vis_err}")
+
             deduped = self.deduplicate_candidates(raw_highlights)
 
             # Persist the resolved speaker map so attribution stays reusable.
@@ -709,14 +743,19 @@ Respond with valid JSON only."""
 
             db_candidates = []
             for h in viral_highlights:
-                # Ground-truth alignment: anchor timestamps to actual Deepgram utterance and expand to viral 35-50s window
-                precise_start, precise_end = find_utterance_bounds(
-                    utterances=raw_utterances,
-                    evidence_quote=h.evidence_quote,
-                    fallback_start=float(h.start_second),
-                    fallback_end=float(h.end_second),
-                    segment_duration=float(segment.duration_seconds)
-                )
+                is_visual = isinstance(h.safety_flags, list) and "visual_moment" in h.safety_flags
+                if is_visual:
+                    precise_start = round(max(0.0, float(h.start_second)), 1)
+                    precise_end = round(min(float(segment.duration_seconds), float(h.end_second)), 1)
+                else:
+                    # Ground-truth alignment: anchor timestamps to actual Deepgram utterance and expand to viral 35-50s window
+                    precise_start, precise_end = find_utterance_bounds(
+                        utterances=raw_utterances,
+                        evidence_quote=h.evidence_quote,
+                        fallback_start=float(h.start_second),
+                        fallback_end=float(h.end_second),
+                        segment_duration=float(segment.duration_seconds)
+                    )
 
                 precise_duration = round(precise_end - precise_start, 1)
 
@@ -758,8 +797,8 @@ Respond with valid JSON only."""
                         "spoken_by": (h.spoken_by or "").strip() or None,
                         "automatic_fallback": automatic_fallback,
                     },
-                    visual_score=h.visual_score if self.vision_enabled else None,
-                    visual_description=h.visual_description if self.vision_enabled else None,
+                    visual_score=h.visual_score,
+                    visual_description=h.visual_description,
                     status=(
                         CandidateStatus.SHORTLISTED.value
                         if automatic_fallback

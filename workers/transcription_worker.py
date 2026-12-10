@@ -4,8 +4,11 @@ Handles audio chunking, timestamp alignment, 429/5xx backoff retries,
 and mock fallback.
 """
 import asyncio
+import array
+import math
 import os
 import subprocess
+import wave
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -30,6 +33,36 @@ class DeepgramTranscriptionWorker:
         self.max_retries = 3
         self.scratch_audio_dir = Path(settings.SCRATCH_DIR) / "audio"
         self.scratch_audio_dir.mkdir(parents=True, exist_ok=True)
+
+    def _audio_has_sound(self, wav_path: str, min_rms: float = 120.0) -> bool:
+        """
+        Return True when a 16-bit mono WAV contains non-silent audio (music,
+        dancing beats, cheering) even if Deepgram detected no speech.
+        """
+        try:
+            with wave.open(wav_path, "rb") as wf:
+                if wf.getsampwidth() != 2 or wf.getnframes() == 0:
+                    return False
+                # Sample up to ~30 seconds of frames evenly or from the start
+                raw = wf.readframes(min(wf.getnframes(), wf.getframerate() * 120))
+                if not raw:
+                    return False
+                samples = array.array("h")
+                samples.frombytes(raw[: len(raw) - (len(raw) % 2)])
+                if not samples:
+                    return False
+                # Check peak 2-second window RMS so a 30s dance in a 5m segment isn't diluted
+                step = max(1, wf.getframerate() * 2)
+                for i in range(0, len(samples), step):
+                    chunk = samples[i : i + step]
+                    if not chunk:
+                        continue
+                    rms = math.sqrt(sum(s * s for s in chunk) / len(chunk))
+                    if rms >= min_rms:
+                        return True
+                return False
+        except Exception:
+            return False
 
     def extract_audio(self, video_path: str, output_path: str) -> bool:
         """Extract 16kHz mono audio from video segment with vocal isolation filter."""
@@ -227,8 +260,28 @@ class DeepgramTranscriptionWorker:
                 result = await self.transcribe_audio_file(audio_file, segment.duration_seconds)
                 transcript_text = result["text"].strip()
 
-                # Silence Auto-Purge: if segment has no speech/dialogue, purge raw video immediately to save scratch disk
+                # Silence Auto-Purge: if segment has no speech/dialogue, check if it still has
+                # music/sound (e.g. dancing, welcoming skits) before purging.
                 if len(transcript_text) < 10:
+                    has_sound = settings.VISUAL_MOMENTS_ENABLED and self._audio_has_sound(audio_file)
+                    if has_sound:
+                        logger.info(
+                            f"Segment {segment.id} has no speech but contains audio/music; "
+                            "keeping for visual/dance moment detection."
+                        )
+                        transcript = Transcript(
+                            segment_id=segment.id,
+                            text="",
+                            words_json=[],
+                            sound_events_json=[],
+                            provider="deepgram" if not self.mock_mode else "deepgram_mock",
+                        )
+                        segment.status = SegmentStatus.TRANSCRIBED.value
+                        db.add(transcript)
+                        await db.commit()
+                        await db.refresh(transcript)
+                        return transcript
+
                     logger.info(f"Segment {segment.id} has no speech/dialogue (silence). Purging raw video to save scratch disk.")
                     raw_p = Path(segment.file_path)
                     if raw_p.exists():

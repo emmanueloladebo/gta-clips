@@ -70,6 +70,12 @@ class Settings(BaseSettings):
     VISION_MODEL_ENABLED: bool = False
     VISION_MODEL_ID: str = "llama-3.2-11b-vision-preview"
 
+    # Non-speech visual moments (dancing, welcoming skits, physical comedy)
+    VISUAL_MOMENTS_ENABLED: bool = True
+    VISUAL_MOMENTS_MIN_GAP_SECONDS: float = 24.0
+    VISUAL_MOMENTS_MIN_MOTION: float = 7.0
+    VISUAL_MOMENTS_MAX_PER_SEGMENT: int = 1
+
     # Cloudflare R2 Storage
     R2_ACCOUNT_ID: str = ""
     R2_ACCESS_KEY_ID: str = ""
