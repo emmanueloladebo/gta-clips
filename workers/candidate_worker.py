@@ -262,7 +262,12 @@ CONTENT FOCUS (this creator's usual subject matter):
 - Put the name of whoever actually spoke the highlight line in the "spoken_by" field.
 """
 
-        return f"""You are a top short-form content curator for TikTok, Reels and Shorts.
+        return f"""MASTER PERSONA — THINK LIKE A VIRAL CLIPPER:
+You think like a top live-stream clipper who clips TikTok Live and Twitch streams every day — especially Nigerian streamers.
+- You understand Nigerian stream culture, Pidgin, slang, banter, relationship drama, co-host shade, funny comebacks, and story-time hooks that pull 50k+ views on TikTok, Reels, and Shorts.
+- Spot the exact moments a real clipper would cut and post, and write headlines the way a real Nigerian/TikTok clipper writes them: natural, punchy, relatable, and impossible to scroll past.
+
+You are curating short-form clips from this livestream segment.
 You are analysing a {duration_seconds:.0f}-second transcript from a live "talking" broadcast:
 a casual talking stream, a co-hosted chat, a podcast-style conversation, or an IRL stream.
 There is NO video game here. The value is in what the people SAY and how they say it.
