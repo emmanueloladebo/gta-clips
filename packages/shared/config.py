@@ -61,6 +61,11 @@ class Settings(BaseSettings):
     GROQ_MODEL_ID: str = "openai/gpt-oss-120b"
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
 
+    # Free / Third AI Highlight Scorer (OpenRouter)
+    OPENROUTER_API_KEY: str = ""
+    OPENROUTER_MODEL_ID: str = "nvidia/nemotron-3-super-120b-a12b:free"
+    OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
+
     # Fallback LLM Provider
     FALLBACK_LLM_PROVIDER: str = "disabled"  # disabled | openai | anthropic
     FALLBACK_LLM_MODEL_ID: str = ""

@@ -219,6 +219,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const isRouterActive = aiSettings ? aiSettings.router_enabled : true;
+  const isGroqActive = aiSettings?.groq_enabled ?? true;
+  const isOpenRouterActive = aiSettings?.openrouter_enabled ?? true;
+  const primaryProvider = aiSettings?.primary_provider ?? '9router';
+  const [openrouterModelDraft, setOpenrouterModelDraft] = useState(
+    aiSettings?.openrouter_model_id || 'nvidia/nemotron-3-super-120b-a12b:free',
+  );
+  const [savingOrModel, setSavingOrModel] = useState(false);
+
+  const handleUpdateAi = async (patch: Partial<AiModelSettings>) => {
+    if (!onUpdateAiSettings) return;
+    setToggling(true);
+    try {
+      await onUpdateAiSettings(patch);
+    } catch (err: any) {
+      alert(err.message || 'Failed to update AI settings');
+    } finally {
+      setToggling(false);
+    }
+  };
+
+  const handleSaveOpenRouterModel = async () => {
+    if (!onUpdateAiSettings || !openrouterModelDraft.trim()) return;
+    setSavingOrModel(true);
+    try {
+      await onUpdateAiSettings({ openrouter_model_id: openrouterModelDraft.trim() });
+    } catch (err: any) {
+      alert(err.message || 'Failed to save OpenRouter model');
+    } finally {
+      setSavingOrModel(false);
+    }
+  };
 
   const providers = [
     {
@@ -231,9 +262,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     {
       name: 'Groq Cloud Engine',
       description: 'High-speed model (openai/gpt-oss-120b) used as backup and primary when 9router is off',
-      status: 'Active (Always Ready)',
-      isActive: true,
+      status: isGroqActive ? 'Active' : 'Turned Off',
+      isActive: isGroqActive,
       envVar: 'GROQ_API_KEY',
+    },
+    {
+      name: 'OpenRouter Free Engine',
+      description: `Free model runner (${aiSettings?.openrouter_model_id || 'nvidia/nemotron-3-super-120b-a12b:free'})`,
+      status: !aiSettings?.openrouter_available
+        ? 'Missing OPENROUTER_API_KEY'
+        : isOpenRouterActive
+        ? 'Active'
+        : 'Turned Off',
+      isActive: Boolean(aiSettings?.openrouter_available) && isOpenRouterActive,
+      envVar: 'OPENROUTER_API_KEY',
     },
     {
       name: 'Deepgram Audio',
@@ -279,27 +321,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className={`${cardCls} space-y-5 p-6`}>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="max-w-xl text-xs leading-relaxed text-dim">
-              Switch or pause models whenever you want to cut down on API usage and save credits.
+              Choose your primary AI engine and toggle any provider on or off. If the primary engine hits a limit, the worker automatically falls back to the next enabled engine.
             </p>
-            <div className="flex items-center gap-3">
-              <span className={`text-xs font-semibold ${isRouterActive ? 'text-emerald-400' : 'text-amber-400'}`}>
-                {toggling
-                  ? 'Switching...'
-                  : isRouterActive
-                  ? '9router is ON (Click to turn off)'
-                  : '9router is OFF (Click to turn on)'}
-              </span>
-              <Toggle
-                checked={isRouterActive}
-                onChange={() => handleToggle()}
-                disabled={toggling}
-                label="9router AI engine"
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-dim">Primary:</span>
+              {(['9router', 'groq', 'openrouter'] as const).map((prov) => (
+                <button
+                  key={prov}
+                  type="button"
+                  disabled={toggling}
+                  onClick={() => handleUpdateAi({ primary_provider: prov })}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    primaryProvider === prov
+                      ? 'border-tally bg-tally/15 text-tally'
+                      : 'border-line bg-ink text-dim hover:text-white'
+                  }`}
+                >
+                  {prov === '9router' ? '9router' : prov === 'groq' ? 'Groq' : 'OpenRouter'}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Status Comparison Cards */}
-          <div className="grid grid-cols-1 gap-4 pt-1 md:grid-cols-2">
+          {/* 3-Engine Status Comparison Cards */}
+          <div className="grid grid-cols-1 gap-4 pt-1 md:grid-cols-3">
             {/* 9router Card */}
             <div
               className={`space-y-3 rounded-xl border p-4 transition-colors ${
@@ -307,21 +352,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-white">9router Gateway</span>
-                  <span className="rounded-md border border-line bg-ink px-2 py-0.5 font-mono text-[10px] text-dim">
-                    openai/gpt-6-luna
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-white">9router Gateway</div>
+                  <span className="mt-1 inline-block rounded-md border border-line bg-ink px-2 py-0.5 font-mono text-[10px] text-dim">
+                    {aiSettings?.router_model_id || 'openai/gpt-6-luna'}
                   </span>
                 </div>
-                {isRouterActive ? <Badge tone="ok">In use</Badge> : <Badge tone="neutral">Paused</Badge>}
+                <Toggle
+                  checked={isRouterActive}
+                  onChange={() => handleToggle()}
+                  disabled={toggling}
+                  label="Toggle 9router"
+                />
               </div>
               <p className="text-xs leading-relaxed text-dim">
-                Finds viral clips, relationship drama, and funny moments using GPT-6 Luna. Turn this off when you want to avoid high credit charges.
+                Finds viral clips, drama, and funny moments using GPT-6 Luna. Turn this off anytime to save credits.
               </p>
-              <div className="flex items-center justify-between border-t border-line pt-1 text-[11px] text-dim">
-                <span>Cost tier: Higher</span>
+              <div className="flex items-center justify-between border-t border-line pt-2 text-[11px] text-dim">
+                <span>{primaryProvider === '9router' ? 'Primary engine' : 'Fallback'}</span>
                 <span className={isRouterActive ? 'font-semibold text-emerald-400' : 'text-faint'}>
-                  {isRouterActive ? 'Active in clip detection' : '0 credits being used'}
+                  {isRouterActive ? 'Enabled' : 'Paused'}
                 </span>
               </div>
             </div>
@@ -329,28 +379,83 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {/* Groq Card */}
             <div
               className={`space-y-3 rounded-xl border p-4 transition-colors ${
-                !isRouterActive ? 'border-tally/40 bg-ink' : 'border-line bg-ink'
+                isGroqActive ? 'border-tally/40 bg-ink' : 'border-line bg-ink opacity-60'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-white">Groq GPT-OSS</span>
-                  <span className="rounded-md border border-line bg-ink px-2 py-0.5 font-mono text-[10px] text-dim">
-                    openai/gpt-oss-120b
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-white">Groq GPT-OSS</div>
+                  <span className="mt-1 inline-block rounded-md border border-line bg-ink px-2 py-0.5 font-mono text-[10px] text-dim">
+                    {aiSettings?.groq_model_id || 'openai/gpt-oss-120b'}
                   </span>
                 </div>
-                {!isRouterActive ? (
-                  <Badge tone="tally" dot="bg-tally animate-pulse-soft">Active primary</Badge>
-                ) : (
-                  <Badge tone="neutral">Fallback ready</Badge>
-                )}
+                <Toggle
+                  checked={isGroqActive}
+                  onChange={() => handleUpdateAi({ groq_enabled: !isGroqActive })}
+                  disabled={toggling}
+                  label="Toggle Groq"
+                />
               </div>
               <p className="text-xs leading-relaxed text-dim">
-                Ultra-fast model with strict highlight extraction. When 9router is paused, Groq immediately handles 100% of highlight detection.
+                Fast Groq cloud scoring. Automatically steps in when 9router is paused or unavailable.
               </p>
-              <div className="flex items-center justify-between border-t border-line pt-1 text-[11px] text-dim">
-                <span>Cost tier: Low cost</span>
-                <span className="font-semibold text-emerald-400">Always available</span>
+              <div className="flex items-center justify-between border-t border-line pt-2 text-[11px] text-dim">
+                <span>{primaryProvider === 'groq' ? 'Primary engine' : 'Fallback'}</span>
+                <span className={isGroqActive ? 'font-semibold text-emerald-400' : 'text-faint'}>
+                  {isGroqActive ? 'Enabled' : 'Paused'}
+                </span>
+              </div>
+            </div>
+
+            {/* OpenRouter Free Card */}
+            <div
+              className={`space-y-3 rounded-xl border p-4 transition-colors ${
+                isOpenRouterActive ? 'border-tally/40 bg-ink' : 'border-line bg-ink opacity-60'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-white">OpenRouter (Free)</div>
+                  <span className="mt-1 inline-block truncate rounded-md border border-line bg-ink px-2 py-0.5 font-mono text-[10px] text-dim">
+                    {aiSettings?.openrouter_model_id || 'nvidia/nemotron-3-super-120b-a12b:free'}
+                  </span>
+                </div>
+                <Toggle
+                  checked={isOpenRouterActive}
+                  onChange={() => handleUpdateAi({ openrouter_enabled: !isOpenRouterActive })}
+                  disabled={toggling}
+                  label="Toggle OpenRouter"
+                />
+              </div>
+              <p className="text-xs leading-relaxed text-dim">
+                Uses free OpenRouter models (like NVIDIA Nemotron Super Free) with zero per-token cost.
+              </p>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={openrouterModelDraft}
+                  onChange={(e) => setOpenrouterModelDraft(e.target.value)}
+                  placeholder="nvidia/nemotron-3-super-120b-a12b:free"
+                  className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-2.5 py-1 font-mono text-[11px] text-white focus:border-accent focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveOpenRouterModel}
+                  disabled={savingOrModel}
+                  className="rounded-lg border border-line bg-panel2 px-2.5 py-1 text-[11px] font-semibold text-white hover:border-lineS disabled:opacity-50"
+                >
+                  {savingOrModel ? '...' : 'Save'}
+                </button>
+              </div>
+              <div className="flex items-center justify-between border-t border-line pt-2 text-[11px] text-dim">
+                <span>{primaryProvider === 'openrouter' ? 'Primary engine' : 'Fallback'}</span>
+                <span className={aiSettings?.openrouter_available ? 'font-semibold text-emerald-400' : 'text-amber-400'}>
+                  {aiSettings?.openrouter_available
+                    ? isOpenRouterActive
+                      ? 'Key ready'
+                      : 'Paused'
+                    : 'Add OPENROUTER_API_KEY'}
+                </span>
               </div>
             </div>
           </div>
@@ -359,8 +464,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex items-start gap-3 rounded-xl border border-line bg-ink p-3.5 text-xs">
             <Zap className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
             <p className="leading-relaxed text-dim">
-              <strong className="text-white">Credit-Saving Mode: </strong>
-              Whenever you turn off 9router, the worker completely stops calling 9router. No extra setup is needed — Groq takes over right away to score transcripts and generate clips without spending your 9router balance.
+              <strong className="text-white">Smart Failover: </strong>
+              If your primary engine hits a rate limit (429) or runs out of credits, the worker automatically tries the next enabled engine (OpenRouter, Groq, or 9router) without throwing away your recorded segments.
             </p>
           </div>
         </div>

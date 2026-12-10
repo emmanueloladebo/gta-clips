@@ -214,11 +214,15 @@ export interface HealthStatus {
 
 export interface AiModelSettings {
   router_enabled: boolean;
-  primary_provider: '9router' | 'groq';
+  groq_enabled?: boolean;
+  openrouter_enabled?: boolean;
+  primary_provider: '9router' | 'groq' | 'openrouter';
   router_model_id: string;
   groq_model_id: string;
+  openrouter_model_id?: string;
   router_available: boolean;
   groq_available: boolean;
+  openrouter_available?: boolean;
 }
 
 export type AccessType = 'standard' | 'trial';

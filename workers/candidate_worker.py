@@ -212,9 +212,15 @@ class GroqCandidateWorker:
         self.groq_base_url = settings.GROQ_BASE_URL.rstrip("/")
         self.groq_model_id = settings.GROQ_MODEL_ID or "openai/gpt-oss-120b"
 
+        # Third / Free: OpenRouter
+        self.openrouter_api_key = settings.OPENROUTER_API_KEY
+        self.openrouter_base_url = settings.OPENROUTER_BASE_URL.rstrip("/")
+        self.openrouter_model_id = settings.OPENROUTER_MODEL_ID or "nvidia/nemotron-3-super-120b-a12b:free"
+
         self.vision_enabled = settings.VISION_MODEL_ENABLED
         self.vision_model_id = settings.VISION_MODEL_ID
         self.max_retries = 3
+        self.last_score_failed = False
 
     def build_prompt(
         self,
@@ -370,8 +376,11 @@ Respond with valid JSON only."""
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         }
+        if "openrouter.ai" in base_url:
+            headers["HTTP-Referer"] = "https://clipstudio.app"
+            headers["X-Title"] = settings.APP_NAME or "Clip Studio"
         body: Dict[str, Any] = {
             "model": model_id,
             "messages": [
@@ -393,8 +402,8 @@ Respond with valid JSON only."""
                     if resp.status_code == 200:
                         data = resp.json()
                         content = data["choices"][0]["message"]["content"]
-                        # Clean potential markdown fences
-                        clean_content = content.strip()
+                        # Clean potential <think> blocks and markdown fences
+                        clean_content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
                         if clean_content.startswith("```"):
                             lines = clean_content.split("\n")
                             if lines[0].startswith("```"):
@@ -402,6 +411,12 @@ Respond with valid JSON only."""
                             if lines and lines[-1].startswith("```"):
                                 lines = lines[:-1]
                             clean_content = "\n".join(lines).strip()
+                        # Extract outermost JSON object if extra prose surrounds it
+                        if not clean_content.startswith("{"):
+                            first_brace = clean_content.find("{")
+                            last_brace = clean_content.rfind("}")
+                            if first_brace != -1 and last_brace > first_brace:
+                                clean_content = clean_content[first_brace:last_brace + 1]
                         payload = GroqScoringPayload.model_validate_json(clean_content)
                         logger.info(f"{provider_name} ({model_id}) extracted {len(payload.highlights)} highlights.")
                         # Stash the provider-reported token usage so cost accounting
@@ -415,8 +430,14 @@ Respond with valid JSON only."""
                             "provider": provider_name,
                         }
                         return payload
+                    elif resp.status_code == 400 and "response_format" in body and "openrouter" in provider_name.lower():
+                        logger.warning(f"{provider_name} rejected response_format=json_object, retrying without it...")
+                        body.pop("response_format", None)
+                        continue
                     elif resp.status_code in [429, 500, 502, 503]:
                         logger.warning(f"{provider_name} returned status {resp.status_code}, retrying...")
+                        if attempt == self.max_retries - 1:
+                            raise RuntimeError(f"{provider_name} returned status {resp.status_code} after {self.max_retries} attempts")
                         await asyncio.sleep(delay)
                         delay *= 2
                     else:
@@ -428,8 +449,7 @@ Respond with valid JSON only."""
                     logger.error(f"All {provider_name} attempts failed: {e}")
                     raise
                 await asyncio.sleep(delay)
-                delay *= 2
-        return GroqScoringPayload()
+        raise RuntimeError(f"{provider_name} failed after {self.max_retries} attempts")
 
     async def score_transcript(
         self,
@@ -468,9 +488,13 @@ Respond with valid JSON only."""
 
         # Query dynamic AI engine settings from system configuration
         router_enabled = True
+        groq_enabled = True
+        openrouter_enabled = True
         primary_provider = "9router"
         router_model = self.router_model_id
         groq_model = self.groq_model_id
+        openrouter_model = self.openrouter_model_id
+        self.last_score_failed = False
 
         try:
             async with AsyncSessionLocal() as db:
@@ -478,43 +502,79 @@ Respond with valid JSON only."""
                 for c in configs:
                     if c.key == "router_enabled":
                         router_enabled = (c.value.lower() == "true")
+                    elif c.key == "groq_enabled":
+                        groq_enabled = (c.value.lower() == "true")
+                    elif c.key == "openrouter_enabled":
+                        openrouter_enabled = (c.value.lower() == "true")
                     elif c.key == "primary_provider":
                         primary_provider = c.value.lower()
                     elif c.key == "router_model_id" and c.value.strip():
                         router_model = c.value.strip()
                     elif c.key == "groq_model_id" and c.value.strip():
                         groq_model = c.value.strip()
+                    elif c.key == "openrouter_model_id" and c.value.strip():
+                        openrouter_model = c.value.strip()
         except Exception as e:
             logger.warning(f"Could not read dynamic system config: {e}")
 
+        attempted = 0
+        succeeded = 0
+
         async def call_router() -> GroqScoringPayload:
+            nonlocal attempted, succeeded
             if not self.router_api_key or not router_enabled:
                 return GroqScoringPayload()
+            attempted += 1
             try:
-                return await self._call_llm(
+                res = await self._call_llm(
                     base_url=self.router_base_url,
                     api_key=self.router_api_key,
                     model_id=router_model,
                     prompt=prompt,
                     provider_name="9router"
                 )
+                succeeded += 1
+                return res
             except Exception as e:
                 logger.warning(f"9router ({router_model}) failed: {e}")
                 return GroqScoringPayload()
 
         async def call_groq() -> GroqScoringPayload:
-            if not self.groq_api_key:
+            nonlocal attempted, succeeded
+            if not self.groq_api_key or not groq_enabled:
                 return GroqScoringPayload()
+            attempted += 1
             try:
-                return await self._call_llm(
+                res = await self._call_llm(
                     base_url=self.groq_base_url,
                     api_key=self.groq_api_key,
                     model_id=groq_model,
                     prompt=prompt,
                     provider_name="Groq/GPT-OSS"
                 )
+                succeeded += 1
+                return res
             except Exception as e:
                 logger.error(f"Groq ({groq_model}) failed: {e}")
+                return GroqScoringPayload()
+
+        async def call_openrouter() -> GroqScoringPayload:
+            nonlocal attempted, succeeded
+            if not self.openrouter_api_key or not openrouter_enabled:
+                return GroqScoringPayload()
+            attempted += 1
+            try:
+                res = await self._call_llm(
+                    base_url=self.openrouter_base_url,
+                    api_key=self.openrouter_api_key,
+                    model_id=openrouter_model,
+                    prompt=prompt,
+                    provider_name="OpenRouter"
+                )
+                succeeded += 1
+                return res
+            except Exception as e:
+                logger.error(f"OpenRouter ({openrouter_model}) failed: {e}")
                 return GroqScoringPayload()
 
         def _accept(payload: GroqScoringPayload) -> bool:
@@ -523,31 +583,35 @@ Respond with valid JSON only."""
                 return True
             return False
 
-        if primary_provider == "groq" or not router_enabled:
-            # Groq primary
-            logger.info(f"Evaluating with Groq ({groq_model}) [9router enabled: {router_enabled}]")
-            payload = await call_groq()
-            if _accept(payload):
-                return payload.highlights
-            if router_enabled:
-                logger.info(f"Falling back to 9router ({router_model})")
+        order = [primary_provider, "openrouter", "groq", "9router"]
+        seen_providers = []
+        for p in order:
+            if p not in seen_providers:
+                seen_providers.append(p)
+
+        for idx, prov in enumerate(seen_providers):
+            if prov == "9router" and router_enabled and self.router_api_key:
+                logger.info(f"{'Evaluating' if idx == 0 else 'Falling back to'} 9router ({router_model})")
                 payload = await call_router()
                 if _accept(payload):
                     return payload.highlights
-        else:
-            # 9router primary
-            logger.info(f"Evaluating with 9router ({router_model})")
-            payload = await call_router()
-            if _accept(payload):
-                return payload.highlights
-            logger.info(f"Falling back to Groq ({groq_model})")
-            payload = await call_groq()
-            if _accept(payload):
-                return payload.highlights
+            elif prov == "groq" and groq_enabled and self.groq_api_key:
+                logger.info(f"{'Evaluating' if idx == 0 else 'Falling back to'} Groq ({groq_model})")
+                payload = await call_groq()
+                if _accept(payload):
+                    return payload.highlights
+            elif prov == "openrouter" and openrouter_enabled and self.openrouter_api_key:
+                logger.info(f"{'Evaluating' if idx == 0 else 'Falling back to'} OpenRouter ({openrouter_model})")
+                payload = await call_openrouter()
+                if _accept(payload):
+                    return payload.highlights
+
+        if attempted > 0 and succeeded == 0:
+            self.last_score_failed = True
 
         # Do not fabricate highlights for production footage when no scorer is available.
-        if not self.router_api_key and not self.groq_api_key:
-            logger.warning("No LLM API keys configured. TikTok transcript fallback may still produce a clip.")
+        if not self.router_api_key and not self.groq_api_key and not self.openrouter_api_key:
+            logger.warning("No LLM API keys configured.")
         return []
 
     def _generate_mock_highlights(self, duration_seconds: float) -> List[HighlightCandidateScoring]:
@@ -755,6 +819,10 @@ Respond with valid JSON only."""
                 logger.info(
                     f"Segment {segment.id} kept one borderline TikTok moment "
                     f"(score {viral_highlights[0].score:.1f} >= floor {settings.FALLBACK_MIN_SCORE})."
+                )
+            elif not viral_highlights and getattr(self, "last_score_failed", False):
+                logger.warning(
+                    f"Segment {segment.id}: all enabled AI providers failed (e.g. 429/timeout); keeping raw video on scratch disk."
                 )
             elif not viral_highlights:
                 logger.info(f"Segment {segment.id} has 0 qualifying highlights (score >= {settings.VIRAL_SCORE_THRESHOLD}). Purging raw video to save scratch disk.")
