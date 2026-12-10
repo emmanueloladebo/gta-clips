@@ -223,7 +223,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const isOpenRouterActive = aiSettings?.openrouter_enabled ?? true;
   const primaryProvider = aiSettings?.primary_provider ?? '9router';
   const [openrouterModelDraft, setOpenrouterModelDraft] = useState(
-    aiSettings?.openrouter_model_id || 'nvidia/nemotron-3-super-120b-a12b:free',
+    aiSettings?.openrouter_model_id || 'nvidia/nemotron-3-ultra-550b-a55b:free',
   );
   const [savingOrModel, setSavingOrModel] = useState(false);
 
@@ -268,7 +268,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     },
     {
       name: 'OpenRouter Free Engine',
-      description: `Free model runner (${aiSettings?.openrouter_model_id || 'nvidia/nemotron-3-super-120b-a12b:free'})`,
+      description: `Free model runner (${aiSettings?.openrouter_model_id || 'nvidia/nemotron-3-ultra-550b-a55b:free'})`,
       status: !aiSettings?.openrouter_available
         ? 'Missing OPENROUTER_API_KEY'
         : isOpenRouterActive
@@ -417,7 +417,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="min-w-0">
                   <div className="text-sm font-semibold text-white">OpenRouter (Free)</div>
                   <span className="mt-1 inline-block truncate rounded-md border border-line bg-ink px-2 py-0.5 font-mono text-[10px] text-dim">
-                    {aiSettings?.openrouter_model_id || 'nvidia/nemotron-3-super-120b-a12b:free'}
+                    {aiSettings?.openrouter_model_id || 'nvidia/nemotron-3-ultra-550b-a55b:free'}
                   </span>
                 </div>
                 <Toggle
@@ -428,14 +428,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
               </div>
               <p className="text-xs leading-relaxed text-dim">
-                Uses free OpenRouter models (like NVIDIA Nemotron Super Free) with zero per-token cost.
+                Uses free OpenRouter models (Nemotron 3 Ultra 550B or Nano Omni 30B) with zero per-token cost.
               </p>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { label: 'Nemotron 3 Ultra 550B', id: 'nvidia/nemotron-3-ultra-550b-a55b:free' },
+                  { label: 'Nemotron 3 Nano Omni 30B', id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free' },
+                ].map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setOpenrouterModelDraft(preset.id);
+                      handleUpdateAi({ openrouter_model_id: preset.id });
+                    }}
+                    className={`rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                      (aiSettings?.openrouter_model_id || openrouterModelDraft) === preset.id
+                        ? 'border-tally bg-tally/15 text-tally'
+                        : 'border-line bg-panel text-dim hover:text-white'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
               <div className="flex items-center gap-1.5">
                 <input
                   type="text"
                   value={openrouterModelDraft}
                   onChange={(e) => setOpenrouterModelDraft(e.target.value)}
-                  placeholder="nvidia/nemotron-3-super-120b-a12b:free"
+                  placeholder="nvidia/nemotron-3-ultra-550b-a55b:free"
                   className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-2.5 py-1 font-mono text-[11px] text-white focus:border-accent focus:outline-none"
                 />
                 <button

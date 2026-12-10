@@ -215,7 +215,7 @@ class GroqCandidateWorker:
         # Third / Free: OpenRouter
         self.openrouter_api_key = settings.OPENROUTER_API_KEY
         self.openrouter_base_url = settings.OPENROUTER_BASE_URL.rstrip("/")
-        self.openrouter_model_id = settings.OPENROUTER_MODEL_ID or "nvidia/nemotron-3-super-120b-a12b:free"
+        self.openrouter_model_id = settings.OPENROUTER_MODEL_ID or "nvidia/nemotron-3-ultra-550b-a55b:free"
 
         self.vision_enabled = settings.VISION_MODEL_ENABLED
         self.vision_model_id = settings.VISION_MODEL_ID

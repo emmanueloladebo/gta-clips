@@ -76,7 +76,7 @@ async def get_ai_model_settings(
     openrouter_model_id = await get_or_set_config(
         db,
         "openrouter_model_id",
-        settings.OPENROUTER_MODEL_ID or "nvidia/nemotron-3-super-120b-a12b:free",
+        settings.OPENROUTER_MODEL_ID or "nvidia/nemotron-3-ultra-550b-a55b:free",
     )
     await db.commit()
 
