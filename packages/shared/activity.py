@@ -294,3 +294,153 @@ async def summarize_activity(
             entry["clips_viewed"] += count
 
     return summary
+
+
+async def get_daily_analytics(
+    db: AsyncSession,
+    days: int = 14,
+    user_id: Optional[int] = None,
+    tz_offset_minutes: int = 0,
+) -> Dict[str, Any]:
+    """
+    Day-by-day clipper analytics over the last `days` days (localised by `tz_offset_minutes`,
+    which matches JS `new Date().getTimezoneOffset()`, i.e. UTC - local in minutes).
+    """
+    from datetime import timedelta, timezone
+
+    days = max(1, min(int(days), 90))
+    offset = timedelta(minutes=-int(tz_offset_minutes or 0))
+    now_local = datetime.now(timezone.utc) + offset
+    today_date = now_local.date()
+    yesterday_date = today_date - timedelta(days=1)
+    start_date = today_date - timedelta(days=days - 1)
+    # Query slightly wider in UTC to cover timezone shifts cleanly.
+    query_since_utc = datetime.combine(start_date, datetime.min.time(), tzinfo=timezone.utc) - timedelta(hours=24)
+
+    users_stmt = select(User).order_by(User.is_admin.asc(), User.username.asc())
+    if user_id is not None:
+        users_stmt = users_stmt.where(User.id == user_id)
+    users = (await db.execute(users_stmt)).scalars().all()
+    user_map = {u.id: u for u in users}
+
+    ev_stmt = (
+        select(ActivityEvent)
+        .where(
+            ActivityEvent.created_at >= query_since_utc,
+            ActivityEvent.user_id.isnot(None),
+        )
+        .order_by(ActivityEvent.created_at.asc())
+    )
+    if user_id is not None:
+        ev_stmt = ev_stmt.where(ActivityEvent.user_id == user_id)
+    events = (await db.execute(ev_stmt)).scalars().all()
+
+    date_keys = [(start_date + timedelta(days=i)).isoformat() for i in range(days)]
+    daily_totals: Dict[str, Dict[str, Any]] = {
+        d: {
+            "date": d,
+            "clips_downloaded": 0,
+            "clips_viewed": 0,
+            "visits": 0,
+            "logins": 0,
+            "active_users": set(),
+        }
+        for d in date_keys
+    }
+
+    per_user_daily: Dict[int, Dict[str, Dict[str, int]]] = {}
+    per_user_last_seen: Dict[int, datetime] = {}
+
+    for ev in events:
+        uid = ev.user_id
+        if uid is None or uid not in user_map:
+            continue
+        ts = ev.created_at
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        local_day = (ts + offset).date().isoformat()
+        if local_day not in daily_totals:
+            continue
+
+        if uid not in per_user_last_seen or ts > per_user_last_seen[uid]:
+            per_user_last_seen[uid] = ts
+
+        u_days = per_user_daily.setdefault(uid, {})
+        u_day = u_days.setdefault(local_day, {"clips_downloaded": 0, "clips_viewed": 0, "visits": 0, "logins": 0})
+        d_bucket = daily_totals[local_day]
+        d_bucket["active_users"].add(uid)
+
+        meta = ev.metadata_json if isinstance(ev.metadata_json, dict) else {}
+        if ev.action == CLIP_DOWNLOADED:
+            qty = int(meta.get("clip_count") or 1) if meta.get("bulk") else 1
+            qty = max(1, qty)
+            d_bucket["clips_downloaded"] += qty
+            u_day["clips_downloaded"] += qty
+        elif ev.action == CLIP_VIEWED:
+            d_bucket["clips_viewed"] += 1
+            u_day["clips_viewed"] += 1
+        elif ev.action == VISIT:
+            d_bucket["visits"] += 1
+            u_day["visits"] += 1
+        elif ev.action == LOGIN_SUCCESS:
+            d_bucket["logins"] += 1
+            u_day["logins"] += 1
+
+    today_str = today_date.isoformat()
+    yesterday_str = yesterday_date.isoformat()
+
+    daily_series = [
+        {
+            "date": d["date"],
+            "clips_downloaded": d["clips_downloaded"],
+            "clips_viewed": d["clips_viewed"],
+            "visits": d["visits"],
+            "logins": d["logins"],
+            "active_clippers": len(d["active_users"]),
+        }
+        for d in daily_totals.values()
+    ]
+
+    clippers_out = []
+    for u in users:
+        u_days = per_user_daily.get(u.id, {})
+        t_day = u_days.get(today_str, {})
+        y_day = u_days.get(yesterday_str, {})
+        clippers_out.append({
+            "user_id": u.id,
+            "username": u.username,
+            "email": u.email,
+            "is_admin": u.is_admin,
+            "is_active": u.is_active,
+            "today_downloaded": t_day.get("clips_downloaded", 0),
+            "today_viewed": t_day.get("clips_viewed", 0),
+            "yesterday_downloaded": y_day.get("clips_downloaded", 0),
+            "yesterday_viewed": y_day.get("clips_viewed", 0),
+            "period_downloaded": sum(v["clips_downloaded"] for v in u_days.values()),
+            "period_viewed": sum(v["clips_viewed"] for v in u_days.values()),
+            "period_visits": sum(v["visits"] for v in u_days.values()),
+            "last_seen_at": per_user_last_seen.get(u.id).isoformat() if per_user_last_seen.get(u.id) else None,
+        })
+
+    # Sort non-admin clippers by period downloads desc, then views desc
+    clippers_out.sort(key=lambda c: (c["is_admin"], -c["period_downloaded"], -c["period_viewed"], c["username"]))
+
+    today_bucket = daily_totals.get(today_str, {})
+    yesterday_bucket = daily_totals.get(yesterday_str, {})
+    return {
+        "days": days,
+        "today": today_str,
+        "yesterday": yesterday_str,
+        "summary": {
+            "today_downloaded": today_bucket.get("clips_downloaded", 0),
+            "today_viewed": today_bucket.get("clips_viewed", 0),
+            "today_active_clippers": len(today_bucket.get("active_users", set())),
+            "yesterday_downloaded": yesterday_bucket.get("clips_downloaded", 0),
+            "yesterday_viewed": yesterday_bucket.get("clips_viewed", 0),
+            "period_downloaded": sum(d["clips_downloaded"] for d in daily_series),
+            "period_viewed": sum(d["clips_viewed"] for d in daily_series),
+            "total_clippers": sum(1 for u in users if not u.is_admin),
+        },
+        "daily": daily_series,
+        "clippers": clippers_out,
+    }

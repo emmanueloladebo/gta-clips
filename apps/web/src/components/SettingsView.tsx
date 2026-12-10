@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Sliders, Shield, CheckCircle2, Key, Cpu, Zap, Users, UserPlus, Trash2,
-  History, Clock, Download, Eye, LogIn, Loader2,
+  History, Clock, Download, Eye, LogIn, Loader2, BarChart3,
 } from 'lucide-react';
-import { ActivityEvent, AccessType, HealthStatus, AiModelSettings, Streamer, UserProfile } from '../types';
+import {
+  ActivityEvent, AccessType, DailyAnalyticsResponse, HealthStatus,
+  AiModelSettings, Streamer, UserProfile,
+} from '../types';
 import { api } from '../api';
 import {
   PageHeader, SectionTitle, Badge, Toggle, Modal, cardCls, insetCls, inputCls,
@@ -51,6 +54,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [activityFor, setActivityFor] = useState<UserProfile | null>(null);
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
+  const [analytics, setAnalytics] = useState<DailyAnalyticsResponse | null>(null);
+  const [analyticsDays, setAnalyticsDays] = useState<7 | 14 | 30>(14);
+  const [analyticsUserId, setAnalyticsUserId] = useState<number | undefined>(undefined);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
 
   // Two channels can share a display name (a Twitch Larry and a TikTok Larry).
   // Add the platform only where names actually collide, so chips stay short.
@@ -63,7 +70,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       counts[s.display_name] > 1 ? `${s.display_name} (${s.platform})` : s.display_name;
   }, [streamers]);
 
-  const loadUsers = async () => {    try {
+  const loadUsers = async () => {
+    try {
       const list = await api.getUsers();
       setUsers(list);
     } catch {
@@ -71,12 +79,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const loadAnalytics = async (daysVal = analyticsDays, uidVal = analyticsUserId) => {
+    setAnalyticsLoading(true);
+    try {
+      const data = await api.getDailyAnalytics(daysVal, uidVal);
+      setAnalytics(data);
+    } catch {
+      // ignore if non-admin
+    } finally {
+      setAnalyticsLoading(false);
+    }
+  };
+
   useEffect(() => {
     loadUsers();
+    loadAnalytics(analyticsDays, analyticsUserId);
     // Trial countdowns and activity numbers drift, so refresh the panel while it
     // is open. One minute is frequent enough without being noisy.
-    const interval = setInterval(loadUsers, 60_000);
+    const interval = setInterval(() => {
+      loadUsers();
+      loadAnalytics(analyticsDays, analyticsUserId);
+    }, 60_000);
     return () => clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const toggleNewStreamer = (id: number) => {
@@ -569,6 +594,206 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* ── Daily Clipper Analytics ──────────────────────────── */}
+      <section className="space-y-3">
+        <SectionTitle>
+          <span className="inline-flex items-center gap-2">
+            <BarChart3 className="h-3.5 w-3.5 text-tally" />
+            Daily Clipper Analytics
+          </span>
+        </SectionTitle>
+
+        <div className={`${cardCls} space-y-5 p-6`}>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs leading-relaxed text-dim">
+              Track daily clip downloads, views, and visits per day or per clipper instead of only all-time totals.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={analyticsUserId ?? ''}
+                onChange={(e) => {
+                  const uid = e.target.value ? Number(e.target.value) : undefined;
+                  setAnalyticsUserId(uid);
+                  loadAnalytics(analyticsDays, uid);
+                }}
+                className={`${selectCls} !py-1.5 !text-xs`}
+              >
+                <option value="">All accounts</option>
+                {users.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.username}{u.is_admin ? ' (Admin)' : ''}
+                  </option>
+                ))}
+              </select>
+              {([7, 14, 30] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => {
+                    setAnalyticsDays(d);
+                    loadAnalytics(d, analyticsUserId);
+                  }}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    analyticsDays === d
+                      ? 'border-tally bg-tally/15 text-tally'
+                      : 'border-line bg-ink text-dim hover:text-white'
+                  }`}
+                >
+                  {d}d
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {analytics ? (
+            <>
+              {/* Summary KPIs */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className={`${insetCls} p-3.5`}>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Today Downloads</div>
+                  <div className="mt-1 font-display text-2xl font-bold text-white">
+                    {analytics.summary.today_downloaded}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-dim">
+                    Yesterday: {analytics.summary.yesterday_downloaded}
+                  </div>
+                </div>
+                <div className={`${insetCls} p-3.5`}>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Today Views</div>
+                  <div className="mt-1 font-display text-2xl font-bold text-white">
+                    {analytics.summary.today_viewed}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-dim">
+                    Yesterday: {analytics.summary.yesterday_viewed}
+                  </div>
+                </div>
+                <div className={`${insetCls} p-3.5`}>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Active Today</div>
+                  <div className="mt-1 font-display text-2xl font-bold text-white">
+                    {analytics.summary.today_active_clippers}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-dim">
+                    of {analytics.summary.total_clippers} clippers
+                  </div>
+                </div>
+                <div className={`${insetCls} p-3.5`}>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">{analytics.days}d Total</div>
+                  <div className="mt-1 font-display text-2xl font-bold text-white">
+                    {analytics.summary.period_downloaded}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-dim">
+                    {analytics.summary.period_viewed} views
+                  </div>
+                </div>
+              </div>
+
+              {/* Day-by-day visual chart */}
+              {(() => {
+                const maxVal = Math.max(
+                  1,
+                  ...analytics.daily.map((d) => Math.max(d.clips_downloaded, d.clips_viewed)),
+                );
+                return (
+                  <div className={`${insetCls} space-y-3 p-4`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-white">Day-by-Day Activity</span>
+                      <div className="flex items-center gap-4 text-[11px] text-dim">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2 w-2 rounded-sm bg-tally" /> Downloads
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2 w-2 rounded-sm bg-sky-400" /> Views
+                        </span>
+                        {analyticsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-dim" />}
+                      </div>
+                    </div>
+                    <div className="flex h-36 items-end gap-1.5 overflow-x-auto pb-1">
+                      {analytics.daily.map((d) => {
+                        const dlPct = Math.round((d.clips_downloaded / maxVal) * 100);
+                        const vwPct = Math.round((d.clips_viewed / maxVal) * 100);
+                        const label = d.date.slice(5);
+                        return (
+                          <div
+                            key={d.date}
+                            title={`${d.date}: ${d.clips_downloaded} downloads, ${d.clips_viewed} views, ${d.active_clippers} active`}
+                            className="flex min-w-[26px] flex-1 flex-col items-center gap-1"
+                          >
+                            <div className="flex h-24 w-full items-end justify-center gap-0.5">
+                              <div
+                                style={{ height: `${Math.max(d.clips_downloaded > 0 ? 6 : 2, dlPct)}%` }}
+                                className={`w-2.5 rounded-t ${d.clips_downloaded > 0 ? 'bg-tally' : 'bg-line'}`}
+                              />
+                              <div
+                                style={{ height: `${Math.max(d.clips_viewed > 0 ? 6 : 2, vwPct)}%` }}
+                                className={`w-2.5 rounded-t ${d.clips_viewed > 0 ? 'bg-sky-400' : 'bg-line'}`}
+                              />
+                            </div>
+                            <span className="font-mono text-[9px] text-faint">{label}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Per-clipper daily breakdown table */}
+              {analytics.clippers.length > 0 && (
+                <div className="overflow-x-auto rounded-xl border border-line">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-line bg-ink text-[11px] uppercase tracking-wide text-faint">
+                      <tr>
+                        <th className="px-3.5 py-2.5">Account</th>
+                        <th className="px-3.5 py-2.5">Today (DL / View)</th>
+                        <th className="px-3.5 py-2.5">Yesterday (DL / View)</th>
+                        <th className="px-3.5 py-2.5">{analytics.days}d Total</th>
+                        <th className="px-3.5 py-2.5">Last Visit</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {analytics.clippers.map((c) => (
+                        <tr
+                          key={c.user_id}
+                          onClick={() => {
+                            const nextId = analyticsUserId === c.user_id ? undefined : c.user_id;
+                            setAnalyticsUserId(nextId);
+                            loadAnalytics(analyticsDays, nextId);
+                          }}
+                          className={`cursor-pointer transition-colors hover:bg-panel2/60 ${
+                            analyticsUserId === c.user_id ? 'bg-tally/10' : ''
+                          }`}
+                        >
+                          <td className="px-3.5 py-2.5 font-semibold text-white">
+                            {c.username}{' '}
+                            {c.is_admin && <Badge tone="neutral">Admin</Badge>}
+                          </td>
+                          <td className="px-3.5 py-2.5 font-mono text-white">
+                            {c.today_downloaded} <span className="text-faint">/</span> {c.today_viewed}
+                          </td>
+                          <td className="px-3.5 py-2.5 font-mono text-dim">
+                            {c.yesterday_downloaded} <span className="text-faint">/</span> {c.yesterday_viewed}
+                          </td>
+                          <td className="px-3.5 py-2.5 font-mono text-dim">
+                            {c.period_downloaded} DL · {c.period_viewed} views · {c.period_visits} visits
+                          </td>
+                          <td className="px-3.5 py-2.5 text-dim">
+                            {c.last_seen_at ? relativeTime(c.last_seen_at) : 'Never'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="flex items-center gap-2 py-6 text-xs text-dim">
+              <Loader2 className="h-4 w-4 animate-spin" /> Loading daily analytics...
+            </div>
+          )}
         </div>
       </section>
 

@@ -278,3 +278,46 @@ export interface SegmentSearchItem {
   match_offset_sec?: number | null;
   on_disk: boolean;
 }
+
+export interface DailyAnalyticsDay {
+  date: string;
+  clips_downloaded: number;
+  clips_viewed: number;
+  visits: number;
+  logins: number;
+  active_clippers: number;
+}
+
+export interface ClipperAnalyticsRow {
+  user_id: number;
+  username: string;
+  email: string;
+  is_admin: boolean;
+  is_active: boolean;
+  today_downloaded: number;
+  today_viewed: number;
+  yesterday_downloaded: number;
+  yesterday_viewed: number;
+  period_downloaded: number;
+  period_viewed: number;
+  period_visits: number;
+  last_seen_at: string | null;
+}
+
+export interface DailyAnalyticsResponse {
+  days: number;
+  today: string;
+  yesterday: string;
+  summary: {
+    today_downloaded: number;
+    today_viewed: number;
+    today_active_clippers: number;
+    yesterday_downloaded: number;
+    yesterday_viewed: number;
+    period_downloaded: number;
+    period_viewed: number;
+    total_clippers: number;
+  };
+  daily: DailyAnalyticsDay[];
+  clippers: ClipperAnalyticsRow[];
+}

@@ -23,7 +23,7 @@ from packages.shared.schemas import (
 from packages.shared.activity import (
     LOGIN_SUCCESS, LOGIN_FAILED, LOGOUT,
     get_active_grant, get_active_grants, grant_is_expired, serialize_grant,
-    replace_grant, summarize_activity, trial_expiry, record_event, record_visit,
+    replace_grant, summarize_activity, get_daily_analytics, trial_expiry, record_event, record_visit,
 )
 from apps.api.ratelimit import check_login_rate, check_register_rate
 from apps.api.auth import (
@@ -235,6 +235,23 @@ async def user_activity(
         )
         for row in rows
     ]
+
+
+@router.get("/analytics/daily")
+async def daily_clipper_analytics(
+    days: int = 14,
+    user_id: Optional[int] = None,
+    tz_offset_minutes: int = 0,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    """Day-by-day downloads, views, visits, and per-clipper breakdown (admin only)."""
+    return await get_daily_analytics(
+        db,
+        days=days,
+        user_id=user_id,
+        tz_offset_minutes=tz_offset_minutes,
+    )
 
 
 @router.post("/users", response_model=UserResponse, status_code=status.HTTP_201_CREATED)

@@ -1,7 +1,7 @@
 import {
   Streamer, Clip, Candidate, DestinationAccount,
   PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile,
-  ActivityEvent, AccessType, SegmentSearchItem
+  ActivityEvent, AccessType, SegmentSearchItem, DailyAnalyticsResponse
 } from './types';
 
 const API_BASE = '/api';
@@ -67,6 +67,14 @@ export const api = {
   getUsers: () => request<UserProfile[]>('/auth/users'),
   getUserActivity: (id: number, limit = 50) =>
     request<ActivityEvent[]>(`/auth/users/${id}/activity?limit=${limit}`),
+  getDailyAnalytics: (days = 14, userId?: number) => {
+    const params = new URLSearchParams({
+      days: String(days),
+      tz_offset_minutes: String(new Date().getTimezoneOffset()),
+    });
+    if (userId) params.set('user_id', String(userId));
+    return request<DailyAnalyticsResponse>(`/auth/analytics/daily?${params.toString()}`);
+  },
   createClipperUser: (data: {
     username: string;
     email: string;
