@@ -11,6 +11,17 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { SegmentSearchItem, Streamer } from '../types';
+import {
+  Badge,
+  PageHeader,
+  btnGhost,
+  btnPrimary,
+  cardCls,
+  cardHoverCls,
+  inputCls,
+  insetCls,
+  selectCls,
+} from '../ui';
 
 interface SegmentsViewProps {
   streamers: Streamer[];
@@ -78,7 +89,6 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
 
   const handleWatch = (seg: SegmentSearchItem) => {
     setActiveSegment(seg);
-    // Scroll video into view on mobile
     if (window.innerWidth < 1024 && videoRef.current) {
       videoRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
@@ -118,47 +128,47 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-xl border border-hairline bg-surface p-4">
-        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-ink">Live Scratch Segments</h2>
-            <p className="text-xs text-dim">
-              Search what was said in the last 4 hours, watch segments, or join up to 6 segments into one MP4.
-            </p>
-          </div>
-          {selectedIds.length > 0 && (
+    <div className="space-y-5">
+      <PageHeader
+        icon={Search}
+        eyebrow="Scratch Disk · Last 4 Hours"
+        title="Live Segments"
+        subtitle="Search what was said on stream, watch segments, or join back-to-back parts into one MP4."
+        actions={
+          selectedIds.length > 0 ? (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-dim">{selectedIds.length} selected (max 6)</span>
+              <Badge tone="tally">{selectedIds.length} / 6 selected</Badge>
               <button
                 type="button"
                 onClick={handleDownloadMerged}
                 disabled={merging}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-ink px-3 py-1.5 text-xs font-medium text-canvas hover:opacity-90 disabled:opacity-50"
+                className={btnPrimary}
               >
-                <Layers className="h-3.5 w-3.5" />
+                <Layers className="h-4 w-4" />
                 {merging ? 'Joining MP4...' : 'Join & Download MP4'}
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedIds([])}
-                className="rounded-lg border border-hairline px-2.5 py-1.5 text-xs text-dim hover:text-ink"
+                className={btnGhost}
               >
                 Clear
               </button>
             </div>
-          )}
-        </div>
+          ) : undefined
+        }
+      />
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-2 sm:flex-row">
+      <div className={`${cardCls} p-4`}>
+        <form onSubmit={handleSubmit} className="flex flex-col gap-2.5 sm:flex-row">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search words said on stream (e.g. story time, train, name)..."
-              className="w-full rounded-lg border border-hairline bg-canvas py-2 pl-9 pr-3 text-sm text-ink placeholder:text-faint focus:outline-none focus:ring-1 focus:ring-ink/30"
+              className={`${inputCls} pl-10`}
             />
           </div>
           <select
@@ -168,7 +178,7 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
               setStreamerId(val);
               runSearch(query, val);
             }}
-            className="rounded-lg border border-hairline bg-canvas px-3 py-2 text-sm text-ink focus:outline-none"
+            className={selectCls}
           >
             <option value="">All streamers</option>
             {streamers.map((s) => (
@@ -177,27 +187,23 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
               </option>
             ))}
           </select>
-          <button
-            type="submit"
-            disabled={loading}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-ink px-4 py-2 text-sm font-medium text-canvas hover:opacity-90 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <button type="submit" disabled={loading} className={btnPrimary}>
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             Search
           </button>
         </form>
 
         {error && (
-          <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+          <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs font-medium text-rose-300">
             {error}
           </div>
         )}
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="space-y-2.5 lg:col-span-7">
+        <div className="space-y-3 lg:col-span-7">
           {segments.length === 0 && !loading ? (
-            <div className="rounded-xl border border-hairline bg-surface p-8 text-center text-sm text-dim">
+            <div className={`${cardCls} p-10 text-center text-sm text-dim`}>
               No matching segments found on scratch disk right now.
             </div>
           ) : (
@@ -207,36 +213,32 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
               return (
                 <div
                   key={seg.id}
-                  className={`rounded-xl border p-3.5 transition-colors ${
-                    isActive
-                      ? 'border-ink/40 bg-surface'
-                      : 'border-hairline bg-surface/70 hover:border-ink/20'
+                  className={`${cardCls} ${cardHoverCls} p-4 ${
+                    isActive ? 'border-accent/60 bg-panel2/60' : ''
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3">
                       <button
                         type="button"
                         onClick={() => toggleSelect(seg.id)}
-                        className="mt-0.5 text-dim hover:text-ink"
+                        className="mt-0.5 text-dim transition-colors hover:text-white"
                         title="Select segment to join & download"
                       >
                         {isSelected ? (
-                          <CheckSquare className="h-4 w-4 text-ink" />
+                          <CheckSquare className="h-4 w-4 text-tally" />
                         ) : (
                           <Square className="h-4 w-4" />
                         )}
                       </button>
-                      <div>
+                      <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-semibold text-ink">
+                          <span className="font-display text-sm font-bold text-white">
                             {seg.streamer_name}
                           </span>
-                          <span className="rounded bg-canvas px-1.5 py-0.5 text-[11px] font-mono text-dim">
-                            Seg #{seg.sequence_num}
-                          </span>
+                          <Badge tone="neutral">Seg #{seg.sequence_num}</Badge>
                           <span className="inline-flex items-center gap-1 text-xs text-dim">
-                            <Clock className="h-3 w-3" />
+                            <Clock className="h-3.5 w-3.5" />
                             {formatTime(seg.start_time)} · {Math.round(seg.duration_seconds)}s
                           </span>
                           <span className="text-xs text-faint">
@@ -244,18 +246,18 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
                           </span>
                         </div>
                         {seg.snippet ? (
-                          <p className="mt-1.5 text-xs leading-relaxed text-dim">
+                          <p className="mt-2 text-xs leading-relaxed text-dim">
                             {seg.snippet}
                           </p>
                         ) : (
-                          <p className="mt-1.5 text-xs italic text-faint">
+                          <p className="mt-2 text-xs italic text-faint">
                             No transcript text saved for this segment yet.
                           </p>
                         )}
                         {seg.match_offset_sec !== null && seg.match_offset_sec !== undefined && (
-                          <span className="mt-1.5 inline-block rounded bg-canvas px-2 py-0.5 text-[11px] text-ink">
-                            Match around {formatOffset(seg.match_offset_sec)}
-                          </span>
+                          <div className="mt-2">
+                            <Badge tone="info">Match around {formatOffset(seg.match_offset_sec)}</Badge>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -264,17 +266,17 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
                       <button
                         type="button"
                         onClick={() => handleWatch(seg)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-hairline bg-canvas px-2.5 py-1.5 text-xs font-medium text-ink hover:border-ink/40"
+                        className={`${btnGhost} !px-3 !py-1.5 !text-xs`}
                       >
-                        <Play className="h-3 w-3" />
+                        <Play className="h-3.5 w-3.5" />
                         Watch
                       </button>
                       <a
                         href={api.segmentDownloadUrl(seg.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-hairline bg-canvas px-2.5 py-1.5 text-xs font-medium text-dim hover:text-ink"
+                        className={`${btnGhost} !px-2.5 !py-1.5 !text-xs`}
                         title="Download MP4"
                       >
-                        <Download className="h-3 w-3" />
+                        <Download className="h-3.5 w-3.5" />
                       </a>
                     </div>
                   </div>
@@ -285,12 +287,12 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
         </div>
 
         <div className="lg:col-span-5">
-          <div className="sticky top-4 rounded-xl border border-hairline bg-surface p-4">
+          <div className={`${cardCls} sticky top-4 p-4`}>
             {activeSegment ? (
-              <div className="space-y-3">
+              <div className="space-y-3.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-semibold text-ink">
+                  <div className="min-w-0">
+                    <div className="truncate font-display text-sm font-bold text-white">
                       {activeSegment.streamer_name} · Seg #{activeSegment.sequence_num}
                     </div>
                     <div className="text-xs text-dim">
@@ -300,7 +302,7 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
                   </div>
                   <a
                     href={api.segmentDownloadUrl(activeSegment.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-ink px-3 py-1.5 text-xs font-medium text-canvas hover:opacity-90"
+                    className={`${btnPrimary} !px-3 !py-1.5 !text-xs`}
                   >
                     <Download className="h-3.5 w-3.5" />
                     Download MP4
@@ -315,12 +317,12 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
                   autoPlay
                   playsInline
                   onLoadedMetadata={handleVideoLoadedMetadata}
-                  className="aspect-video w-full rounded-lg bg-black"
+                  className="aspect-video w-full rounded-xl border border-line bg-black"
                 />
 
                 {activeSegment.transcript_text && (
-                  <div className="max-h-60 overflow-y-auto rounded-lg border border-hairline bg-canvas p-3">
-                    <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-faint">
+                  <div className={`${insetCls} max-h-60 overflow-y-auto p-3`}>
+                    <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-faint">
                       Full Segment Transcript
                     </div>
                     <p className="whitespace-pre-wrap text-xs leading-relaxed text-dim">
