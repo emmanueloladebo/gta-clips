@@ -38,6 +38,10 @@ export interface Streamer {
   viewer_count: number;
   last_checked_at?: string;
   created_at: string;
+  active_session_started_at?: string | null;
+  session_clips_count?: number;
+  last_clip_at?: string | null;
+  last_segment_at?: string | null;
   permissions: CreatorPermission[];
 }
 

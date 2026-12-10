@@ -164,6 +164,10 @@ class StreamerResponse(BaseModel):
     last_checked_at: Optional[datetime]
     created_at: datetime
     permissions: List[CreatorPermissionResponse] = []
+    active_session_started_at: Optional[datetime] = None
+    session_clips_count: int = 0
+    last_clip_at: Optional[datetime] = None
+    last_segment_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
 

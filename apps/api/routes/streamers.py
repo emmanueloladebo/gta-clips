@@ -6,13 +6,13 @@ import logging
 from datetime import datetime, timezone
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.database import get_db, AsyncSessionLocal
-from packages.shared.models import Streamer, CreatorPermission, AuditEvent, User
-from packages.shared.enums import StreamerStatus, PermissionStatus
+from packages.shared.models import Clip, Segment, StreamSession, Streamer, CreatorPermission, AuditEvent, User
+from packages.shared.enums import StreamerStatus, PermissionStatus, SessionStatus
 from packages.shared.schemas import StreamerCreate, StreamerUpdate, StreamerResponse
 from packages.shared.platforms import check_streamer_live
 from apps.api.auth import (
@@ -35,7 +35,68 @@ async def list_streamers(
             return []
         stmt = stmt.where(Streamer.id.in_(allowed))
     result = await db.execute(stmt)
-    return result.scalars().all()
+    streamers = result.scalars().all()
+    if not streamers:
+        return []
+
+    streamer_ids = [s.id for s in streamers]
+
+    active_sessions = (
+        await db.execute(
+            select(StreamSession)
+            .where(
+                StreamSession.streamer_id.in_(streamer_ids),
+                StreamSession.status == SessionStatus.ACTIVE.value,
+            )
+            .order_by(StreamSession.id.desc())
+        )
+    ).scalars().all()
+    session_by_streamer = {}
+    for sess in active_sessions:
+        if sess.streamer_id not in session_by_streamer:
+            session_by_streamer[sess.streamer_id] = sess
+
+    last_clip_rows = (
+        await db.execute(
+            select(Clip.streamer_id, func.max(Clip.created_at))
+            .where(Clip.streamer_id.in_(streamer_ids))
+            .group_by(Clip.streamer_id)
+        )
+    ).all()
+    last_clip_by_streamer = {sid: ts for sid, ts in last_clip_rows}
+
+    active_session_ids = [sess.id for sess in session_by_streamer.values()]
+    last_seg_by_session = {}
+    if active_session_ids:
+        seg_rows = (
+            await db.execute(
+                select(Segment.session_id, func.max(Segment.created_at))
+                .where(Segment.session_id.in_(active_session_ids))
+                .group_by(Segment.session_id)
+            )
+        ).all()
+        last_seg_by_session = {sess_id: ts for sess_id, ts in seg_rows}
+
+    enriched: List[StreamerResponse] = []
+    for s in streamers:
+        item = StreamerResponse.model_validate(s)
+        sess = session_by_streamer.get(s.id)
+        if sess is not None:
+            item.active_session_started_at = sess.started_at
+            item.last_segment_at = last_seg_by_session.get(sess.id)
+            clip_count = (
+                await db.execute(
+                    select(func.count(Clip.id)).where(
+                        Clip.streamer_id == s.id,
+                        Clip.created_at >= sess.started_at,
+                    )
+                )
+            ).scalar_one()
+            item.session_clips_count = int(clip_count or 0)
+        item.last_clip_at = last_clip_by_streamer.get(s.id)
+        enriched.append(item)
+
+    return enriched
 
 
 @router.post("", response_model=StreamerResponse, status_code=status.HTTP_201_CREATED)

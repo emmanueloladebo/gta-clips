@@ -18,6 +18,32 @@ import {
   labelCls,
 } from '../ui';
 
+const formatDurationShort = (iso?: string | null): string | null => {
+  if (!iso) return null;
+  const ms = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return '0m';
+  const mins = Math.floor(ms / 60000);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
+};
+
+const buildLiveRateLine = (s: Streamer): string => {
+  const liveFor = formatDurationShort(s.active_session_started_at);
+  const clipsMade = s.session_clips_count ?? 0;
+  const lastClipAgo = formatDurationShort(s.last_clip_at);
+  const parts: string[] = [];
+  if (liveFor) parts.push(`Live for ${liveFor}`);
+  parts.push(`${clipsMade} ${clipsMade === 1 ? 'clip' : 'clips'} made`);
+  if (lastClipAgo) {
+    parts.push(`Last clip ${lastClipAgo} ago`);
+  } else {
+    parts.push('Waiting for first clip');
+  }
+  return parts.join(' · ');
+};
+
 interface StreamersViewProps {
   streamers: Streamer[];
   onAddStreamer: (data: any) => Promise<void>;
@@ -253,7 +279,13 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                       : `${s.viewer_count.toLocaleString()} viewers`}
                     {' '}&bull; Recording active
                   </p>
+                  <p className="text-[11px] text-dim">{buildLiveRateLine(s)}</p>
                 </div>
+              )}
+              {!isLive && s.last_clip_at && (
+                <p className="text-[11px] text-faint">
+                  Last clip {formatDurationShort(s.last_clip_at)} ago
+                </p>
               )}
 
               {/* Creator Permission Status Box */}

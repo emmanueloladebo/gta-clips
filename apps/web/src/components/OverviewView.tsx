@@ -217,6 +217,33 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     <p className="relative mt-3 line-clamp-1 text-xs font-medium text-slate-300">
                       {s.stream_title || 'Untitled stream'}
                     </p>
+                    <p className="relative mt-1.5 text-[11px] text-dim">
+                      {(() => {
+                        const liveMs = s.active_session_started_at
+                          ? Date.now() - new Date(s.active_session_started_at).getTime()
+                          : null;
+                        const liveMin = liveMs !== null && liveMs >= 0 ? Math.floor(liveMs / 60000) : null;
+                        const liveLabel =
+                          liveMin === null
+                            ? null
+                            : liveMin < 60
+                              ? `Live for ${liveMin}m`
+                              : `Live for ${Math.floor(liveMin / 60)}h ${liveMin % 60}m`;
+                        const count = s.session_clips_count ?? 0;
+                        const clipLabel = `${count} ${count === 1 ? 'clip' : 'clips'} made`;
+                        const lastMs = s.last_clip_at
+                          ? Date.now() - new Date(s.last_clip_at).getTime()
+                          : null;
+                        const lastMin = lastMs !== null && lastMs >= 0 ? Math.floor(lastMs / 60000) : null;
+                        const lastLabel =
+                          lastMin === null
+                            ? 'Waiting for first clip'
+                            : lastMin < 60
+                              ? `Last clip ${lastMin}m ago`
+                              : `Last clip ${Math.floor(lastMin / 60)}h ${lastMin % 60}m ago`;
+                        return [liveLabel, clipLabel, lastLabel].filter(Boolean).join(' · ');
+                      })()}
+                    </p>
                     <div className="relative mt-4 flex items-center justify-between border-t border-line pt-3 text-xs">
                       <span className="capitalize text-faint">{s.platform}</span>
                       <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
