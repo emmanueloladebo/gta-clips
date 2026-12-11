@@ -1,0 +1,201 @@
+{
+  "version": 1,
+  "historyId": "b46615b4-5039-42da-b063-29847fc3db01",
+  "currentRevision": "ef02b8e2-3596-4098-931d-569717c8173f",
+  "pendingChanges": false,
+  "files": {
+    "AGENTS.md": {
+      "hash": "41f39587f3f57f27b0752585b841600d7536c80ec39fe29d3c5bd2c051fe8d00",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\41\\41f39587f3f57f27b0752585b841600d7536c80ec39fe29d3c5bd2c051fe8d00"
+    },
+    "CLAUDE.md": {
+      "hash": "a51de3a9cf393a2a2b9b1912982cca014ca8f01a6e957fdb073ef1c2a9ade812",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\a5\\a51de3a9cf393a2a2b9b1912982cca014ca8f01a6e957fdb073ef1c2a9ade812"
+    },
+    "assets/sfx/casino/card-slide-1.ogg": {
+      "hash": "006cf9822d15d7063f8899e56041f41646df30adb6fbd8b974ee5d5420012690",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\00\\006cf9822d15d7063f8899e56041f41646df30adb6fbd8b974ee5d5420012690"
+    },
+    "assets/sfx/impact/impactBell_heavy_000.ogg": {
+      "hash": "94b8bb5f2d43ab65e4bcc32b28562416e9bc2c51d9fd4be1e333660ee52f977f",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\94\\94b8bb5f2d43ab65e4bcc32b28562416e9bc2c51d9fd4be1e333660ee52f977f"
+    },
+    "assets/sfx/impact/impactSoft_medium_001.ogg": {
+      "hash": "7642a4fd43e547afe4f7adfadb3dabb681c0ff512f52c1674bae30a726841faf",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\76\\7642a4fd43e547afe4f7adfadb3dabb681c0ff512f52c1674bae30a726841faf"
+    },
+    "assets/sfx/interface/click_003.ogg": {
+      "hash": "2fa929138bc3a0f432696588f66eac94b8f6d463905ec8808c6461ce4b054292",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\2f\\2fa929138bc3a0f432696588f66eac94b8f6d463905ec8808c6461ce4b054292"
+    },
+    "compositions/battle.html": {
+      "hash": "5c7c4fd6688a6fd6703078ab4b9c2dec86aab0c8769dc1f2a4222f37e4730c70",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\5c\\5c7c4fd6688a6fd6703078ab4b9c2dec86aab0c8769dc1f2a4222f37e4730c70"
+    },
+    "compositions/capture.html": {
+      "hash": "c32ef4a9bd81ca1c53fecf13d066f955a4864f0bf880b293ca06c955b396908b",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\c3\\c32ef4a9bd81ca1c53fecf13d066f955a4864f0bf880b293ca06c955b396908b"
+    },
+    "compositions/hook.html": {
+      "hash": "61091e212d450002f963773d2855c4a3bb111e3b3309db6abe9d43843a073673",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\61\\61091e212d450002f963773d2855c4a3bb111e3b3309db6abe9d43843a073673"
+    },
+    "compositions/outro.html": {
+      "hash": "0b38b89cd93b731a49979d6372abfa839dbd18d6f03fd5a7fb9d14bb4fe64e56",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\0b\\0b38b89cd93b731a49979d6372abfa839dbd18d6f03fd5a7fb9d14bb4fe64e56"
+    },
+    "compositions/workflow.html": {
+      "hash": "5823a84ca9528b8d542cb12b8c26bf9b14b0897ceddda926faf960d90070c162",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\58\\5823a84ca9528b8d542cb12b8c26bf9b14b0897ceddda926faf960d90070c162"
+    },
+    "hyperframes.json": {
+      "hash": "53dbce1e19aa713cbb12ee0bc4d206143b45ab15e6ffbfcaa8f69572d4d24d50",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\53\\53dbce1e19aa713cbb12ee0bc4d206143b45ab15e6ffbfcaa8f69572d4d24d50"
+    },
+    "index.html": {
+      "hash": "d24df2324749122bbbe8ceb91607e07ab034c9f842ae349cb410a7c7255be9d5",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\d2\\d24df2324749122bbbe8ceb91607e07ab034c9f842ae349cb410a7c7255be9d5"
+    },
+    "meta.json": {
+      "hash": "b4a1ed2e493028c9448cdcec470d213534f93b9d4ab410ec583930b013f0262d",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\b4\\b4a1ed2e493028c9448cdcec470d213534f93b9d4ab410ec583930b013f0262d"
+    },
+    "package.json": {
+      "hash": "cb65f8a8a784ab56c2d89f09354ac2a20f00700634f1b55937640916191b6dab",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\cb\\cb65f8a8a784ab56c2d89f09354ac2a20f00700634f1b55937640916191b6dab"
+    },
+    "assets/music/happy-beats-business-moves-vol-1-by-ende-dot-app.mp3": {
+      "hash": "aa56ab1cdcbef6b05566c6a7c114323078580ccf6a740a9e6c6b6c4b40b4389f",
+      "content": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\aa\\aa56ab1cdcbef6b05566c6a7c114323078580ccf6a740a9e6c6b6c4b40b4389f"
+    }
+  },
+  "revisions": {
+    "ef02b8e2-3596-4098-931d-569717c8173f": {
+      "actor": {
+        "kind": "outside",
+        "name": "Outside"
+      },
+      "label": "Changed outside the app",
+      "startedAt": 1796945640047,
+      "endedAt": 1796945640078,
+      "files": {
+        "compositions/battle.html": {
+          "before": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\c2\\c2863491dba5caa1904cbd2782dfb76be504b90cc0cfcdb374671f45c3cad9d0",
+          "after": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\5c\\5c7c4fd6688a6fd6703078ab4b9c2dec86aab0c8769dc1f2a4222f37e4730c70"
+        },
+        "compositions/outro.html": {
+          "before": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\a7\\a70f5a22c7b91f07736233431569ba2f6301b061eec970838a74639383643b98",
+          "after": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\0b\\0b38b89cd93b731a49979d6372abfa839dbd18d6f03fd5a7fb9d14bb4fe64e56"
+        },
+        "compositions/workflow.html": {
+          "before": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\e9\\e9160e3471f9956a4e915fe9886bb246f22c45ba9b45c1408f362e5227791e67",
+          "after": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\58\\5823a84ca9528b8d542cb12b8c26bf9b14b0897ceddda926faf960d90070c162"
+        },
+        "index.html": {
+          "before": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\c9\\c963acc1cf7cb8bb1efbd9d9a2653e7409e5fa9a68eb8c423da19f11f7b970b7",
+          "after": "C:\\Users\\olade\\.cache\\hyperframes\\history\\b46615b4-5039-42da-b063-29847fc3db01\\blobs\\d2\\d24df2324749122bbbe8ceb91607e07ab034c9f842ae349cb410a7c7255be9d5"
+        }
+      }
+    }
+  },
+  "checks": {
+    "latest": {
+      "revision": "ef02b8e2-3596-4098-931d-569717c8173f",
+      "id": "c8d16eb6-ad3b-411f-bab7-9fa7b75c73c0"
+    },
+    "revisions": {
+      "ef02b8e2-3596-4098-931d-569717c8173f": [
+        {
+          "id": "c8d16eb6-ad3b-411f-bab7-9fa7b75c73c0",
+          "scope": "project",
+          "report": "C:\\Users\\olade\\Documents\\GitHub\\gta-clips\\brag-output\\composition\\.hyperframes\\artifacts\\checks\\c8d16eb6-ad3b-411f-bab7-9fa7b75c73c0.json",
+          "metadata": {
+            "ok": true,
+            "browserSkipped": false,
+            "options": {
+              "samples": 9,
+              "atTransitions": false,
+              "maxIssues": 80,
+              "collapseStatic": true,
+              "tolerance": 2,
+              "timeout": 45000,
+              "cache": true,
+              "contrast": true,
+              "craft": true,
+              "strict": false,
+              "snapshots": false,
+              "safeZones": [
+                "tiktok",
+                "reels",
+                "shorts"
+              ],
+              "browserGpuMode": "auto",
+              "includeUnmounted": false
+            }
+          },
+          "createdAt": 1796945659162,
+          "contentHash": "ab1911cd7afa2894d4cbc49f64160389d17fdeb850d155997176c0bb4004401b",
+          "revision": "ef02b8e2-3596-4098-931d-569717c8173f",
+          "inputFingerprint": "1d844b5e0c3d012528e19a606b1ae65281f62159ff1816e83eaef0a9c4a0ad76",
+          "inputScope": "local-project-files",
+          "attribution": "recorded-revision"
+        }
+      ]
+    },
+    "unversioned": [
+      {
+        "id": "920234d9-d79f-4157-8cbc-952f82fd893c",
+        "scope": "project",
+        "report": "C:\\Users\\olade\\Documents\\GitHub\\gta-clips\\brag-output\\composition\\.hyperframes\\artifacts\\checks\\920234d9-d79f-4157-8cbc-952f82fd893c.json",
+        "metadata": {
+          "ok": false,
+          "browserSkipped": false,
+          "options": {
+            "samples": 9,
+            "atTransitions": false,
+            "maxIssues": 80,
+            "collapseStatic": true,
+            "tolerance": 2,
+            "timeout": 45000,
+            "cache": true,
+            "contrast": true,
+            "craft": true,
+            "strict": false,
+            "snapshots": false,
+            "safeZones": [
+              "tiktok",
+              "reels",
+              "shorts"
+            ],
+            "browserGpuMode": "auto",
+            "includeUnmounted": false
+          }
+        },
+        "createdAt": 1796945597292,
+        "contentHash": "b76578efed1128f66abd8ef46f558f75422dfa1e1c8af7fa527e68e509c6f979",
+        "revision": null,
+        "inputFingerprint": "44bc82bfdd91f3d05cadc72a8cc69518ca622d94588e42bdb6ac11985dd2ad84",
+        "inputScope": "local-project-files",
+        "attribution": "unversioned"
+      }
+    ]
+  },
+  "snapshots": {
+    "latest": null,
+    "revisions": {},
+    "unversioned": []
+  },
+  "renders": {
+    "latest": {
+      "id": "caecaefe-1152-4efc-ad33-8c9af98161e1",
+      "completedAt": 1796945784930,
+      "output": "C:\\Users\\olade\\Documents\\GitHub\\gta-clips\\brag-output\\brag.mp4",
+      "status": "completed",
+      "revision": "ef02b8e2-3596-4098-931d-569717c8173f"
+    },
+    "retainedRevisions": [
+      "ef02b8e2-3596-4098-931d-569717c8173f"
+    ]
+  },
+  "pendingArtifactCleanup": []
+}

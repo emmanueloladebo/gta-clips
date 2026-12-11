@@ -1,0 +1,281 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 100px 160px;
+      gap: 34px;
+    }
+    .cap-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+    }
+    .eyebrow {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #E4674B;
+      margin-bottom: 10px;
+    }
+    .title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 52px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      color: #E9E7E1;
+    }
+    .subtitle {
+      font-size: 20px;
+      color: #A2ABAD;
+      max-width: 520px;
+      text-align: right;
+      line-height: 1.4;
+    }
+    .cards-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 26px;
+    }
+    .s-card {
+      background: #131719;
+      border: 1px solid rgba(233, 231, 225, 0.14);
+      border-radius: 22px;
+      padding: 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      box-shadow: 0 22px 48px -24px rgba(0, 0, 0, 0.85);
+    }
+    .s-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .s-id {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .s-avatar {
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      background: rgba(228, 103, 75, 0.16);
+      border: 1px solid rgba(228, 103, 75, 0.35);
+      color: #E9E7E1;
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .s-name {
+      font-family: var(--font-display);
+      font-size: 22px;
+      font-weight: 700;
+      color: #E9E7E1;
+    }
+    .s-handle {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 14px;
+      color: #A2ABAD;
+      margin-top: 2px;
+    }
+    .live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(228, 103, 75, 0.16);
+      border: 1px solid rgba(228, 103, 75, 0.45);
+      color: #E9E7E1;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #E4674B;
+    }
+    .s-stream {
+      background: #0B0E0F;
+      border: 1px solid rgba(233, 231, 225, 0.10);
+      border-radius: 14px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .s-stream-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: #E9E7E1;
+    }
+    .s-rate {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 13px;
+      color: #3AAFA8;
+      font-weight: 600;
+    }
+    .s-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-top: 1px solid rgba(233, 231, 225, 0.10);
+      padding-top: 14px;
+      font-size: 14px;
+      color: #A2ABAD;
+    }
+    .tr-bar {
+      background: #131719;
+      border: 1px solid rgba(58, 175, 168, 0.35);
+      border-radius: 18px;
+      padding: 20px 26px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+    .tr-tag {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 13px;
+      font-weight: 700;
+      color: #3AAFA8;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .tr-text {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 16px;
+      color: #E9E7E1;
+      flex: 1;
+    }
+  </style>
+
+  <div id="root" data-composition-id="capture" data-width="1920" data-height="1080">
+    <div id="cap-head" class="clip cap-header" data-start="0.05" data-duration="4.45">
+      <div id="cap-head-inner">
+        <div class="eyebrow">01 · Always-On Capture</div>
+        <h2 class="title">Every live moment, caught in real time.</h2>
+      </div>
+      <div class="subtitle" id="cap-sub-inner">
+        Auto-pauses on silence to save disk. Resumes the second someone speaks or dances.
+      </div>
+    </div>
+
+    <div class="cards-grid">
+      <div id="cap-card-1" class="clip" data-start="0.35" data-duration="4.15">
+        <div id="cap-card-1-inner" class="s-card">
+          <div class="s-top">
+            <div class="s-id">
+              <div class="s-avatar">EN</div>
+              <div>
+                <div class="s-name">Enzo</div>
+                <div class="s-handle">@rynenz0 · TikTok</div>
+              </div>
+            </div>
+            <span class="live-badge"><span class="dot"></span>Live</span>
+          </div>
+          <div class="s-stream">
+            <div class="s-stream-title">Late Night Story Time &amp; Co-Hosts</div>
+            <div class="s-rate">Live for 42m · 6 clips made · Last clip 8m ago</div>
+          </div>
+          <div class="s-foot">
+            <span>Layout: Square Frame</span>
+            <span>Recording active</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="cap-card-2" class="clip" data-start="0.65" data-duration="3.85">
+        <div id="cap-card-2-inner" class="s-card">
+          <div class="s-top">
+            <div class="s-id">
+              <div class="s-avatar">QM</div>
+              <div>
+                <div class="s-name">Quam</div>
+                <div class="s-handle">@quam_.__ · TikTok</div>
+              </div>
+            </div>
+            <span class="live-badge"><span class="dot"></span>Live</span>
+          </div>
+          <div class="s-stream">
+            <div class="s-stream-title">1v1 Battle &amp; Dance Challenge</div>
+            <div class="s-rate">Live for 1h 18m · 11 clips made · Last clip 4m ago</div>
+          </div>
+          <div class="s-foot">
+            <span>Layout: Follow Speaker</span>
+            <span>Battle Bar synced</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="cap-card-3" class="clip" data-start="0.95" data-duration="3.55">
+        <div id="cap-card-3-inner" class="s-card">
+          <div class="s-top">
+            <div class="s-id">
+              <div class="s-avatar">MM</div>
+              <div>
+                <div class="s-name">Mmeso</div>
+                <div class="s-handle">@mmeso07 · TikTok</div>
+              </div>
+            </div>
+            <span class="live-badge"><span class="dot"></span>Live</span>
+          </div>
+          <div class="s-stream">
+            <div class="s-stream-title">Midnight Q&amp;A With Guests</div>
+            <div class="s-rate">Live for 29m · 4 clips made · Last clip 6m ago</div>
+          </div>
+          <div class="s-foot">
+            <span>Layout: Auto Speaker</span>
+            <span>Diarization on</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="cap-tr" class="clip" data-start="1.45" data-duration="3.05">
+      <div id="cap-tr-inner" class="tr-bar">
+        <span class="tr-tag">Deepgram Nova-3 · Live</span>
+        <span class="tr-text">(Speaker 0 — Quam): "Wait, hold on—play the beat back right now!"</span>
+        <span class="tr-tag">Viral Score: 92</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    window.__timelines = window.__timelines || {};
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo(
+      ["#cap-head-inner", "#cap-sub-inner"],
+      { opacity: 0, y: 20 },
+      { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" },
+      0.05
+    );
+    tl.fromTo("#cap-card-1-inner", { opacity: 0, y: 28 }, { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, 0.35);
+    tl.fromTo("#cap-card-2-inner", { opacity: 0, y: 28 }, { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, 0.65);
+    tl.fromTo("#cap-card-3-inner", { opacity: 0, y: 28 }, { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, 0.95);
+    tl.fromTo("#cap-tr-inner", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" }, 1.45);
+    tl.to(
+      ["#cap-head-inner", "#cap-sub-inner", "#cap-card-1-inner", "#cap-card-2-inner", "#cap-card-3-inner", "#cap-tr-inner"],
+      { opacity: 0, y: -14, duration: 0.3, ease: "power2.in" },
+      4.15
+    );
+    window.__timelines["capture"] = tl;
+  </script>
+</template>

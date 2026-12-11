@@ -1,0 +1,1 @@
+Built Clip Studio to turn live TikTok and Twitch streams into ready-to-post vertical clips automatically — complete with animated battle score bars, live transcript segment search, and daily clipper team analytics.

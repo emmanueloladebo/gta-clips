@@ -1,0 +1,88 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 120px 180px;
+    }
+    .outro-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 28px;
+    }
+    .outro-tag {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 62px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      color: #E9E7E1;
+    }
+    .brand-lockup {
+      display: inline-flex;
+      align-items: center;
+      gap: 18px;
+      padding: 18px 34px;
+      border-radius: 22px;
+      background: #131719;
+      border: 1px solid rgba(233, 231, 225, 0.18);
+      box-shadow: 0 24px 56px -20px rgba(0, 0, 0, 0.85);
+    }
+    .tally-mark {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #E4674B;
+      box-shadow: 0 0 22px rgba(228, 103, 75, 0.9);
+    }
+    .brand-name {
+      font-family: var(--font-display);
+      font-size: 40px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #E9E7E1;
+    }
+    .outro-sub {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 28px;
+      color: #A2ABAD;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+  </style>
+
+  <div id="root" data-composition-id="outro" data-width="1920" data-height="1080">
+    <div class="outro-wrap">
+      <div id="outro-line" class="clip" data-start="0.1" data-duration="3.9">
+        <h2 id="outro-line-inner" class="outro-tag">Live streams in. Viral clips out.</h2>
+      </div>
+
+      <div id="outro-logo" class="clip" data-start="0.45" data-duration="3.55">
+        <div id="outro-logo-inner" class="brand-lockup">
+          <span class="tally-mark"></span>
+          <span class="brand-name">Clip Studio</span>
+        </div>
+      </div>
+
+      <div id="outro-sub" class="clip" data-start="0.85" data-duration="3.15">
+        <div id="outro-sub-inner" class="outro-sub">
+          TikTok Live &amp; Twitch · Automated Highlight Pipeline
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    window.__timelines = window.__timelines || {};
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#outro-line-inner", { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, 0.1);
+    tl.fromTo("#outro-logo-inner", { opacity: 0, scale: 0.92, y: 18 }, { opacity: 1, scale: 1, y: 0, duration: 0.45, ease: "power4.out" }, 0.45);
+    tl.fromTo("#outro-sub-inner", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, 0.85);
+    window.__timelines["outro"] = tl;
+  </script>
+</template>
