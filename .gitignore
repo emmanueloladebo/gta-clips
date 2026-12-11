@@ -22,6 +22,11 @@ infra/*.py
 *.pem
 *.key
 
+# Internal notes, plans, research and build docs stay local.
+# Only the project README is published to GitHub.
+*.md
+!/README.md
+
 # One-off deploy artifacts (git bundles, built web tarballs)
 *.bundle
 web_dist.tar.gz
