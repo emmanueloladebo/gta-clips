@@ -1,7 +1,7 @@
 import React from 'react';
-import { X, Megaphone, Swords, Music, FolderArchive, LayoutGrid, Search } from 'lucide-react';
+import { X, Megaphone, Swords, Music, FolderArchive, LayoutGrid, Search, Languages } from 'lucide-react';
 
-export const CHANGELOG_VERSION = '2026-12-10-v2';
+export const CHANGELOG_VERSION = '2026-12-11';
 export const CHANGELOG_STORAGE_KEY = 'liveclips_changelog_seen';
 
 interface ChangelogModalProps {
@@ -10,6 +10,14 @@ interface ChangelogModalProps {
 }
 
 const UPDATES = [
+  {
+    icon: Languages,
+    tag: 'New',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: 'Yoruba & Mixed-Language Understanding',
+    description:
+      'Clip Studio now automatically detects when streamers switch to Yoruba or Nigerian Pidgin and transcribes those moments accurately.',
+  },
   {
     icon: Search,
     tag: 'New',

@@ -53,6 +53,8 @@ def _ensure_sqlite_streamer_columns(conn) -> None:
             conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN clip_layout VARCHAR(32) DEFAULT 'square'")
         if "content_focus" not in existing:
             conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN content_focus VARCHAR(255)")
+        if "gender" not in existing:
+            conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN gender VARCHAR(16) DEFAULT 'auto'")
 
     clip_existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(clips)").fetchall()}
     if clip_existing:
@@ -99,6 +101,7 @@ def _ensure_postgres_streamer_columns(conn) -> None:
     """Add columns introduced after the initial schema to an existing PostgreSQL DB."""
     conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN IF NOT EXISTS clip_layout VARCHAR(32) DEFAULT 'square'")
     conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN IF NOT EXISTS content_focus VARCHAR(255)")
+    conn.exec_driver_sql("ALTER TABLE streamers ADD COLUMN IF NOT EXISTS gender VARCHAR(16) DEFAULT 'auto'")
     conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN IF NOT EXISTS clip_layout VARCHAR(32) DEFAULT 'square'")
     conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN IF NOT EXISTS context_summary TEXT")
     conn.exec_driver_sql("ALTER TABLE clips ADD COLUMN IF NOT EXISTS score DOUBLE PRECISION")

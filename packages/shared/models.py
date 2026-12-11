@@ -110,6 +110,7 @@ class Streamer(Base):
     avatar_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     clip_layout: Mapped[str] = mapped_column(String(32), default=ClipLayout.SQUARE.value, index=True)
     content_focus: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    gender: Mapped[Optional[str]] = mapped_column(String(16), default="auto", nullable=True)
     is_monitored: Mapped[bool] = mapped_column(Boolean, default=True)
     live_status: Mapped[str] = mapped_column(String(32), default=StreamerStatus.OFFLINE.value, index=True)
     stream_title: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)

@@ -231,7 +231,8 @@ class GroqCandidateWorker:
         content_focus: str = "",
         speaker_directive: str = "",
         speaker_count: int = 0,
-        learning_block: str = ""
+        learning_block: str = "",
+        gender_note: str = "",
     ) -> str:
         """Construct a genre-neutral prompt for talk / IRL / desktop livestream moments."""
         banned_section = ""
@@ -269,6 +270,13 @@ CONTENT FOCUS (this creator's usual subject matter):
 - Never write the generic word "streamer". Never invent a name, quote, or person that was not present.
 - Put the name of whoever actually spoke the highlight line in the "spoken_by" field.
 """
+        pronoun_rule = ""
+        if gender_note and gender_note.strip():
+            pronoun_rule = f"""
+PRONOUN & GENDER ACCURACY (MANDATORY):
+- {gender_note.strip()}
+- NEVER use he/him/his for a female person or she/her/hers for a male person in any headline, caption, or context summary!
+"""
 
         return f"""MASTER PERSONA — THINK LIKE A VIRAL CLIPPER:
 You think like a top live-stream clipper who clips TikTok Live and Twitch streams every day — especially Nigerian streamers.
@@ -279,7 +287,7 @@ You are curating short-form clips from this livestream segment.
 You are analysing a {duration_seconds:.0f}-second transcript from a live "talking" broadcast:
 a casual talking stream, a co-hosted chat, a podcast-style conversation, or an IRL stream.
 There is NO video game here. The value is in what the people SAY and how they say it.
-{speaker_rule}{focus_section}
+{speaker_rule}{pronoun_rule}{focus_section}
 YOUR OBJECTIVE:
 Find the top 1 to 3 distinct, non-overlapping moments that would stop someone scrolling. Look for:
 - FUNNY moments: jokes, roasts, unexpected punchlines, chaotic banter, contagious laughter.
@@ -460,7 +468,8 @@ Respond with valid JSON only."""
         content_focus: str = "",
         speaker_directive: str = "",
         speaker_count: int = 0,
-        learning_block: str = ""
+        learning_block: str = "",
+        gender_note: str = "",
     ) -> List[HighlightCandidateScoring]:
         """
         Extract viral highlight moments.
@@ -484,6 +493,7 @@ Respond with valid JSON only."""
             speaker_directive=speaker_directive,
             speaker_count=speaker_count,
             learning_block=learning_block,
+            gender_note=gender_note,
         )
 
         # Query dynamic AI engine settings from system configuration
@@ -682,7 +692,7 @@ Respond with valid JSON only."""
         async with AsyncSessionLocal() as db:
             # Fetch segment and streamer display name / content focus
             stmt = (
-                select(Segment, Streamer.display_name, Streamer.content_focus, Streamer.platform)
+                select(Segment, Streamer.display_name, Streamer.content_focus, Streamer.platform, Streamer.gender)
                 .join(StreamSession, Segment.session_id == StreamSession.id)
                 .join(Streamer, StreamSession.streamer_id == Streamer.id)
                 .where(Segment.id == segment_id)
@@ -696,10 +706,12 @@ Respond with valid JSON only."""
                 streamer_name = "Host"
                 content_focus = ""
                 streamer_platform = ""
+                streamer_gender = "auto"
             else:
-                segment, streamer_display_name, streamer_focus, streamer_platform = res
+                segment, streamer_display_name, streamer_focus, streamer_platform, raw_gender = res
                 streamer_name = (streamer_display_name or "Host").strip()
                 content_focus = (streamer_focus or "").strip()
+                streamer_gender = (raw_gender or "auto").strip().lower()
 
             # Fetch transcript
             trans_stmt = select(Transcript).where(Transcript.segment_id == segment_id)
@@ -772,6 +784,25 @@ Respond with valid JSON only."""
             # co-host names from live battle/room metadata so the LLM uses real names.
             speaker_stats = speaker_talk_stats(raw_utterances)
             speaker_directive = build_speaker_directive(raw_utterances, streamer_name, cohost_names=cohost_names)
+
+            # Visual facial gender check (for both host and guests) + saved streamer gender backup.
+            gender_parts: List[str] = []
+            if streamer_gender == "female":
+                gender_parts.append(f'Monitored host "{streamer_name}" is female (use she/her/hers).')
+            elif streamer_gender == "male":
+                gender_parts.append(f'Monitored host "{streamer_name}" is male (use he/him/his).')
+            try:
+                visual_gender = await visual_moment_detector.detect_frame_genders(
+                    segment.file_path,
+                    segment.duration_seconds,
+                    streamer_name,
+                    cohost_names=cohost_names,
+                )
+                if visual_gender:
+                    gender_parts.append(f"Visual check on stream frames: {visual_gender}")
+            except Exception as vg_err:
+                logger.debug(f"Visual gender check skipped for segment {segment.id}: {vg_err}")
+            gender_note = " ".join(gender_parts)
             # Global learned headline style (few-shot examples + distilled guide)
             # plus the operator's recent rejection reasons so weak moments stop
             # being resurfaced.
@@ -792,6 +823,7 @@ Respond with valid JSON only."""
                 speaker_directive=speaker_directive,
                 speaker_count=len(speaker_stats),
                 learning_block=learning_block,
+                gender_note=gender_note,
             )
             deduped = self.deduplicate_candidates(raw_highlights)
 

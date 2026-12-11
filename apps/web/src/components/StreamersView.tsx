@@ -82,6 +82,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
   const [displayName, setDisplayName] = useState('');
   const [clipLayout, setClipLayout] = useState<ClipLayout>('square');
   const [contentFocus, setContentFocus] = useState('');
+  const [gender, setGender] = useState<'auto' | 'male' | 'female'>('auto');
   const [permissionStatus, setPermissionStatus] = useState<'granted' | 'pending'>('pending');
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -93,6 +94,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
   const [editChannelUrl, setEditChannelUrl] = useState('');
   const [editClipLayout, setEditClipLayout] = useState<ClipLayout>('square');
   const [editContentFocus, setEditContentFocus] = useState('');
+  const [editGender, setEditGender] = useState<'auto' | 'male' | 'female'>('auto');
   const [isUpdating, setIsUpdating] = useState(false);
 
   const buildChannelUrl = (p: 'twitch' | 'tiktok', id: string) =>
@@ -106,6 +108,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
     setEditChannelUrl(s.channel_url || '');
     setEditClipLayout((s.clip_layout as ClipLayout) || 'square');
     setEditContentFocus(s.content_focus || '');
+    setEditGender(((s.gender as 'auto' | 'male' | 'female') || 'auto'));
   };
 
   const handleEditSubmit = async (e: React.FormEvent) => {
@@ -122,6 +125,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
         channel_url: computedUrl,
         clip_layout: editClipLayout,
         content_focus: editContentFocus.trim(),
+        gender: editGender,
       });
       setEditingStreamer(null);
     } catch (err: any) {
@@ -144,6 +148,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
         display_name: displayName,
         clip_layout: clipLayout,
         content_focus: contentFocus.trim(),
+        gender,
         is_monitored: true,
         permission: {
           permission_status: permissionStatus,
@@ -156,6 +161,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
       setChannelUrl('');
       setDisplayName('');
       setContentFocus('');
+      setGender('auto');
       setNotes('');
     } catch (err: any) {
       alert(err.message || 'Failed to add streamer');
@@ -453,6 +459,19 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
           </div>
 
           <div>
+            <label className={labelCls}>Pronouns / Gender (backup for headlines)</label>
+            <select
+              value={gender}
+              onChange={(e: any) => setGender(e.target.value)}
+              className={`${selectCls} w-full`}
+            >
+              <option value="auto">Auto-detect from video</option>
+              <option value="female">Female (she / her)</option>
+              <option value="male">Male (he / him)</option>
+            </select>
+          </div>
+
+          <div>
             <label className={labelCls}>Creator Permission Status</label>
             <select
               value={permissionStatus}
@@ -628,6 +647,19 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
               onChange={(e) => setEditContentFocus(e.target.value)}
               className={inputCls}
             />
+          </div>
+
+          <div>
+            <label className={labelCls}>Pronouns / Gender (backup for headlines)</label>
+            <select
+              value={editGender}
+              onChange={(e: any) => setEditGender(e.target.value)}
+              className={`${selectCls} w-full`}
+            >
+              <option value="auto">Auto-detect from video</option>
+              <option value="female">Female (she / her)</option>
+              <option value="male">Male (he / him)</option>
+            </select>
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-4 border-t border-line">

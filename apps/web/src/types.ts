@@ -31,6 +31,7 @@ export interface Streamer {
   avatar_url?: string;
   clip_layout: ClipLayout;
   content_focus?: string;
+  gender?: 'auto' | 'male' | 'female' | string;
   is_monitored: boolean;
   live_status: 'offline' | 'live' | 'unknown';
   stream_title?: string;

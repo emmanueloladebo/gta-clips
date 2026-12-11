@@ -121,6 +121,7 @@ async def create_streamer(
         avatar_url=payload.avatar_url,
         clip_layout=payload.clip_layout.value,
         content_focus=payload.content_focus,
+        gender=(payload.gender or "auto").strip().lower(),
         is_monitored=payload.is_monitored,
         live_status=StreamerStatus.OFFLINE.value,
     )

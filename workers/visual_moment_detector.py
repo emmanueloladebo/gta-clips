@@ -383,5 +383,80 @@ Respond with valid JSON ONLY:
             logger.warning(f"Vision verification failed for visual window {start_sec}-{end_sec}s: {e}")
             return None
 
+    async def detect_frame_genders(
+        self,
+        video_path: str,
+        segment_duration: float,
+        streamer_name: str,
+        cohost_names: Optional[List[str]] = None,
+        router_enabled: bool = True,
+        router_model: Optional[str] = None,
+    ) -> str:
+        """
+        Sample 2 frames from the segment and ask a multimodal model to identify
+        the apparent gender (he/him vs she/her) of the host and any guests visible
+        on screen so headlines never use the wrong pronouns.
+        """
+        if not video_path or not os.path.exists(video_path):
+            return ""
+
+        if settings.OPENROUTER_API_KEY:
+            base_url = (settings.OPENROUTER_BASE_URL or "https://openrouter.ai/api/v1").rstrip("/")
+            api_key = settings.OPENROUTER_API_KEY
+            model = "nvidia/nemotron-nano-12b-v2-vl:free"
+        elif router_enabled and settings.ROUTER_API_KEY:
+            base_url = settings.ROUTER_BASE_URL.rstrip("/")
+            api_key = settings.ROUTER_API_KEY
+            model = router_model or settings.ROUTER_MODEL_ID or "openai/gpt-6-luna"
+        else:
+            return ""
+
+        dur = max(10.0, float(segment_duration or 60.0))
+        frames = _extract_frames_b64(video_path, dur * 0.25, dur * 0.68, count=2)
+        if not frames:
+            return ""
+
+        clean_name = (streamer_name or "Host").strip()
+        cohosts_txt = f" Known co-host(s): {', '.join(cohost_names)}." if cohost_names else ""
+        prompt = (
+            f"Look at these 2 frames from a livestream hosted by \"{clean_name}\".{cohosts_txt} "
+            "Identify the people visible on camera so our caption writer uses accurate pronouns (he/him vs she/her).\n"
+            "Reply in ONE short sentence, e.g.: "
+            "\"Solo host on screen appears female (she/her).\" OR "
+            "\"2 people on screen: left appears male (he/him), right appears female (she/her).\" "
+            "If no face is clearly visible, reply \"UNCLEAR\"."
+        )
+        content_parts: List[Dict[str, Any]] = [{"type": "text", "text": prompt}]
+        for b64 in frames:
+            content_parts.append({
+                "type": "image_url",
+                "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+            })
+
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.post(
+                    f"{base_url}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": model,
+                        "messages": [{"role": "user", "content": content_parts}],
+                        "max_tokens": 120,
+                        "temperature": 0.1,
+                    },
+                )
+            if resp.status_code != 200:
+                return ""
+            answer = str(resp.json()["choices"][0]["message"]["content"] or "").strip()
+            if not answer or "UNCLEAR" in answer.upper():
+                return ""
+            return answer
+        except Exception as e:
+            logger.debug(f"Visual gender check skipped: {e}")
+            return ""
+
 
 visual_moment_detector = VisualMomentDetector()

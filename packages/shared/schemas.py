@@ -132,6 +132,7 @@ class StreamerCreate(BaseModel):
     avatar_url: Optional[str] = None
     clip_layout: ClipLayout = ClipLayout.SQUARE
     content_focus: Optional[str] = None
+    gender: Optional[str] = "auto"
     is_monitored: bool = True
     permission: Optional[CreatorPermissionCreate] = None
 
@@ -144,6 +145,7 @@ class StreamerUpdate(BaseModel):
     avatar_url: Optional[str] = None
     clip_layout: Optional[str] = None
     content_focus: Optional[str] = None
+    gender: Optional[str] = None
     is_monitored: Optional[bool] = None
 
 
@@ -156,6 +158,7 @@ class StreamerResponse(BaseModel):
     avatar_url: Optional[str]
     clip_layout: str
     content_focus: Optional[str]
+    gender: Optional[str] = "auto"
     is_monitored: bool
     live_status: str
     stream_title: Optional[str]
