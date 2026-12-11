@@ -5,8 +5,10 @@ and mock fallback.
 """
 import asyncio
 import array
+import logging
 import math
 import os
+import re
 import subprocess
 import wave
 from datetime import datetime, timezone
@@ -20,6 +22,16 @@ from packages.shared.config import settings
 from packages.shared.database import AsyncSessionLocal
 from packages.shared.models import Segment, StreamSession, Transcript, UsageRecord
 from packages.shared.enums import SegmentStatus, MetricType
+
+logger = logging.getLogger("workers.transcription_worker")
+
+YORUBA_PIDGIN_MARKERS = {
+    "wahala", "abeg", "wetin", "omo", "olorun", "iya", "baba", "gbogbo",
+    "werey", "jare", "aburo", "egbon", "sha", "abi", "sebi", "shey",
+    "kini", "kilode", "bawo", "pele", "oyinbo", "olodo", "nawa", "chai",
+    "japa", "sabi", "oga", "comot", "waka", "yawa", "mumu", "yarn",
+    "shakara", "kolo", "adura", "na", "dey",
+}
 
 
 class DeepgramTranscriptionWorker:
@@ -131,6 +143,144 @@ class DeepgramTranscriptionWorker:
                 delay *= 2
 
         raise RuntimeError("Deepgram transcription failed: max retries exceeded.")
+
+    def _needs_groq_yoruba_fallback(
+        self,
+        dg_result: Dict[str, Any],
+        audio_path: str,
+        duration_seconds: float,
+    ) -> tuple[bool, str]:
+        """
+        Decide whether Deepgram's English transcript should be re-transcribed with
+        Groq Whisper (whisper-large-v3) for Yoruba / mixed Yoruba-English speech.
+        """
+        if self.mock_mode or not settings.GROQ_API_KEY:
+            return False, ""
+
+        text = (dg_result.get("text") or "").strip()
+        words = dg_result.get("words") or []
+
+        # 1. Audio clearly has sound, but Deepgram returned almost nothing on a real segment.
+        if len(text) < 25 and duration_seconds >= 20.0 and self._audio_has_sound(audio_path, min_rms=200.0):
+            return True, "empty_or_short_deepgram_with_audio"
+
+        confs = [float(w.get("confidence", 1.0)) for w in words if isinstance(w, dict)]
+        avg_conf = (sum(confs) / len(confs)) if confs else 1.0
+
+        # 2. Deepgram struggled badly across the segment (typical when Yoruba is forced into English).
+        if len(words) >= 5 and avg_conf < 0.62:
+            return True, f"low_confidence({avg_conf:.2f})"
+
+        # 3. Yoruba/Pidgin markers spotted alongside moderate confidence drop.
+        tokens = set(re.findall(r"[a-zA-Z]+", text.lower()))
+        marker_hits = tokens & YORUBA_PIDGIN_MARKERS
+        if len(marker_hits) >= 2 and avg_conf < 0.78:
+            return True, f"yoruba_markers({len(marker_hits)},conf={avg_conf:.2f})"
+
+        return False, ""
+
+    @staticmethod
+    def _map_speaker(start: float, end: float, dg_utterances: List[Dict[str, Any]]) -> int:
+        """Borrow Deepgram's diarized speaker ID for the overlapping time window."""
+        if not dg_utterances:
+            return 0
+        mid = (start + end) / 2.0
+        for u in dg_utterances:
+            if float(u.get("start", 0.0)) <= mid <= float(u.get("end", 0.0)):
+                return int(u.get("speaker", 0))
+        # Closest utterance fallback
+        best = min(
+            dg_utterances,
+            key=lambda u: abs(((float(u.get("start", 0.0)) + float(u.get("end", 0.0))) / 2.0) - mid),
+        )
+        return int(best.get("speaker", 0))
+
+    async def transcribe_with_groq_whisper(
+        self,
+        audio_path: str,
+        dg_utterances: Optional[List[Dict[str, Any]]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Transcribe audio using Groq Whisper (whisper-large-v3) for accurate Yoruba
+        and mixed Yoruba/English speech, aligning speaker IDs from Deepgram utterances.
+        """
+        if not settings.GROQ_API_KEY:
+            return None
+
+        base_url = (settings.GROQ_BASE_URL or "https://api.groq.com/openai/v1").rstrip("/")
+        url = f"{base_url}/audio/transcriptions"
+        headers = {"Authorization": f"Bearer {settings.GROQ_API_KEY}"}
+        audio_bytes = Path(audio_path).read_bytes()
+
+        files = {"file": (Path(audio_path).name, audio_bytes, "audio/wav")}
+        data = [
+            ("model", "whisper-large-v3"),
+            ("response_format", "verbose_json"),
+            ("timestamp_granularities[]", "segment"),
+            ("timestamp_granularities[]", "word"),
+            ("prompt", "Yoruba and Nigerian English livestream conversation."),
+            ("temperature", "0"),
+        ]
+
+        delay = 1.0
+        for attempt in range(self.max_retries):
+            try:
+                async with httpx.AsyncClient(timeout=90.0) as client:
+                    resp = await client.post(url, headers=headers, data=data, files=files)
+                if resp.status_code == 200:
+                    payload = resp.json()
+                    text = str(payload.get("text") or "").strip()
+                    raw_segs = payload.get("segments") or []
+                    raw_words = payload.get("words") or []
+                    dg_utts = dg_utterances or []
+
+                    utterances = []
+                    for seg in raw_segs:
+                        st = float(seg.get("start", 0.0))
+                        en = float(seg.get("end", st))
+                        seg_text = str(seg.get("text") or "").strip()
+                        if not seg_text:
+                            continue
+                        utterances.append({
+                            "start": st,
+                            "end": en,
+                            "speaker": self._map_speaker(st, en, dg_utts),
+                            "text": seg_text,
+                        })
+
+                    words = []
+                    for w in raw_words:
+                        st = float(w.get("start", 0.0))
+                        en = float(w.get("end", st))
+                        words.append({
+                            "word": str(w.get("word") or "").strip(),
+                            "start": st,
+                            "end": en,
+                            "confidence": 0.9,
+                            "speaker": self._map_speaker(st, en, dg_utts),
+                        })
+
+                    return {
+                        "text": text,
+                        "words": words,
+                        "utterances": utterances,
+                        "sound_events": [],
+                        "language": payload.get("language", "yo"),
+                    }
+                if resp.status_code in (429, 500, 502, 503):
+                    logger.warning(f"Groq Whisper returned {resp.status_code}, retrying...")
+                    await asyncio.sleep(delay)
+                    delay *= 2
+                    continue
+                logger.warning(f"Groq Whisper failed ({resp.status_code}): {resp.text[:250]}")
+                return None
+            except Exception as exc:
+                logger.warning(f"Groq Whisper attempt {attempt + 1} failed: {exc}")
+                if attempt == self.max_retries - 1:
+                    return None
+                await asyncio.sleep(delay)
+                delay *= 2
+        return None
 
     def _parse_deepgram_response(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Extract text, word-level timestamps, and speaker utterances from Deepgram Nova-3 response."""
@@ -258,6 +408,22 @@ class DeepgramTranscriptionWorker:
 
             try:
                 result = await self.transcribe_audio_file(audio_file, segment.duration_seconds)
+                provider_used = "deepgram" if not self.mock_mode else "deepgram_mock"
+
+                should_switch, switch_reason = self._needs_groq_yoruba_fallback(
+                    result, audio_file, segment.duration_seconds
+                )
+                if should_switch:
+                    logger.info(
+                        f"Segment {segment.id}: switching to Groq whisper-large-v3 ({switch_reason})"
+                    )
+                    groq_res = await self.transcribe_with_groq_whisper(
+                        audio_file, dg_utterances=result.get("utterances", [])
+                    )
+                    if groq_res and (groq_res.get("text") or "").strip():
+                        result = groq_res
+                        provider_used = "groq_whisper"
+
                 transcript_text = result["text"].strip()
 
                 # Silence Auto-Purge: if segment has no speech/dialogue, check if it still has
@@ -308,7 +474,7 @@ class DeepgramTranscriptionWorker:
                     text=result["text"],
                     words_json=result["words"],
                     sound_events_json=result.get("utterances", []),
-                    provider="deepgram" if not self.mock_mode else "deepgram_mock"
+                    provider=provider_used,
                 )
                 segment.status = SegmentStatus.TRANSCRIBED.value
                 db.add(transcript)
