@@ -33,6 +33,8 @@ web_dist.tar.gz
 
 # Local preview scratch
 .tmp-preview/
+brag-output/
+brag-output-*/
 
 # OS files
 .DS_Store
