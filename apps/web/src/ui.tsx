@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 
 type IconType = React.ComponentType<{ className?: string }>;
 
@@ -277,13 +278,22 @@ export const Modal: React.FC<{
       if (e.key === 'Escape') onClose();
     };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    // Keep the page behind the dialog still while it is open.
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = previousOverflow;
+    };
   }, [open, onClose]);
 
   if (!open) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/40 p-0 sm:items-center sm:p-4">
+  // Rendered into <body> so a transformed/animated ancestor can never trap the
+  // overlay below the fold. This is why the dialog used to need a page scroll
+  // to reach.
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-end justify-center bg-slate-950/50 p-0 sm:items-center sm:p-4">
       <div
         className="absolute inset-0"
         onClick={onClose}
@@ -292,9 +302,9 @@ export const Modal: React.FC<{
       <div
         role="dialog"
         aria-modal="true"
-        className={`relative z-10 w-full ${width} animate-fade-up rounded-t-3xl border border-line bg-panel shadow-pop sm:rounded-3xl`}
+        className={`relative z-10 flex max-h-[92dvh] w-full ${width} flex-col overflow-hidden rounded-t-3xl border border-line bg-panel shadow-pop sm:max-h-[85vh] sm:rounded-3xl`}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-5">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-line px-5 py-4 sm:px-6 sm:py-5">
           <div className="min-w-0">
             <h2 className="font-display text-base font-semibold text-white">{title}</h2>
             {description && <p className="mt-1 text-xs leading-relaxed text-dim">{description}</p>}
@@ -305,10 +315,11 @@ export const Modal: React.FC<{
             </svg>
           </button>
         </div>
-        <div className="max-h-[70vh] overflow-y-auto px-6 py-5">{children}</div>
-        {footer && <div className="flex items-center justify-end gap-2 border-t border-line px-6 py-4">{footer}</div>}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6 sm:py-5">{children}</div>
+        {footer && <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-5 py-4 sm:px-6">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 

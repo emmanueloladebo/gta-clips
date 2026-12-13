@@ -27,6 +27,10 @@ def test_clip_cap_defaults_to_four():
     assert settings.MAX_CLIPS_PER_SEGMENT == 4
 
 
+def test_viral_threshold_defaults_to_seventy():
+    assert settings.VIRAL_SCORE_THRESHOLD == 70.0
+
+
 def test_cap_keeps_only_the_strongest_moments():
     moments = [_moment(i, 90.0 - i) for i in range(6)]
 

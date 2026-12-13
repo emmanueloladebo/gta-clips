@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Plus, Radio, Users, RefreshCw, Trash2, CheckCircle2, AlertCircle, Shield, ExternalLink, Flame, Edit3 } from 'lucide-react';
-import { Streamer, ClipLayout, CLIP_LAYOUT_OPTIONS } from '../types';
+import {
+  Streamer, ClipLayout, CLIP_LAYOUT_OPTIONS, clipLayoutAspect, clipLayoutLabel,
+} from '../types';
 import {
   PageHeader,
   btnPrimary,
@@ -252,7 +254,10 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
             <div key={s.id} className={`${cardCls} ${cardHoverCls} p-5 space-y-4 relative`}>
               {/* Header: Platform & Live badge */}
               <div className="flex items-center justify-between">
-                <Badge tone="neutral">{s.platform}</Badge>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge tone="neutral">{s.platform}</Badge>
+                  <Badge tone="neutral">{clipLayoutLabel(s.clip_layout)}</Badge>
+                </div>
                 <Badge
                   tone={isLive ? 'ok' : 'neutral'}
                   dot={isLive ? 'bg-emerald-400 animate-pulse' : 'bg-faint'}
@@ -445,10 +450,23 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
               onChange={(e: any) => setClipLayout(e.target.value as ClipLayout)}
               className={`${selectCls} w-full`}
             >
-              {CLIP_LAYOUT_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
+              <optgroup label={platform === 'twitch' ? 'Landscape — as it aired (16:9)' : 'Landscape (16:9)'}>
+                {CLIP_LAYOUT_OPTIONS.filter((o) => clipLayoutAspect(o.value) === '16:9').map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </optgroup>
+              <optgroup label="Vertical (9:16)">
+                {CLIP_LAYOUT_OPTIONS.filter((o) => clipLayoutAspect(o.value) === '9:16').map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </optgroup>
             </select>
+            <p className="text-[11px] text-faint mt-1">
+              {CLIP_LAYOUT_OPTIONS.find((o) => o.value === clipLayout)?.desc}
+              {platform === 'twitch' && clipLayout === 'switch_default'
+                ? ' This is the Twitch default.'
+                : ''}
+            </p>
           </div>
 
           <div>

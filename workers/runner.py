@@ -82,7 +82,12 @@ async def candidate_loop():
     while not _shutdown_event.is_set():
         try:
             async with AsyncSessionLocal() as db:
-                stmt = select(Segment).where(Segment.status == SegmentStatus.TRANSCRIBED.value).limit(3)
+                stmt = (
+                    select(Segment)
+                    .where(Segment.status == SegmentStatus.TRANSCRIBED.value)
+                    .order_by(Segment.id.asc())
+                    .limit(10)
+                )
                 segments = (await db.execute(stmt)).scalars().all()
 
             for seg in segments:

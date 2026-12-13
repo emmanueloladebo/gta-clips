@@ -147,7 +147,7 @@ async def test_tiktok_borderline_moment_is_kept_as_flagged_fallback(
 
     worker = GroqCandidateWorker()
     monkeypatch.setattr("workers.candidate_worker.AsyncSessionLocal", mock_session_factory)
-    monkeypatch.setattr(worker, "score_transcript", AsyncMock(return_value=[_highlight(70.0)]))
+    monkeypatch.setattr(worker, "score_transcript", AsyncMock(return_value=[_highlight(68.0)]))
 
     candidates = await worker.process_segment_candidates(segment.id)
 

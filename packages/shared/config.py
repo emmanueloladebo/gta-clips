@@ -122,7 +122,7 @@ class Settings(BaseSettings):
     # Used only on an empty database to create the first admin. When unset, a
     # random password is generated and logged once. There is no fixed default.
     INITIAL_ADMIN_PASSWORD: Optional[str] = None
-    VIRAL_SCORE_THRESHOLD: float = 75.0  # Quality threshold: only genuinely funny, insightful, or emotional moments are saved (0-100)
+    VIRAL_SCORE_THRESHOLD: float = 70.0  # Quality threshold: only genuinely funny, insightful, or emotional moments are saved (0-100)
 
     # Clip duration policy (seconds). Every rendered clip must fall inside
     # [MIN, MAX]; the scorer is steered toward PREFERRED_MAX so clips are tight.
