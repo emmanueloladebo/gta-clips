@@ -10,7 +10,7 @@ import {
   ChevronRight,
   Sparkles,
 } from 'lucide-react';
-import { Clip, Streamer, clipLayoutLabel } from '../types';
+import { Clip, Streamer, clipLayoutLabel, clipLayoutAspect } from '../types';
 import { api } from '../api';
 import { scoreTone, ScoreFilterKey, SCORE_FILTERS, matchesScoreFilter } from '../score';
 import { PageHeader, Badge, inputCls, selectCls, cardCls, platformTone } from '../ui';
@@ -188,7 +188,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
               const isPlaying = playingClipId === clip.id;
               return (
                 <div key={clip.id} className={`${cardCls} flex flex-col justify-between overflow-hidden transition-colors hover:border-lineS`}>
-                  <div className="media-contrast relative aspect-[9/16] max-h-[360px] w-full overflow-hidden bg-black">
+                  <div className={`media-contrast relative ${clipLayoutAspect(clip.clip_layout) === '16:9' ? 'aspect-video' : 'aspect-[9/16]'} max-h-[360px] w-full overflow-hidden bg-black`}>
                     {isPlaying ? (
                       <video
                         src={api.clipPreviewUrl(clip.id, clip.file_size_bytes)}

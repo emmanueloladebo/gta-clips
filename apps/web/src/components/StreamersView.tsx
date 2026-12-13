@@ -106,7 +106,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
     setEditChannelId(s.channel_id);
     setEditPlatform((s.platform as 'twitch' | 'tiktok') || 'twitch');
     setEditChannelUrl(s.channel_url || '');
-    setEditClipLayout((s.clip_layout as ClipLayout) || 'square');
+    setEditClipLayout((s.clip_layout as ClipLayout) || (s.platform === 'twitch' ? 'switch_default' : 'square'));
     setEditContentFocus(s.content_focus || '');
     setEditGender(((s.gender as 'auto' | 'male' | 'female') || 'auto'));
   };
@@ -399,7 +399,12 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
             <label className={labelCls}>Platform</label>
             <select
               value={platform}
-              onChange={(e: any) => setPlatform(e.target.value)}
+              onChange={(e: any) => {
+                const next = e.target.value as 'twitch' | 'tiktok';
+                setPlatform(next);
+                // Twitch airs in landscape, so the straight cut is the default.
+                setClipLayout(next === 'twitch' ? 'switch_default' : 'square');
+              }}
               className={`${selectCls} w-full`}
             >
               <option value="tiktok">TikTok</option>

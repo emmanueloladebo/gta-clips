@@ -136,7 +136,7 @@ def _sweep_bulk_exports(directory: Path) -> None:
 def _downscaled_thumbnail(src: Path, width: int) -> Optional[Path]:
     """
     Build (and cache) a small JPEG thumbnail for grid views. Serves a ~320px-wide
-    image instead of the full 1080x1920 still, cutting thumbnail data by ~10x.
+    image instead of the full-size still, cutting thumbnail data by ~10x.
     """
     if width <= 0 or width >= 1080:
         return None
@@ -820,7 +820,7 @@ async def stream_clip_thumbnail(
 ):
     """
     Serve thumbnail image directly from local scratch disk or redirect to R2.
-    Pass ?w= to get a small grid-sized JPEG instead of the full 1080x1920 still.
+    Pass ?w= to get a small grid-sized JPEG instead of the full-size still.
     """
     await require_media_auth(request, db)
     stmt = select(Clip).where(Clip.id == clip_id)
@@ -869,7 +869,8 @@ async def clip_layout_preview_frame(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Fast still preview (540x960 JPEG) of a clip rendered in a specific layout.
+    Fast still preview (540x960, or 960x540 for Default Switch) of a clip
+    rendered in a specific layout.
 
     Powers the Review screen layout cards so the operator can see each framing
     before committing to a full-quality re-render.

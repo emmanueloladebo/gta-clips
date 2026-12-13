@@ -130,7 +130,8 @@ class StreamerCreate(BaseModel):
     channel_url: str
     display_name: str
     avatar_url: Optional[str] = None
-    clip_layout: ClipLayout = ClipLayout.SQUARE
+    # Omitted means "use the platform default" (Default Switch for Twitch).
+    clip_layout: Optional[ClipLayout] = None
     content_focus: Optional[str] = None
     gender: Optional[str] = "auto"
     is_monitored: bool = True

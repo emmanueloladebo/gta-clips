@@ -1,6 +1,6 @@
 # GTA 6 Cloud Highlights — Automated Livestream Clipping Platform
 
-A production-grade, cloud-native automated platform for monitoring GTA 6 livestreams, recording broadcasts in 10-minute segments, detecting hype moments with Deepgram and Groq, editing vertical 1080x1920 (9:16) clips with FFmpeg, storing finished clips in Cloudflare R2, enforcing strict 24-hour media retention, and publishing to social accounts via Zernio.
+A production-grade, cloud-native automated platform for monitoring GTA 6 livestreams, recording broadcasts in 10-minute segments, detecting hype moments with Deepgram and Groq, editing clips with FFmpeg (a straight 16:9 cut for Twitch, 1080x1920 for vertical formats), storing finished clips in Cloudflare R2, enforcing strict 24-hour media retention, and publishing to social accounts via Zernio.
 
 ---
 
@@ -10,12 +10,12 @@ A production-grade, cloud-native automated platform for monitoring GTA 6 livestr
 - **Automated Stream Ingest**: Monitors Twitch and YouTube channels, captures live broadcasts via Streamlink, and produces timestamped 10-minute segments on local scratch storage with restart recovery.
 - **Deepgram Audio Intelligence**: Transcribes audio with word-level timestamps, diarization, and sound event cues (cheering, explosions, gunshots, screams) with 429/5xx exponential backoff retries.
 - **Groq Highlight Scorer**: Prompts fast Groq LLMs (`llama-3.3-70b-versatile`) with strict JSON schemas, 5–15s context lead-in, confidence scoring, and deduplication.
-- **FFmpeg 9:16 Vertical Video Editor**: Generates 1080x1920 portrait MP4s with centered gameplay, blurred background framing, burned subtitles, EBU R128 audio normalization, and watermark attribution.
+- **FFmpeg Clip Editor with Default Switch**: Twitch clips are cut as they aired — the full 1920x1080 16:9 frame, no reframing and no burned overlays. Vertical layouts render 1080x1920 portrait MP4s with centered gameplay, blurred background framing, and EBU R128 audio normalization.
 - **Cloudflare R2 Storage with Quota Defense**: Enforces a strict 10 GiB hard storage ceiling and 8 GiB soft warning limit with secure presigned preview URLs.
 - **Strict 24-Hour Media Retention**: Automatically purges all raw scratch segments, temporary audio, and R2 cloud objects older than 24 hours via an hourly background worker.
 - **Content Rights & Review-Before-Post Guard**: Auto-posting defaults to **OFF**. Clips require confirmed creator permissions and operator approval before submission to social networks.
 - **Zernio Publishing Adapter**: Multi-platform distribution (YouTube Shorts, TikTok, Instagram Reels) with idempotency guarantees and asynchronous status polling.
-- **Modern Web Dashboard**: Fast React + TypeScript + Tailwind CSS UI for managing streamers, previewing vertical clips in a mobile frame, tracking storage quotas, and managing social queues.
+- **Modern Web Dashboard**: Fast React + TypeScript + Tailwind CSS UI for managing streamers, previewing every clip in its delivery frame, tracking storage quotas, and managing social queues.
 
 ---
 
@@ -44,7 +44,7 @@ gta-clips/
 │   ├── capture_worker.py     # Streamlink ingest & FFmpeg segmentation
 │   ├── transcription_worker.py # Deepgram audio transcription
 │   ├── candidate_worker.py   # Groq LLM highlight detection & dedupe
-│   ├── render_worker.py      # FFmpeg 1080x1920 portrait editor
+│   ├── render_worker.py      # FFmpeg editor (16:9 straight cut + 9:16 layouts)
 │   ├── storage_worker.py     # Cloudflare R2 uploader & quota manager
 │   ├── cleanup_worker.py     # 24-hour retention purge & orphan reconciler
 │   ├── publish_worker.py     # Auto-post evaluator & Zernio publisher

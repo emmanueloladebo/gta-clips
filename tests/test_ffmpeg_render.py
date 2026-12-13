@@ -47,6 +47,26 @@ def test_ffmpeg_filter_construction():
     assert "[final_v]" in follow
 
 
+def test_switch_default_is_a_plain_landscape_cut():
+    """Default Switch must stay the live 16:9 frame: no crop, no overlays."""
+    worker = FFmpegRenderWorker()
+    chain = worker._build_filter_for_layout(
+        "switch_default", "does_not_exist.mp4", start_sec=0.0, duration_sec=10.0, badge_y=100
+    )
+    assert "scale=1920:1080" in chain
+    assert "pad=1920:1080" in chain
+    assert "force_original_aspect_ratio=decrease" in chain
+    # A straight cut never paints a headline plate, badge or battle bar.
+    assert "drawbox" not in chain
+    assert "overlay" not in chain
+    assert "gblur" not in chain
+    assert chain.endswith("[final_v]")
+
+    assert worker._output_spec("switch_default") == ("1920x1080", "16:9")
+    assert worker._bar_geometry("switch_default") == (0, 0, 1920)
+    assert worker._battle_frames(object(), 1.0, 5.0, "switch_default") is None
+
+
 def test_twitch_desktop_filter_construction():
     worker = FFmpegRenderWorker()
 

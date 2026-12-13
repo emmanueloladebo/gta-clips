@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.database import get_db, AsyncSessionLocal
 from packages.shared.models import Clip, Segment, StreamSession, Streamer, CreatorPermission, AuditEvent, User
-from packages.shared.enums import StreamerStatus, PermissionStatus, SessionStatus
+from packages.shared.enums import StreamerStatus, PermissionStatus, SessionStatus, ClipLayout, PlatformType
 from packages.shared.schemas import StreamerCreate, StreamerUpdate, StreamerResponse
 from packages.shared.platforms import check_streamer_live
 from apps.api.auth import (
@@ -99,6 +99,13 @@ async def list_streamers(
     return enriched
 
 
+def _default_layout_for(platform: PlatformType) -> ClipLayout:
+    """Twitch streams are cut as they aired; TikTok keeps the vertical card."""
+    if platform == PlatformType.TWITCH:
+        return ClipLayout.SWITCH_DEFAULT
+    return ClipLayout.SQUARE
+
+
 @router.post("", response_model=StreamerResponse, status_code=status.HTTP_201_CREATED)
 async def create_streamer(
     payload: StreamerCreate,
@@ -119,7 +126,7 @@ async def create_streamer(
         channel_url=payload.channel_url,
         display_name=payload.display_name,
         avatar_url=payload.avatar_url,
-        clip_layout=payload.clip_layout.value,
+        clip_layout=(payload.clip_layout or _default_layout_for(payload.platform)).value,
         content_focus=payload.content_focus,
         gender=(payload.gender or "auto").strip().lower(),
         is_monitored=payload.is_monitored,

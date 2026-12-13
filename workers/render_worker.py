@@ -1,7 +1,9 @@
 """
 Render Worker: FFmpeg clip renderer for talking / IRL / desktop livestreams.
 
-Produces a 1080x1920 (9:16) MP4 with a headline badge on top and normalized audio.
+Produces an MP4 with normalized audio. Vertical layouts render 1080x1920 (9:16);
+Default Switch renders the live frame as it aired at 1920x1080 (16:9) with no
+headline, badge or battle overlay.
 The layout is chosen per streamer via `Streamer.clip_layout` (default) and can be
 overridden per clip at review time:
 
@@ -17,6 +19,8 @@ overridden per clip at review time:
   - AUTO_SPEAKER: hard-cuts between speakers for two-person IRL scenes.
   - TWITCH_DESKTOP: main gameplay at the bottom, the streamer's webcam face on
     top (desktop game streams).
+  - SWITCH_DEFAULT: a straight 16:9 cut of the live frame — no crop, no
+    reframing, no headline or battle overlays. The Twitch default.
 
 Hashtags and "Post N:" prefixes are intentionally not added; the operator adds
 their own tags at publish time.
@@ -47,6 +51,9 @@ logger = logging.getLogger("render_worker")
 
 OUTPUT_W = 1080
 OUTPUT_H = 1920
+# Default Switch is a straight cut of the live frame: 1920x1080, no reframing.
+LANDSCAPE_W = 1920
+LANDSCAPE_H = 1080
 # Vertical band at the top of the canvas reserved for the headline badge.
 # The band is painted with a fully OPAQUE plate so the headline card never lets
 # the underlying video bleed through. This is essential for correctness: when a
@@ -70,10 +77,12 @@ TWITCH_GAME_PANEL_H = OUTPUT_H - HEADLINE_BAND_H - TWITCH_FACE_PANEL_H
 # Fast, low-resolution previews shown in the Review screen before a full render.
 PREVIEW_W = 540
 PREVIEW_H = 960
+PREVIEW_LANDSCAPE_W = 960
+PREVIEW_LANDSCAPE_H = 540
 PREVIEW_SECONDS = 4.0
 # Bump whenever the headline badge or layout geometry changes so stale cached
 # previews on scratch disk are automatically bypassed.
-PREVIEW_STYLE_VERSION = "v14"
+PREVIEW_STYLE_VERSION = "v15"
 
 # Live battle bar: drawn at the top edge of the video panel (the headline plate
 # ends exactly at HEADLINE_BAND_H). Sampled at 10 fps — scores change a few times
@@ -81,12 +90,15 @@ PREVIEW_STYLE_VERSION = "v14"
 BATTLE_OVERLAY_FPS = 10
 
 # Lightweight playback proxy: the in-app player streams this instead of the
-# full 1080x1920 master, cutting mobile data per view by roughly 6-8x. The
-# full-quality master is still served for download / publishing.
+# full master, cutting mobile data per view by roughly 6-8x. The full-quality
+# master is still served for download / publishing.
 PLAYBACK_PROXY_W = 540
 PLAYBACK_PROXY_H = 960
+# Landscape clips get a matching 16:9 proxy so they fill a widescreen player.
+PLAYBACK_PROXY_LANDSCAPE_W = 960
+PLAYBACK_PROXY_LANDSCAPE_H = 540
 PLAYBACK_PROXY_CRF = 30
-PLAYBACK_PROXY_VERSION = "v1"
+PLAYBACK_PROXY_VERSION = "v2"
 
 # Cap concurrent preview renders so a burst of thumbnail requests cannot thrash the CPU.
 _PREVIEW_SEMAPHORE: Optional["asyncio.Semaphore"] = None
@@ -143,6 +155,16 @@ class FFmpegRenderWorker:
             f"[plated][{badge_label}]overlay=x=0:y={badge_y}[final_v]"
         )
 
+    def _is_plain_layout(self, layout_key: str) -> bool:
+        """Default Switch: the live frame as it aired, with nothing burned on top."""
+        return (layout_key or "").lower() == ClipLayout.SWITCH_DEFAULT.value
+
+    def _output_spec(self, layout_key: str) -> tuple:
+        """(resolution, aspect_ratio) written to the Clip row for this layout."""
+        if self._is_plain_layout(layout_key):
+            return f"{LANDSCAPE_W}x{LANDSCAPE_H}", "16:9"
+        return f"{OUTPUT_W}x{OUTPUT_H}", "9:16"
+
     def _bar_geometry(self, layout_key: str) -> tuple:
         """
         Where the battle bar sits for this layout: (x, y, width).
@@ -157,6 +179,8 @@ class FFmpegRenderWorker:
         if layout_key == ClipLayout.LETTERBOX_BLUR.value:
             box_w = int(OUTPUT_W * 0.86)
             return (OUTPUT_W - box_w) // 2, HEADLINE_BAND_H, box_w
+        if self._is_plain_layout(layout_key):
+            return 0, 0, LANDSCAPE_W
         return 0, HEADLINE_BAND_H, OUTPUT_W
 
     def _bar_tail(self, filter_str: str, bar_label: str, geometry: tuple) -> str:
@@ -170,6 +194,8 @@ class FFmpegRenderWorker:
 
     def _battle_frames(self, battle, clip_start_epoch: float, duration: float, layout_key: str) -> Optional[FrameSource]:
         """Frame source for an overlapping battle, or None when there is none."""
+        if self._is_plain_layout(layout_key):
+            return None
         if battle is None or clip_start_epoch is None or not settings.BATTLE_BAR_ENABLED:
             return None
         try:
@@ -376,6 +402,20 @@ class FFmpegRenderWorker:
         )
         return chain + self._headline_tail("composed", badge_y, badge_label=badge_label)
 
+    def _switch_default_filter(self, vlabel: str = "0:v") -> str:
+        """
+        Default Switch: keep the live 16:9 frame exactly as it aired.
+
+        Fit the whole frame inside 1920x1080 without cropping and without
+        stretching. A normal Twitch capture lands edge to edge with no padding;
+        an unusual source shape is centred rather than distorted.
+        """
+        return (
+            f"[{vlabel}]scale={LANDSCAPE_W}:{LANDSCAPE_H}:force_original_aspect_ratio=decrease:"
+            "flags=lanczos,"
+            f"pad={LANDSCAPE_W}:{LANDSCAPE_H}:(ow-iw)/2:(oh-ih)/2,setsar=1[final_v]"
+        )
+
     def _build_filter_for_layout(
         self,
         layout_key: str,
@@ -387,6 +427,8 @@ class FFmpegRenderWorker:
         badge_label: str = "1:v",
     ) -> str:
         """Build the FFmpeg filter_complex for one layout (shared by render + preview)."""
+        if self._is_plain_layout(layout_key):
+            return self._switch_default_filter(vlabel)
         if layout_key == ClipLayout.FOLLOW_SPEAKER.value:
             crop_filter, _reason = facecam_detector.build_follow_speaker_crop(
                 video_path=input_file, start_sec=start_sec, duration_sec=duration_sec
@@ -417,11 +459,11 @@ class FFmpegRenderWorker:
         duration_sec: float,
         output_file: str,
         filter_str: str,
-        badge_file: Path,
+        badge_file: Optional[Path] = None,
         bar_frames: Optional[FrameSource] = None,
         timeout: int = 300,
     ) -> bool:
-        """Execute an FFmpeg render to a 1080x1920 H.264/AAC MP4 with normalized audio.
+        """Execute an FFmpeg render to an H.264/AAC MP4 with normalized audio.
 
         Audio is anchored to the video clock (`aresample=async=1`), padded to the
         exact clip length, and hard-capped there, so a segment whose audio ends a
@@ -438,8 +480,9 @@ class FFmpegRenderWorker:
             "-ss", str(start_sec),
             "-t", str(duration),
             "-i", input_file,
-            "-i", str(badge_file),
         ]
+        if badge_file is not None:
+            cmd += ["-i", str(badge_file)]
         if bar_frames is not None:
             cmd += [
                 "-f", "rawvideo", "-pix_fmt", "rgba",
@@ -678,7 +721,7 @@ class FFmpegRenderWorker:
         parts: list,
         output_file: str,
         filter_str: str,
-        badge_file: Path,
+        badge_file: Optional[Path],
         total_duration: float,
         bar_frames: Optional[FrameSource] = None,
         timeout: int = 600,
@@ -688,7 +731,8 @@ class FFmpegRenderWorker:
         cmd = ["ffmpeg", "-y", "-err_detect", "ignore_err"]
         for fp, ps, pd in parts:
             cmd += ["-ss", str(ps), "-t", str(pd), "-i", fp]
-        cmd += ["-i", str(badge_file)]
+        if badge_file is not None:
+            cmd += ["-i", str(badge_file)]
         if bar_frames is not None:
             cmd += [
                 "-f", "rawvideo", "-pix_fmt", "rgba",
@@ -749,21 +793,30 @@ class FFmpegRenderWorker:
                 battle=battle, clip_start_epoch=clip_start_epoch,
             )
 
-        from packages.shared.badge_generator import generate_headline_badge_png
-
-        temp_dir = self.output_dir / "tmp_badges"
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        badge_file = temp_dir / f"span_{tag}_{os.getpid()}_{int(datetime.now(timezone.utc).timestamp()*1000)}.png"
-        badge_headline = headline_text.strip() or "HIGHLIGHT"
-        ok, badge_h = generate_headline_badge_png(
-            headline=badge_headline,
-            output_png_path=str(badge_file),
-            canvas_w=OUTPUT_W,
-            font_size=46,
-        )
-        badge_y = self._headline_badge_y(badge_h)
         layout_key = (layout or "").lower()
-        bar_frames = self._battle_frames(battle, clip_start_epoch, total_duration, layout_key)
+        plain = self._is_plain_layout(layout_key)
+        badge_file: Optional[Path] = None
+
+        if plain:
+            # A straight cut has no badge to build and no bar to draw.
+            badge_y = 0
+            bar_frames = None
+        else:
+            from packages.shared.badge_generator import generate_headline_badge_png
+
+            temp_dir = self.output_dir / "tmp_badges"
+            temp_dir.mkdir(parents=True, exist_ok=True)
+            badge_file = temp_dir / f"span_{tag}_{os.getpid()}_{int(datetime.now(timezone.utc).timestamp()*1000)}.png"
+            badge_headline = headline_text.strip() or "HIGHLIGHT"
+            ok, badge_h = generate_headline_badge_png(
+                headline=badge_headline,
+                output_png_path=str(badge_file),
+                canvas_w=OUTPUT_W,
+                font_size=46,
+            )
+            badge_y = self._headline_badge_y(badge_h)
+            bar_frames = self._battle_frames(battle, clip_start_epoch, total_duration, layout_key)
+
         bar_geometry = self._bar_geometry(layout_key) if bar_frames is not None else None
 
         try:
@@ -784,7 +837,7 @@ class FFmpegRenderWorker:
                 return self._render_parts_legacy(parts, output_file, headline_text, layout, tag)
             return False
         finally:
-            if badge_file.exists():
+            if badge_file is not None and badge_file.exists():
                 try:
                     badge_file.unlink()
                 except Exception:
@@ -836,24 +889,32 @@ class FFmpegRenderWorker:
         battle=None,
         clip_start_epoch: Optional[float] = None,
     ) -> bool:
-        """Render a clip using the requested layout (square or follow-speaker)."""
+        """Render a clip in the requested layout."""
         from packages.shared.badge_generator import generate_headline_badge_png
 
-        temp_dir = self.output_dir / "tmp_badges"
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        unique_prefix = f"render_{int(datetime.now(timezone.utc).timestamp()*1000)}_{os.getpid()}"
-        badge_file = temp_dir / f"{unique_prefix}_badge.png"
-
-        badge_headline = headline_text.strip() or "HIGHLIGHT"
-        ok, badge_h = generate_headline_badge_png(
-            headline=badge_headline,
-            output_png_path=str(badge_file),
-            canvas_w=OUTPUT_W,
-            font_size=46
-        )
-        badge_y = self._headline_badge_y(badge_h)
         layout_key = (layout or "").lower()
-        bar_frames = self._battle_frames(battle, clip_start_epoch, duration_sec, layout_key)
+        plain = self._is_plain_layout(layout_key)
+        badge_file: Optional[Path] = None
+
+        if plain:
+            # No headline plate, no score badge, no battle bar: just the cut.
+            badge_y = 0
+            bar_frames = None
+        else:
+            temp_dir = self.output_dir / "tmp_badges"
+            temp_dir.mkdir(parents=True, exist_ok=True)
+            unique_prefix = f"render_{int(datetime.now(timezone.utc).timestamp()*1000)}_{os.getpid()}"
+            badge_file = temp_dir / f"{unique_prefix}_badge.png"
+
+            badge_headline = headline_text.strip() or "HIGHLIGHT"
+            ok, badge_h = generate_headline_badge_png(
+                headline=badge_headline,
+                output_png_path=str(badge_file),
+                canvas_w=OUTPUT_W,
+                font_size=46
+            )
+            badge_y = self._headline_badge_y(badge_h)
+            bar_frames = self._battle_frames(battle, clip_start_epoch, duration_sec, layout_key)
 
         try:
             filter_str = self._build_filter_for_layout(
@@ -871,7 +932,7 @@ class FFmpegRenderWorker:
                 bar_frames=bar_frames,
             )
         finally:
-            if badge_file.exists():
+            if badge_file is not None and badge_file.exists():
                 try:
                     badge_file.unlink()
                 except Exception:
@@ -982,7 +1043,7 @@ class FFmpegRenderWorker:
         return parts
 
     def generate_thumbnail(self, video_file: str, output_thumb: str, at_second: float = 1.0) -> bool:
-        """Extract a 1080x1920 thumbnail JPEG."""
+        """Extract a thumbnail JPEG at the clip's native frame size."""
         cmd = [
             "ffmpeg", "-y",
             "-ss", str(at_second),
@@ -1000,7 +1061,7 @@ class FFmpegRenderWorker:
         return False
 
     async def render_candidate_to_clip(self, candidate_id: int) -> Optional[Clip]:
-        """Convert a candidate highlight into a 9:16 clip using the streamer's layout."""
+        """Convert a candidate highlight into a clip using the streamer's layout."""
         async with AsyncSessionLocal() as db:
             # Avoid duplicate clips for the same candidate.
             existing_clip = (await db.execute(select(Clip).where(Clip.candidate_id == candidate_id))).scalar_one_or_none()
@@ -1043,7 +1104,9 @@ class FFmpegRenderWorker:
                 parts = [(segment.file_path, start_sec, duration_sec)]
             # Never let a clip end in silence where the capture dropped audio.
             parts = self._guard_silent_tail(parts)
-            battle, battle_start = await self._battle_for_render(db, session.streamer_id, segment, parts)
+            battle, battle_start = (None, None) if self._is_plain_layout(layout) else await self._battle_for_render(
+                db, session.streamer_id, segment, parts
+            )
 
             meta = candidate.safety_flags if isinstance(candidate.safety_flags, dict) else {}
             headline = (meta.get("headline") or candidate.hook_summary or "").strip()
@@ -1082,6 +1145,7 @@ class FFmpegRenderWorker:
             file_size = Path(clip_path).stat().st_size if Path(clip_path).exists() else 0
             now = datetime.now(timezone.utc)
             expires_at = now + timedelta(hours=settings.MEDIA_TTL_HOURS)
+            resolution, aspect_ratio = self._output_spec(layout)
 
             clip = Clip(
                 candidate_id=candidate.id,
@@ -1094,8 +1158,8 @@ class FFmpegRenderWorker:
                 thumbnail_path=thumb_path,
                 duration_seconds=duration_sec,
                 file_size_bytes=file_size,
-                resolution="1080x1920",
-                aspect_ratio="9:16",
+                resolution=resolution,
+                aspect_ratio=aspect_ratio,
                 clip_layout=layout,
                 battle_id=(battle.battle_id if battle is not None else None),
                 clip_start_epoch=battle_start,
@@ -1194,10 +1258,13 @@ class FFmpegRenderWorker:
                 if not parts:
                     parts = [(segment.file_path, start_sec, duration_sec)]
                 parts = self._guard_silent_tail(parts)
-                battle, battle_start = await self._battle_for_render(db, clip.streamer_id, segment, parts)
-                if battle is None:
-                    battle = await self._battle_from_clip(db, clip)
-                    battle_start = clip.clip_start_epoch if battle is not None else None
+                if self._is_plain_layout(layout):
+                    battle, battle_start = None, None
+                else:
+                    battle, battle_start = await self._battle_for_render(db, clip.streamer_id, segment, parts)
+                    if battle is None:
+                        battle = await self._battle_from_clip(db, clip)
+                        battle_start = clip.clip_start_epoch if battle is not None else None
                 rendered = self._render_parts_to_file(
                     parts=parts,
                     output_file=new_clip_path,
@@ -1220,7 +1287,7 @@ class FFmpegRenderWorker:
                     frame_src = clean_src
                 # The bar was cropped off with the band; redraw it from the same
                 # battle so the re-framed clip still shows the score.
-                battle = await self._battle_from_clip(db, clip)
+                battle = None if self._is_plain_layout(layout) else await self._battle_from_clip(db, clip)
                 rendered = self.render_clip(
                     input_file=frame_src,
                     start_sec=0.0,
@@ -1236,6 +1303,9 @@ class FFmpegRenderWorker:
                         Path(clean_src).unlink()
                     except Exception:
                         pass
+            elif old_clip_exists and self._is_plain_layout(layout):
+                # A straight cut has no headline to re-burn; keep the picture as-is.
+                rendered = self._plain_copy(clip.portrait_video_path, new_clip_path)
             elif old_clip_exists:
                 # Layout unchanged: fast re-burn of the headline band only.
                 rendered = self._reburn_headline(clip.portrait_video_path, new_clip_path, new_headline)
@@ -1262,6 +1332,7 @@ class FFmpegRenderWorker:
             clip.duration_seconds = duration_sec
             clip.file_size_bytes = Path(new_clip_path).stat().st_size
             clip.clip_layout = layout
+            clip.resolution, clip.aspect_ratio = self._output_spec(layout)
             await db.commit()
 
             from workers.storage_worker import storage_worker
@@ -1396,7 +1467,10 @@ class FFmpegRenderWorker:
                 layout_key, ctx["source"], ctx["start"], ctx["duration"], badge_y
             )
             # Build at full canvas geometry, then downscale once for a small, fast preview.
-            filter_str = f"{base};[final_v]scale={PREVIEW_W}:{PREVIEW_H}[preview_v]"
+            if self._is_plain_layout(layout_key):
+                filter_str = f"{base};[final_v]scale={PREVIEW_LANDSCAPE_W}:{PREVIEW_LANDSCAPE_H}[preview_v]"
+            else:
+                filter_str = f"{base};[final_v]scale={PREVIEW_W}:{PREVIEW_H}[preview_v]"
             rendered = self._run_preview_ffmpeg(
                 input_file=ctx["source"],
                 start_sec=ctx["start"],
@@ -1455,15 +1529,21 @@ class FFmpegRenderWorker:
             sig = 0
         return self._playback_proxy_dir() / f"proxy_{PLAYBACK_PROXY_VERSION}_{clip_id}_{sig}.mp4"
 
-    def _render_playback_proxy_sync(self, source_path: str, out_path: Path) -> Optional[Path]:
-        """Downscale a rendered clip to a small, data-light 540x960 H.264 rendition."""
+    def _render_playback_proxy_sync(
+        self,
+        source_path: str,
+        out_path: Path,
+        width: int = PLAYBACK_PROXY_W,
+        height: int = PLAYBACK_PROXY_H,
+    ) -> Optional[Path]:
+        """Downscale a rendered clip to a small, data-light H.264 rendition."""
         out_path.parent.mkdir(parents=True, exist_ok=True)
         cmd = [
             "ffmpeg", "-y",
             "-i", source_path,
             "-vf", (
-                f"scale={PLAYBACK_PROXY_W}:{PLAYBACK_PROXY_H}:force_original_aspect_ratio=decrease,"
-                f"pad={PLAYBACK_PROXY_W}:{PLAYBACK_PROXY_H}:(ow-iw)/2:(oh-ih)/2"
+                f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
             ),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", str(PLAYBACK_PROXY_CRF),
             "-pix_fmt", "yuv420p",
@@ -1481,9 +1561,9 @@ class FFmpegRenderWorker:
 
     async def ensure_playback_proxy(self, clip_id: int) -> Optional[Path]:
         """
-        Return a cached low-bitrate 540x960 rendition of a clip for in-app
-        playback, building it on first request. Returns None when no local master
-        is available, in which case the endpoint falls back to the full file.
+        Return a cached low-bitrate rendition of a clip for in-app playback,
+        building it on first request. Returns None when no local master is
+        available, in which case the endpoint falls back to the full file.
         """
         async with AsyncSessionLocal() as db:
             clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
@@ -1497,10 +1577,16 @@ class FFmpegRenderWorker:
         if cache.exists() and cache.stat().st_size > 20000:
             return cache
 
+        plain = self._is_plain_layout(clip.clip_layout or "")
+        width, height = (
+            (PLAYBACK_PROXY_LANDSCAPE_W, PLAYBACK_PROXY_LANDSCAPE_H)
+            if plain else (PLAYBACK_PROXY_W, PLAYBACK_PROXY_H)
+        )
+
         async with _preview_semaphore():
             if cache.exists() and cache.stat().st_size > 20000:
                 return cache
-            return await asyncio.to_thread(self._render_playback_proxy_sync, source, cache)
+            return await asyncio.to_thread(self._render_playback_proxy_sync, source, cache, width, height)
 
     def _download_variant_bucket(self, user_id: int, clip_id: int) -> int:
         """
@@ -1618,6 +1704,23 @@ class FFmpegRenderWorker:
             "-preset", "ultrafast",
             "-crf", "20",
             "-c:a", "copy",
+            "-movflags", "+faststart",
+            output_file,
+        ]
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+            return res.returncode == 0 and Path(output_file).exists() and Path(output_file).stat().st_size > 50000
+        except Exception:
+            return False
+
+    def _plain_copy(self, source_clip: str, output_file: str) -> bool:
+        """Copy a straight-cut clip unchanged (used when only its title changes)."""
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", source_clip,
+            "-map", "0:v:0",
+            "-map", "0:a?",
+            "-c", "copy",
             "-movflags", "+faststart",
             output_file,
         ]

@@ -1,4 +1,5 @@
 export type ClipLayout =
+  | 'switch_default'
   | 'square'
   | 'follow_speaker'
   | 'fullscreen_fill'
@@ -9,6 +10,7 @@ export type ClipLayout =
   | 'twitch_desktop';
 
 export const CLIP_LAYOUT_OPTIONS: { value: ClipLayout; label: string; short: string; desc: string }[] = [
+  { value: 'switch_default', label: 'Default Switch — straight 16:9 cut of the live frame', short: 'Default Switch', desc: 'Cuts the clip exactly as it aired — full 16:9 frame, no crop, no overlays' },
   { value: 'square', label: 'Square Frame — full frame, all co-hosts visible', short: 'Square Frame', desc: 'Whole frame over a blurred fill — everyone stays visible' },
   { value: 'follow_speaker', label: 'Follow Speaker — portrait crop that follows the speaker', short: 'Follow Speaker', desc: 'Portrait crop that glides with the speaker' },
   { value: 'fullscreen_fill', label: 'Full-Screen Fill — zoom-crop to fill the frame', short: 'Full-Screen Fill', desc: 'Zoom-crop so the frame fills 9:16 edge to edge' },
@@ -21,6 +23,10 @@ export const CLIP_LAYOUT_OPTIONS: { value: ClipLayout; label: string; short: str
 
 export const clipLayoutLabel = (value?: string): string =>
   CLIP_LAYOUT_OPTIONS.find((o) => o.value === value)?.label.split('—')[0].trim() || 'Square Frame';
+
+/** Default Switch is the only landscape delivery; every other layout is 9:16. */
+export const clipLayoutAspect = (value?: string): '16:9' | '9:16' =>
+  value === 'switch_default' ? '16:9' : '9:16';
 
 export interface Streamer {
   id: number;

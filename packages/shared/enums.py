@@ -18,6 +18,7 @@ class ClipLayout(str, Enum):
     PUNCH_IN = "punch_in"                # tight ~1.35x portrait crop, clearly closer than full-frame
     SPLIT_SCREEN = "split_screen"        # two stacked panels: wide frame over a tight punch-in
     AUTO_SPEAKER = "auto_speaker"        # dynamic: hard-cuts to the active speaker, frames both when together
+    SWITCH_DEFAULT = "switch_default"    # Twitch: straight 16:9 cut of the live frame, no reframing, no overlays
     TWITCH_DESKTOP = "twitch_desktop"    # Twitch desktop: streamer facecam on top, main gameplay on the bottom
 
 

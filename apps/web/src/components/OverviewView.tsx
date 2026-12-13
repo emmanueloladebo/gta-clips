@@ -292,7 +292,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-semibold text-white">{clip.title}</p>
                       <p className="mt-0.5 text-[11px] text-faint">
-                        {Math.round(clip.duration_seconds)}s · 9:16 · ready to publish
+                        {Math.round(clip.duration_seconds)}s · {clip.aspect_ratio || '9:16'} · ready to publish
                       </p>
                     </div>
                     {typeof clip.score === 'number' && (

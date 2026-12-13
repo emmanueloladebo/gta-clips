@@ -16,7 +16,7 @@ import {
   Sparkles,
   Play,
 } from 'lucide-react';
-import { Clip, ClipLayout, CLIP_LAYOUT_OPTIONS, clipLayoutLabel } from '../types';
+import { Clip, ClipLayout, CLIP_LAYOUT_OPTIONS, clipLayoutLabel, clipLayoutAspect } from '../types';
 import { api } from '../api';
 import { scoreTone, ScoreFilterKey, SCORE_FILTERS, matchesScoreFilter } from '../score';
 import { PageHeader, Badge, cardCls, selectCls, textareaCls, labelCls } from '../ui';
@@ -64,8 +64,9 @@ const REJECT_REASONS = [
 /** Small layout sample rendered by the API on demand (fast, cached). */
 const LayoutPreviewThumb: React.FC<{ clipId: number; layout: string }> = ({ clipId, layout }) => {
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const landscape = layout === 'switch_default';
   return (
-    <div className="relative flex aspect-[9/16] w-full items-center justify-center bg-ink">
+    <div className={`relative flex ${landscape ? 'aspect-video' : 'aspect-[9/16]'} w-full items-center justify-center bg-ink`}>
       {status === 'loading' && <Loader2 className="h-4 w-4 animate-spin text-faint" />}
       {status === 'error' && <LayoutTemplate className="h-4 w-4 text-faint" />}
       <img
@@ -161,6 +162,8 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   const previewKey = activeClip
     ? `video-${activeClip.id}-${showDraft ? `draft-${editLayout}` : 'full'}-${refreshNonce}`
     : 'none';
+  const previewLayout = (showDraft ? editLayout : committedLayout) as ClipLayout;
+  const landscapePreview = previewLayout === 'switch_default';
 
   useEffect(() => {
     if (initialClipId) {
@@ -513,7 +516,11 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                       className="absolute right-3 top-3 z-10 h-3.5 w-3.5 cursor-pointer accent-[#FF4A2D]"
                     />
 
-                    <div className="relative h-[84px] w-[58px] shrink-0 overflow-hidden rounded-xl border border-line bg-ink">
+                    <div
+                      className={`relative h-[84px] shrink-0 overflow-hidden rounded-xl border border-line bg-ink ${
+                        clipLayoutAspect(clip.clip_layout) === '16:9' ? 'w-[150px]' : 'w-[58px]'
+                      }`}
+                    >
                       <img
                         src={api.clipThumbUrl(clip.id, 160, clip.file_size_bytes)}
                         alt="thumbnail"
@@ -607,9 +614,11 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
               <div className="grid grid-cols-1 items-start gap-6 p-3 sm:p-5 xl:grid-cols-[minmax(0,280px)_minmax(0,1fr)]">
                 {/* Preview */}
                 <div className="flex flex-col items-center xl:sticky xl:top-4">
-                  <div className="relative mx-auto w-full max-w-[264px]">
-                    <div className="media-contrast relative flex aspect-[9/16] items-center justify-center overflow-hidden rounded-[1.25rem] border border-line bg-black">
-                      <span className="absolute left-1/2 top-2 z-20 h-1.5 w-16 -translate-x-1/2 rounded-full bg-white/15" />
+                  <div className={`relative mx-auto w-full ${landscapePreview ? 'max-w-[420px]' : 'max-w-[264px]'}`}>
+                    <div className={`media-contrast relative flex ${landscapePreview ? 'aspect-video' : 'aspect-[9/16]'} items-center justify-center overflow-hidden rounded-[1.25rem] border border-line bg-black`}>
+                      {!landscapePreview && (
+                        <span className="absolute left-1/2 top-2 z-20 h-1.5 w-16 -translate-x-1/2 rounded-full bg-white/15" />
+                      )}
                       {videoLoading && (showDraft || playerActive) && (
                         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-black/70 text-slate-300">
                           <Loader2 className="h-5 w-5 animate-spin" />
@@ -756,7 +765,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                       <span className="text-[10px] text-faint">tap to preview</span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+                    <div className="grid grid-cols-2 items-start gap-2 sm:grid-cols-3 md:grid-cols-4">
                       {CLIP_LAYOUT_OPTIONS.map((option) => {
                         const selected = editLayout === option.value;
                         return (
@@ -792,7 +801,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                   <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     {[
                       { k: 'Layout', v: clipLayoutLabel(editLayout) },
-                      { k: 'Aspect', v: '9:16' },
+                      { k: 'Aspect', v: clipLayoutAspect(editLayout) },
                       { k: 'Length', v: `${Math.round(activeClip.duration_seconds)}s` },
                       { k: 'Retention', v: '24h' },
                     ].map((s) => (

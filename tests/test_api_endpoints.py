@@ -68,6 +68,7 @@ async def test_auth_and_protected_routes(client: AsyncClient, auth_headers: dict
     assert create_strm_resp.status_code == 201
     strm = create_strm_resp.json()
     assert strm["channel_id"] == "vice_city_king"
+    assert strm["clip_layout"] == "switch_default"
     assert len(strm["permissions"]) == 1
     assert strm["permissions"][0]["permission_status"] == "granted"
 

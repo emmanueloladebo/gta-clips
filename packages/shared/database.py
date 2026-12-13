@@ -43,6 +43,7 @@ async def init_db() -> None:
             await conn.run_sync(_ensure_sqlite_streamer_columns)
         else:
             await conn.run_sync(_ensure_postgres_streamer_columns)
+        await conn.run_sync(_apply_data_migrations)
 
 
 def _ensure_sqlite_streamer_columns(conn) -> None:
@@ -117,6 +118,32 @@ def _ensure_postgres_streamer_columns(conn) -> None:
     conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_generation INTEGER DEFAULT 0")
     conn.exec_driver_sql("ALTER TABLE live_battles ADD COLUMN IF NOT EXISTS participants_json JSON")
     conn.exec_driver_sql("ALTER TABLE battle_scores ADD COLUMN IF NOT EXISTS scores_json JSON")
+
+
+def _apply_data_migrations(conn) -> None:
+    """
+    One-time data changes, recorded so a restart never repeats them.
+
+    `schema_migrations` is created here rather than by the ORM because it is
+    bookkeeping for this function, not application data.
+    """
+    conn.exec_driver_sql(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (name VARCHAR(128) PRIMARY KEY)"
+    )
+    applied = conn.exec_driver_sql(
+        "SELECT 1 FROM schema_migrations WHERE name = '2026_12_twitch_default_switch'"
+    ).fetchone()
+    if applied:
+        return
+
+    # Default Switch is the default for every Twitch streamer. This runs once;
+    # a later explicit layout choice in the dashboard is never overwritten.
+    conn.exec_driver_sql(
+        "UPDATE streamers SET clip_layout = 'switch_default' WHERE platform = 'twitch'"
+    )
+    conn.exec_driver_sql(
+        "INSERT INTO schema_migrations (name) VALUES ('2026_12_twitch_default_switch')"
+    )
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
