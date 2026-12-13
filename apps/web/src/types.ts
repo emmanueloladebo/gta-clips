@@ -256,6 +256,19 @@ export interface UserProfile {
   clips_downloaded?: number;
   clips_viewed?: number;
   login_count?: number;
+
+  // Signed-in browsers currently allowed for this account (admin list only).
+  active_devices?: number;
+}
+
+export interface DeviceSession {
+  id: number;
+  label?: string | null;
+  user_agent?: string | null;
+  ip_address?: string | null;
+  first_seen_at: string;
+  last_seen_at: string;
+  is_current: boolean;
 }
 
 export interface ActivityEvent {

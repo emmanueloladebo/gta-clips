@@ -131,12 +131,24 @@ async def publish_loop():
 async def cleanup_loop():
     while not _shutdown_event.is_set():
         try:
-            logger.info("Executing retention sweep (raw segments 4h, clips/R2 24h)...")
+            logger.info("Executing retention sweep (raw segments 12h, clips/R2 24h)...")
             await cleanup_worker.execute_retention_sweep()
             await cleanup_worker.orphan_reconciliation()
         except Exception as e:
             logger.error(f"Error in cleanup loop: {e}")
         await asyncio.sleep(3600)  # Hourly sweep
+
+
+async def scratch_pressure_loop():
+    """Keep scratch below the safe line without shortening the 12h raw window."""
+    while not _shutdown_event.is_set():
+        try:
+            removed = await cleanup_worker.evict_on_scratch_pressure()
+            if removed:
+                logger.warning(f"Scratch pressure eviction removed {removed} processed segment(s).")
+        except Exception as e:
+            logger.error(f"Error in scratch pressure loop: {e}")
+        await asyncio.sleep(300)  # Every 5 minutes
 
 
 async def learning_loop():
@@ -192,6 +204,7 @@ async def main():
         asyncio.create_task(render_loop()),
         asyncio.create_task(publish_loop()),
         asyncio.create_task(cleanup_loop()),
+        asyncio.create_task(scratch_pressure_loop()),
         asyncio.create_task(learning_loop()),
         asyncio.create_task(alerts_loop()),
         asyncio.create_task(access_loop()),

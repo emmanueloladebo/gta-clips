@@ -118,7 +118,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <StatCard
               label="Scratch storage"
               value={`${scratchUsedGb} GB`}
-              hint={`${scratchPct}% of ${scratchLimitGb} GB · 24h auto-clean`}
+              hint={`${scratchPct}% of ${scratchLimitGb} GB · 12h auto-clean`}
               icon={HardDrive}
               tone={scratchPct >= 85 ? 'danger' : scratchPct >= 65 ? 'warn' : 'ok'}
               onClick={() => onSelectTab('storage')}

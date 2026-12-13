@@ -8,6 +8,7 @@ import { StreamersView } from './components/StreamersView';
 import { CollectionsView } from './components/CollectionsView';
 import { ReviewView } from './components/ReviewView';
 import { SegmentsView } from './components/SegmentsView';
+import { GuideView } from './components/GuideView';
 import { PublishingView } from './components/PublishingView';
 import { StorageView } from './components/StorageView';
 import { SettingsView } from './components/SettingsView';
@@ -310,6 +311,7 @@ export const App: React.FC = () => {
     collections: 'Collections',
     review: 'Review Station',
     segments: 'Segments',
+    guide: 'Platform Guide',
     publishing: 'Publishing',
     storage: 'Storage',
     settings: 'Settings',
@@ -431,6 +433,8 @@ export const App: React.FC = () => {
             {currentTab === 'segments' && (
               <SegmentsView streamers={streamers} />
             )}
+
+            {currentTab === 'guide' && <GuideView />}
 
             {isAdmin && currentTab === 'publishing' && (
               <PublishingView

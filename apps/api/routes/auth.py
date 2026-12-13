@@ -6,22 +6,25 @@ they last logged in, how much they have actually downloaded, and a readable
 activity trail per person.
 """
 from typing import Any, Dict, List, Optional
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy import select, delete
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.config import settings
 from packages.shared.database import get_db
-from packages.shared.models import User, UserStreamerAccess, Streamer, AuditEvent, ActivityEvent
+from packages.shared.models import (
+    DeviceSession, User, UserStreamerAccess, Streamer, AuditEvent, ActivityEvent,
+)
 from packages.shared.schemas import (
     UserCreate, UserResponse, TokenResponse, ClipperCreate, ClipperUpdate,
-    ActivityEventResponse,
+    ActivityEventResponse, DeviceSessionResponse,
 )
 from packages.shared.activity import (
-    LOGIN_SUCCESS, LOGIN_FAILED, LOGOUT,
+    LOGIN_SUCCESS, LOGIN_FAILED, LOGOUT, DEVICE_BLOCKED, DEVICE_REVOKED,
     get_active_grant, get_active_grants, grant_is_expired, serialize_grant,
     replace_grant, summarize_activity, get_daily_analytics, trial_expiry, record_event, record_visit,
 )
@@ -30,6 +33,9 @@ from apps.api.auth import (
     verify_password, get_password_hash, create_access_token,
     require_current_user, require_admin_user, get_current_user,
     set_media_cookie, clear_media_cookie,
+    DEVICE_ALLOWED, DEVICE_NEW, DEVICE_LIMIT, DEVICE_REVOKED,
+    hash_device_id, register_login_device, set_device_cookie, touch_login_device,
+    verify_device_cookie, DEVICE_COOKIE_NAME,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -39,6 +45,7 @@ def _serialize_user(
     user: User,
     grant=None,
     summary: Optional[Dict[str, Any]] = None,
+    active_devices: Optional[int] = None,
 ) -> UserResponse:
     payload: Dict[str, Any] = {
         "id": user.id,
@@ -49,6 +56,8 @@ def _serialize_user(
         "created_at": user.created_at,
         "streamer_ids": [a.streamer_id for a in (user.streamer_access or [])],
     }
+    if active_devices is not None:
+        payload["active_devices"] = active_devices
     if grant is not None or (summary is not None):
         payload.update(serialize_grant(grant))
     if summary:
@@ -147,13 +156,63 @@ async def login(
             detail="This trial has ended. Ask your administrator for continued access.",
         )
 
-    token = create_access_token(data={"sub": user.username, "gen": user.token_generation or 0})
+    # Two-device rule for clipper accounts. Admins are exempt so the operator
+    # can never lock themselves out while resetting someone else's devices.
+    device_raw: Optional[str] = None
+    if not user.is_admin:
+        device_raw, device_status = await register_login_device(db, user, request)
+        if device_status == DEVICE_LIMIT:
+            await db.rollback()
+            await record_event(
+                DEVICE_BLOCKED,
+                user=user,
+                request=request,
+                metadata={
+                    "reason": "device_limit",
+                    "limit": settings.MAX_DEVICES_PER_USER,
+                },
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    f"This account is already signed in on {settings.MAX_DEVICES_PER_USER} "
+                    "devices. Sign out on another device, or ask your administrator "
+                    "to reset your devices before trying again."
+                ),
+            )
+        if device_status == DEVICE_REVOKED:
+            await db.rollback()
+            await record_event(
+                DEVICE_BLOCKED,
+                user=user,
+                request=request,
+                metadata={"reason": "device_revoked"},
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "This device was signed out by an administrator. Ask them to "
+                    "reset your devices before signing in again."
+                ),
+            )
+        await db.commit()
+
+    token_data: Dict[str, Any] = {
+        "sub": user.username,
+        "gen": user.token_generation or 0,
+    }
+    if device_raw:
+        # Ties the token to this device so revoking the device kills the token.
+        token_data["did"] = hash_device_id(device_raw)
+    token = create_access_token(data=token_data)
     await record_event(LOGIN_SUCCESS, user=user, request=request)
     response = JSONResponse(content={
         "access_token": token,
         "token_type": "bearer",
         "user": _serialize_user(user, grant=grant).model_dump(mode="json"),
     })
+    if device_raw:
+        set_device_cookie(response, device_raw)
     set_media_cookie(response, user)
     return response
 
@@ -162,10 +221,24 @@ async def login(
 async def logout(
     request: Request,
     user: User = Depends(require_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
+    # Free this browser's device slot so "sign out on another device" is a real
+    # way to make room for a new phone. Admin-revoked devices never reach here
+    # because their token is already dead.
+    raw_device = verify_device_cookie(request.cookies.get(DEVICE_COOKIE_NAME))
+    if raw_device:
+        await db.execute(
+            delete(DeviceSession).where(
+                DeviceSession.user_id == user.id,
+                DeviceSession.device_id == hash_device_id(raw_device),
+            )
+        )
+        await db.commit()
     await record_event(LOGOUT, user=user, request=request)
     response = JSONResponse(content={"ok": True})
     clear_media_cookie(response)
+    response.delete_cookie(DEVICE_COOKIE_NAME, path="/")
     return response
 
 
@@ -182,6 +255,10 @@ async def get_me(
     # frontend poll never floods the table, but the admin always sees a fresh
     # "last visit" timestamp for every active user.
     await record_visit(current_user, request=request)
+    device_raw = await touch_login_device(db, current_user, request)
+    if device_raw:
+        await db.commit()
+        set_device_cookie(response, device_raw)
     set_media_cookie(response, current_user)
     return _serialize_user(current_user, grant=grant, summary=summary)
 
@@ -198,9 +275,22 @@ async def list_users(
 
     grants = await get_active_grants(db, [u.id for u in users])
     summaries = await summarize_activity(db, [u.id for u in users])
+    device_rows = (
+        await db.execute(
+            select(DeviceSession.user_id, func.count(DeviceSession.id))
+            .where(DeviceSession.revoked_at.is_(None))
+            .group_by(DeviceSession.user_id)
+        )
+    ).all()
+    device_counts = {user_id: int(count) for user_id, count in device_rows}
 
     return [
-        _serialize_user(u, grant=grants.get(u.id), summary=summaries.get(u.id, {}))
+        _serialize_user(
+            u,
+            grant=grants.get(u.id),
+            summary=summaries.get(u.id, {}),
+            active_devices=device_counts.get(u.id, 0),
+        )
         for u in users
     ]
 
@@ -235,6 +325,122 @@ async def user_activity(
         )
         for row in rows
     ]
+
+
+@router.get("/users/{user_id}/devices", response_model=List[DeviceSessionResponse])
+async def list_user_devices(
+    user_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    """Signed-in devices for one clipper, newest activity first (admin only)."""
+    rows = (
+        await db.execute(
+            select(DeviceSession)
+            .where(
+                DeviceSession.user_id == user_id,
+                DeviceSession.revoked_at.is_(None),
+            )
+            .order_by(DeviceSession.last_seen_at.desc())
+        )
+    ).scalars().all()
+    return [
+        DeviceSessionResponse(
+            id=row.id,
+            label=row.label,
+            user_agent=row.user_agent,
+            ip_address=row.ip_address,
+            first_seen_at=row.first_seen_at,
+            last_seen_at=row.last_seen_at,
+            is_current=False,
+        )
+        for row in rows
+    ]
+
+
+@router.delete("/users/{user_id}/devices/{device_id}")
+async def revoke_user_device(
+    user_id: int,
+    device_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    """Sign one device out. Its JWT stops working immediately (admin only)."""
+    row = (
+        await db.execute(
+            select(DeviceSession).where(
+                DeviceSession.id == device_id,
+                DeviceSession.user_id == user_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+    if row.revoked_at is None:
+        row.revoked_at = datetime.now(timezone.utc)
+        row.revoked_by = admin.username
+        db.add(AuditEvent(
+            actor=admin.username,
+            action="revoke_device",
+            target_type="user",
+            target_id=str(user_id),
+            details_json={"device_id": device_id, "label": row.label},
+        ))
+        await record_event(
+            DEVICE_REVOKED,
+            user=admin,
+            actor=admin.username,
+            target_type="user",
+            target_id=user_id,
+            metadata={"device_id": device_id, "label": row.label},
+            request=request,
+        )
+    await db.commit()
+    return {"revoked": True, "device_id": device_id}
+
+
+@router.post("/users/{user_id}/devices/reset")
+async def reset_user_devices(
+    user_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    """Sign every device out for a clipper, freeing both slots (admin only)."""
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    now = datetime.now(timezone.utc)
+    rows = (
+        await db.execute(
+            select(DeviceSession).where(
+                DeviceSession.user_id == user_id,
+                DeviceSession.revoked_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    for row in rows:
+        row.revoked_at = now
+        row.revoked_by = admin.username
+    db.add(AuditEvent(
+        actor=admin.username,
+        action="reset_devices",
+        target_type="user",
+        target_id=str(user_id),
+        details_json={"username": user.username, "revoked": len(rows)},
+    ))
+    await record_event(
+        DEVICE_REVOKED,
+        user=admin,
+        actor=admin.username,
+        target_type="user",
+        target_id=user_id,
+        metadata={"username": user.username, "revoked": len(rows)},
+        request=request,
+    )
+    await db.commit()
+    return {"revoked": len(rows)}
 
 
 @router.get("/analytics/daily")

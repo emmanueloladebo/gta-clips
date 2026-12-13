@@ -164,6 +164,23 @@ def find_utterance_bounds(
     return round(s, 1), round(e, 1)
 
 
+def select_viral_highlights(
+    candidates: List[HighlightCandidateScoring],
+    threshold: float,
+    max_clips: int,
+) -> List[HighlightCandidateScoring]:
+    """
+    Keep only moments that clear the viral gate, strongest first, then cap.
+
+    The scorer is asked for several moments per segment. Without the cap one
+    rich segment could return a long list of near-duplicate picks and flood the
+    review queue, so the pipeline never keeps more than ``max_clips``.
+    """
+    qualifying = [c for c in candidates if float(c.score or 0.0) >= threshold]
+    qualifying.sort(key=lambda c: float(c.score or 0.0), reverse=True)
+    return qualifying[: max(1, int(max_clips))]
+
+
 async def build_rejection_block(db: AsyncSession, limit: int = 12) -> str:
     """
     Recent operator rejection reasons, fed back into the scorer so it learns
@@ -289,7 +306,7 @@ a casual talking stream, a co-hosted chat, a podcast-style conversation, or an I
 There is NO video game here. The value is in what the people SAY and how they say it.
 {speaker_rule}{pronoun_rule}{focus_section}
 YOUR OBJECTIVE:
-Find the top 1 to 3 distinct, non-overlapping moments that would stop someone scrolling. Look for:
+Find the top 2 to 4 distinct, non-overlapping moments that would stop someone scrolling. Look for:
 - FUNNY moments: jokes, roasts, unexpected punchlines, chaotic banter, contagious laughter.
 - INSIGHTFUL moments: a genuinely useful lesson, advice, an "aha" explanation, a strong opinion.
 - EMOTIONAL / WHOLESOME moments: vulnerability, a heartfelt admission, a touching story, real chemistry.
@@ -717,6 +734,12 @@ Respond with valid JSON only."""
             trans_stmt = select(Transcript).where(Transcript.segment_id == segment_id)
             transcript = (await db.execute(trans_stmt)).scalar_one_or_none()
             if not transcript or not transcript.text:
+                # No speech to score (music, dancing, a silent stretch). Mark it
+                # done so the candidate loop stops re-reading it, but keep the
+                # raw media on scratch: it stays searchable and downloadable
+                # until the 12h retention sweep.
+                segment.status = SegmentStatus.SCORED.value
+                await db.commit()
                 return []
 
             # Format timestamped utterances from Deepgram Nova-3 with exact second offsets
@@ -837,7 +860,11 @@ Respond with valid JSON only."""
             # threshold are saved. TikTok no longer fabricates a clip when the
             # scorer finds nothing — a forced clip the model itself judged weak
             # just clutters the review queue, so it is dropped instead.
-            viral_highlights = [h for h in deduped if h.score >= settings.VIRAL_SCORE_THRESHOLD]
+            viral_highlights = select_viral_highlights(
+                deduped,
+                settings.VIRAL_SCORE_THRESHOLD,
+                settings.MAX_CLIPS_PER_SEGMENT,
+            )
             automatic_fallback = False
             if not viral_highlights and streamer_platform == PlatformType.TIKTOK.value and deduped:
                 # Surface the single best below-threshold moment only when it is
@@ -857,14 +884,11 @@ Respond with valid JSON only."""
                     f"Segment {segment.id}: all enabled AI providers failed (e.g. 429/timeout); keeping raw video on scratch disk."
                 )
             elif not viral_highlights:
-                logger.info(f"Segment {segment.id} has 0 qualifying highlights (score >= {settings.VIRAL_SCORE_THRESHOLD}). Purging raw video to save scratch disk.")
-                raw_p = Path(segment.file_path)
-                if raw_p.exists():
-                    try:
-                        raw_p.unlink()
-                    except Exception:
-                        pass
-                segment.disk_bytes = 0
+                logger.info(
+                    f"Segment {segment.id} has 0 qualifying highlights (score >= "
+                    f"{settings.VIRAL_SCORE_THRESHOLD}). Keeping the raw capture on "
+                    f"scratch until the {settings.RAW_SEGMENT_TTL_HOURS}h sweep."
+                )
 
             clean_name = streamer_name
 

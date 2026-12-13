@@ -49,6 +49,21 @@ class UserResponse(BaseModel):
     clips_viewed: int = 0
     login_count: int = 0
 
+    # Signed-in browsers currently allowed for this account (admin list only).
+    active_devices: int = 0
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class DeviceSessionResponse(BaseModel):
+    id: int
+    label: Optional[str] = None
+    user_agent: Optional[str] = None
+    ip_address: Optional[str] = None
+    first_seen_at: datetime
+    last_seen_at: datetime
+    is_current: bool = False
+
     model_config = ConfigDict(from_attributes=True)
 
 

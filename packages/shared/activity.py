@@ -32,6 +32,8 @@ LOGIN_FAILED = "auth.login_failed"
 LOGOUT = "auth.logout"
 TRIAL_EXPIRED = "auth.trial_expired"
 VISIT = "auth.visit"
+DEVICE_BLOCKED = "auth.device_blocked"
+DEVICE_REVOKED = "admin.device_revoked"
 GRANT_CHANGED = "admin.grant_changed"
 
 CLIP_VIEWED = "clip.viewed"

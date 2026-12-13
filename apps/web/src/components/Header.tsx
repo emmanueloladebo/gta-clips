@@ -38,7 +38,7 @@ export const Header: React.FC<HeaderProps> = ({
   const workersActive = health?.workers_active ?? 1;
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-line bg-panel px-3 lg:hidden">
+    <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-line bg-panel px-3 sm:gap-3 lg:hidden">
       <div className="flex min-w-0 items-center gap-2.5">
         {onToggleMobileMenu && (
           <button
@@ -58,8 +58,8 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel2 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-dim">
+      <div className="flex items-center gap-1.5 sm:gap-2">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel2 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-dim sm:px-2.5">
           <span
             className={`h-1.5 w-1.5 rounded-full ${
               liveCount > 0 ? 'bg-tally animate-pulse-soft' : 'bg-faint'
@@ -82,7 +82,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onOpenChangelog}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-panel2 text-dim hover:text-white"
+            className="hidden h-9 w-9 items-center justify-center rounded-xl border border-line bg-panel2 text-dim hover:text-white sm:inline-flex"
             title="What's new"
           >
             <Megaphone className="h-4 w-4" />
@@ -94,7 +94,7 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           type="button"
           onClick={onLogout}
-          className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-panel2 text-dim hover:text-white"
+          className="hidden h-9 w-9 items-center justify-center rounded-xl border border-line bg-panel2 text-dim hover:text-white sm:inline-flex"
           title="Sign out"
         >
           <LogOut className="h-4 w-4" />

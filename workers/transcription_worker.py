@@ -396,13 +396,9 @@ class DeepgramTranscriptionWorker:
             if not extracted or not Path(audio_file).exists() or Path(audio_file).stat().st_size < 1000:
                 segment.status = SegmentStatus.FAILED.value
                 segment.error_message = "Audio extraction failed or audio stream absent"
-                raw_p = Path(segment.file_path)
-                if raw_p.exists():
-                    try:
-                        raw_p.unlink()
-                    except Exception:
-                        pass
-                segment.disk_bytes = 0
+                # Keep the raw file for the retention window so it can still be
+                # inspected or replaced; the 12h sweep removes it if it was never
+                # clip-able.
                 await db.commit()
                 return None
 
@@ -448,15 +444,13 @@ class DeepgramTranscriptionWorker:
                         await db.refresh(transcript)
                         return transcript
 
-                    logger.info(f"Segment {segment.id} has no speech/dialogue (silence). Purging raw video to save scratch disk.")
-                    raw_p = Path(segment.file_path)
-                    if raw_p.exists():
-                        try:
-                            raw_p.unlink()
-                        except Exception:
-                            pass
-                    segment.disk_bytes = 0
-                    segment.status = SegmentStatus.SCORED.value  # Mark completed so candidate worker skips it
+                    logger.info(
+                        f"Segment {segment.id} has no speech/dialogue. Keeping the raw "
+                        f"capture on scratch until the {settings.RAW_SEGMENT_TTL_HOURS}h sweep."
+                    )
+                    # Status stays SCORED so the candidate loop skips it; the file
+                    # itself is removed by retention, never here.
+                    segment.status = SegmentStatus.SCORED.value
 
                     transcript = Transcript(
                         segment_id=segment.id,

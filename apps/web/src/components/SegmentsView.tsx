@@ -131,7 +131,7 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
     <div className="space-y-5">
       <PageHeader
         icon={Search}
-        eyebrow="Scratch Disk · Last 4 Hours"
+        eyebrow="Scratch Disk · Last 12 Hours"
         title="Live Segments"
         subtitle="Search what was said on stream, watch segments, or join back-to-back parts into one MP4."
         actions={

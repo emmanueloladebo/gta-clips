@@ -171,13 +171,13 @@ export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerClea
         <SectionTitle>
           <span className="inline-flex items-center gap-2">
             <Clock className="h-3.5 w-3.5 text-emerald-400" />
-            Strict 24-Hour Media Retention Policy
+            Retention Windows
           </span>
         </SectionTitle>
 
         <div className={`${cardCls} p-6`}>
           <p className="text-xs leading-relaxed text-dim">
-            To comply with creator guidelines and avoid unnecessary cloud hosting fees, all media files are tagged with a 24-hour expiration timestamp on creation. The background cleanup worker runs an hourly automated sweep to permanently delete expired video segments, temporary audio extractions, and Cloudflare R2 objects.
+            Raw capture segments stay on the scratch disk for 12 hours, which leaves you room to re-render from the source. Finished clips, their cloud copies, and temporary audio follow a 24-hour clock. The background cleanup worker runs an hourly sweep and permanently deletes whatever has passed its window.
           </p>
         </div>
       </section>

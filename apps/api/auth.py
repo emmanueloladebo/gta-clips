@@ -11,12 +11,12 @@ import jwt
 import bcrypt
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.config import settings
 from packages.shared.database import get_db
-from packages.shared.models import User, UserStreamerAccess
+from packages.shared.models import DeviceSession, User, UserStreamerAccess
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token", auto_error=False)
 
@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 ALGORITHM = "HS256"
 MEDIA_COOKIE_NAME = "clip_session"
+DEVICE_COOKIE_NAME = "clip_device"
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
@@ -77,6 +78,10 @@ async def get_current_user(
     # Tokens minted before the last revocation are dead.
     token_gen = payload.get("gen", 0)
     if token_gen != (user.token_generation or 0):
+        raise credentials_exception
+    # A token tied to a device dies if that device is revoked.
+    did = payload.get("did")
+    if did and not await device_session_is_active(db, user.id, did):
         raise credentials_exception
     return user
 
@@ -164,6 +169,9 @@ async def resolve_user_from_token_str(token: Optional[str], db: AsyncSession) ->
     if not user or not user.is_active:
         return None
     if payload.get("gen", 0) != (user.token_generation or 0):
+        return None
+    did = payload.get("did")
+    if did and not await device_session_is_active(db, user.id, did):
         return None
     from packages.shared.activity import get_active_grant, grant_is_expired
 
@@ -292,3 +300,199 @@ async def require_media_auth(request: Request, db: AsyncSession) -> User:
             return user
 
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+
+
+# ---------------------------------------------------------------------------
+# Two-device sign-in limit.
+#
+# The raw device id lives in a long-lived, signed, httponly cookie. Only its
+# SHA-256 hash is stored, so the database cannot be used to reconstruct a
+# working cookie. A returning browser reuses its row; a third distinct browser
+# is refused at login instead of silently kicking one of the others off.
+# ---------------------------------------------------------------------------
+
+DEVICE_ALLOWED = "allowed"
+DEVICE_NEW = "new"
+DEVICE_LIMIT = "limit"
+DEVICE_REVOKED = "revoked"
+
+
+def hash_device_id(raw_device_id: str) -> str:
+    return hashlib.sha256(raw_device_id.encode("utf-8")).hexdigest()
+
+
+def _sign_device_value(raw_device_id: str) -> str:
+    sig = hmac.new(
+        settings.SESSION_SECRET.encode(),
+        f"device:{raw_device_id}".encode(),
+        hashlib.sha256,
+    ).hexdigest()[:32]
+    return f"{raw_device_id}.{sig}"
+
+
+def verify_device_cookie(value: Optional[str]) -> Optional[str]:
+    """Return the raw device id if the signed cookie is intact."""
+    if not value:
+        return None
+    try:
+        raw, sig = value.split(".", 1)
+    except ValueError:
+        return None
+    if not raw or not sig:
+        return None
+    expected = hmac.new(
+        settings.SESSION_SECRET.encode(),
+        f"device:{raw}".encode(),
+        hashlib.sha256,
+    ).hexdigest()[:32]
+    if not hmac.compare_digest(sig, expected):
+        return None
+    return raw
+
+
+def set_device_cookie(response: Response, raw_device_id: str) -> None:
+    is_https = settings.PUBLIC_BASE_URL.startswith("https")
+    response.set_cookie(
+        key=DEVICE_COOKIE_NAME,
+        value=_sign_device_value(raw_device_id),
+        max_age=settings.DEVICE_COOKIE_MAX_AGE,
+        httponly=True,
+        secure=is_https,
+        samesite="lax",
+        path="/",
+    )
+
+
+def _device_label(user_agent: Optional[str]) -> str:
+    """A short, human-readable name for the device list."""
+    ua = (user_agent or "").lower()
+    if "iphone" in ua:
+        return "iPhone"
+    if "ipad" in ua:
+        return "iPad"
+    if "android" in ua:
+        return "Android"
+    if "macintosh" in ua or "mac os" in ua:
+        return "Mac"
+    if "windows" in ua:
+        return "Windows"
+    if "linux" in ua:
+        return "Linux"
+    return "Browser"
+
+
+def _request_ip(request: Request) -> Optional[str]:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()[:64]
+    if request.client:
+        return (request.client.host or "")[:64] or None
+    return None
+
+
+def _request_user_agent(request: Request) -> Optional[str]:
+    ua = request.headers.get("user-agent")
+    return ua[:255] if ua else None
+
+
+async def device_session_is_active(db: AsyncSession, user_id: int, device_hash: str) -> bool:
+    row = (
+        await db.execute(
+            select(DeviceSession.id).where(
+                DeviceSession.user_id == user_id,
+                DeviceSession.device_id == device_hash,
+                DeviceSession.revoked_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    return row is not None
+
+
+async def register_login_device(
+    db: AsyncSession,
+    user: User,
+    request: Request,
+) -> Tuple[str, str]:
+    """
+    Resolve (or register) the browser a clipper is signing in from.
+
+    Returns ``(raw_device_id, status)`` where status is one of
+    ``allowed`` (existing device), ``new`` (slot consumed), ``limit`` (third
+    device refused) or ``revoked`` (an admin signed this device out).
+    The caller commits when the status is ``allowed`` or ``new``.
+    """
+    raw = verify_device_cookie(request.cookies.get(DEVICE_COOKIE_NAME))
+    if raw is None:
+        raw = secrets.token_urlsafe(32)
+
+    device_hash = hash_device_id(raw)
+    now = datetime.now(timezone.utc)
+    user_agent = _request_user_agent(request)
+    ip_address = _request_ip(request)
+
+    existing = (
+        await db.execute(
+            select(DeviceSession).where(
+                DeviceSession.user_id == user.id,
+                DeviceSession.device_id == device_hash,
+            )
+        )
+    ).scalars().first()
+
+    if existing is not None:
+        if existing.revoked_at is not None:
+            return raw, DEVICE_REVOKED
+        existing.last_seen_at = now
+        if user_agent:
+            existing.user_agent = user_agent
+        if ip_address:
+            existing.ip_address = ip_address
+        return raw, DEVICE_ALLOWED
+
+    active_count = (
+        await db.execute(
+            select(func.count(DeviceSession.id)).where(
+                DeviceSession.user_id == user.id,
+                DeviceSession.revoked_at.is_(None),
+            )
+        )
+    ).scalar_one()
+    if active_count >= settings.MAX_DEVICES_PER_USER:
+        return raw, DEVICE_LIMIT
+
+    db.add(
+        DeviceSession(
+            user_id=user.id,
+            device_id=device_hash,
+            label=_device_label(user_agent),
+            user_agent=user_agent,
+            ip_address=ip_address,
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+    )
+    return raw, DEVICE_NEW
+
+
+async def touch_login_device(db: AsyncSession, user: User, request: Request) -> Optional[str]:
+    """Refresh last-seen for an already known device. Returns the raw id if known."""
+    raw = verify_device_cookie(request.cookies.get(DEVICE_COOKIE_NAME))
+    if raw is None:
+        return None
+    device_hash = hash_device_id(raw)
+    row = (
+        await db.execute(
+            select(DeviceSession).where(
+                DeviceSession.user_id == user.id,
+                DeviceSession.device_id == device_hash,
+                DeviceSession.revoked_at.is_(None),
+            )
+        )
+    ).scalars().first()
+    if row is None:
+        return None
+    row.last_seen_at = datetime.now(timezone.utc)
+    ip_address = _request_ip(request)
+    if ip_address:
+        row.ip_address = ip_address
+    return raw

@@ -41,6 +41,33 @@ class User(Base):
     )
 
 
+class DeviceSession(Base):
+    """
+    One browser/device a clipper has signed in from.
+
+    A clipper may hold only a small number of these at a time (default two).
+    The device is identified by a long-lived, signed cookie plus a hash of that
+    cookie's value, so a re-login from the same browser lands on the same row
+    instead of consuming another slot. Revoking a row remotely kills the JWT
+    minted for it, because the token carries the device hash in its `did` claim.
+    """
+    __tablename__ = "device_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # SHA-256 of the raw cookie value, never the cookie itself.
+    device_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    label: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    user_agent: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+
+
 class UserStreamerAccess(Base):
     """Maps non-admin clipper accounts to the specific streamers they are allowed to access."""
     __tablename__ = "user_streamer_access"

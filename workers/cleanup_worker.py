@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.shared.config import settings
 from packages.shared.database import AsyncSessionLocal
 from packages.shared.models import StorageObject, Clip, Segment, AuditEvent, LiveBattle, BattleScore
-from packages.shared.enums import StorageType
+from packages.shared.enums import SegmentStatus, StorageType
 from packages.shared.storage import storage_manager
 
 
@@ -128,6 +128,71 @@ class MediaRetentionWorker:
             "ttl_hours": self.ttl_hours,
             "raw_ttl_hours": self.raw_ttl_hours
         }
+
+    async def evict_on_scratch_pressure(
+        self,
+        trigger_ratio: float = 0.80,
+        target_ratio: float = 0.70,
+    ) -> int:
+        """
+        Safety valve for the 12h raw-retention window.
+
+        Raw capture is normally removed only by the retention sweep. If scratch
+        crosses ``trigger_ratio`` meanwhile, the oldest *already processed*
+        segments are deleted until usage drops under ``target_ratio`` so capture
+        never stalls. Segments still waiting for transcription or scoring are
+        never touched.
+        """
+        try:
+            used, limit = self.storage.get_scratch_usage()
+        except Exception:
+            return 0
+        if not limit or used < limit * trigger_ratio:
+            return 0
+
+        target = int(limit * target_ratio)
+        removable = (SegmentStatus.SCORED.value, SegmentStatus.FAILED.value)
+        freed_bytes = 0
+        removed = 0
+
+        async with AsyncSessionLocal() as db:
+            rows = (await db.execute(
+                select(Segment)
+                .where(Segment.status.in_(removable), Segment.disk_bytes > 0)
+                .order_by(Segment.start_time.asc())
+            )).scalars().all()
+
+            for seg in rows:
+                if used - freed_bytes <= target:
+                    break
+                path = Path(seg.file_path) if seg.file_path else None
+                if path is None or not path.exists():
+                    seg.disk_bytes = 0
+                    continue
+                size = int(seg.disk_bytes or 0) or path.stat().st_size
+                try:
+                    path.unlink()
+                except OSError:
+                    continue
+                seg.disk_bytes = 0
+                freed_bytes += size
+                removed += 1
+
+            if removed:
+                db.add(AuditEvent(
+                    actor="cleanup_worker",
+                    action="scratch_pressure_eviction",
+                    target_type="storage",
+                    details_json={
+                        "segments_removed": removed,
+                        "freed_bytes": freed_bytes,
+                        "scratch_used_before": used,
+                        "scratch_limit_bytes": limit,
+                    },
+                ))
+            await db.commit()
+
+        return removed
 
     async def orphan_reconciliation(self) -> int:
         """

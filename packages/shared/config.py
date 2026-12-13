@@ -81,6 +81,12 @@ class Settings(BaseSettings):
     VISUAL_MOMENTS_MIN_MOTION: float = 7.0
     VISUAL_MOMENTS_MAX_PER_SEGMENT: int = 1
 
+    # Hard ceiling on clips kept from one capture segment (5-min TikTok,
+    # 10-min Twitch). The scorer is asked for several moments, but this is the
+    # number the pipeline will never exceed, so one busy segment cannot flood
+    # the review queue with near-duplicate picks.
+    MAX_CLIPS_PER_SEGMENT: int = 4
+
     # Cloudflare R2 Storage
     R2_ACCOUNT_ID: str = ""
     R2_ACCESS_KEY_ID: str = ""
@@ -202,6 +208,12 @@ class Settings(BaseSettings):
     LOGIN_RATE_WINDOW_SECONDS: int = 60  # per this many seconds
     # Media cookie lifetime. Shorter than the JWT, auto-refreshed on /me.
     MEDIA_COOKIE_MAX_AGE: int = 60 * 60 * 24  # 24 hours
+
+    # Device sign-in limit. Each clipper may be signed in on this many browsers
+    # at once; a further device is refused rather than silently kicking one off.
+    # The device cookie is long-lived so a returning browser reuses its slot.
+    MAX_DEVICES_PER_USER: int = 2
+    DEVICE_COOKIE_MAX_AGE: int = 60 * 60 * 24 * 400  # ~13 months
 
     @property
     def tiktok_cookie_pool(self) -> List[str]:

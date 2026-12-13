@@ -1,7 +1,7 @@
 import {
   Streamer, Clip, Candidate, DestinationAccount,
   PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile,
-  ActivityEvent, AccessType, SegmentSearchItem, DailyAnalyticsResponse
+  ActivityEvent, AccessType, SegmentSearchItem, DailyAnalyticsResponse, DeviceSession
 } from './types';
 
 const API_BASE = '/api';
@@ -96,6 +96,16 @@ export const api = {
     request<UserProfile>(`/auth/users/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteClipperUser: (id: number) =>
     request<any>(`/auth/users/${id}`, { method: 'DELETE' }),
+  getUserDevices: (id: number) =>
+    request<DeviceSession[]>(`/auth/users/${id}/devices`),
+  revokeUserDevice: (userId: number, deviceId: number) =>
+    request<{ revoked: boolean }>(`/auth/users/${userId}/devices/${deviceId}`, {
+      method: 'DELETE',
+    }),
+  resetUserDevices: (id: number) =>
+    request<{ revoked: number }>(`/auth/users/${id}/devices/reset`, {
+      method: 'POST',
+    }),
 
   // Streamers
   getStreamers: () => request<Streamer[]>('/streamers'),

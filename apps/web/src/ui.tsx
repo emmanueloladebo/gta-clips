@@ -145,16 +145,16 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
     <div className={`flex min-w-0 ${leading ? 'items-center gap-3' : 'items-start'}`}>
       {leading}
       <div className="min-w-0">
-        <div className={`flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.22em] ${ACCENT_TEXT[accent]}`}>
+        <div className={`flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] sm:text-[11px] sm:tracking-[0.22em] ${ACCENT_TEXT[accent]}`}>
           <span className={`flex h-5 w-5 items-center justify-center rounded-md border ${TONES[accent]}`}>
             <Icon className="h-3 w-3" />
           </span>
           {eyebrow}
         </div>
-        <h1 className="mt-2 font-display text-[26px] font-bold leading-tight tracking-tight text-white sm:text-[30px]">
+        <h1 className="mt-1.5 font-display text-[22px] font-bold leading-[1.15] tracking-tight text-white sm:mt-2 sm:text-[30px]">
           {title}
         </h1>
-        {subtitle && <p className="mt-1 max-w-2xl text-sm text-dim">{subtitle}</p>}
+        {subtitle && <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-dim sm:mt-1 sm:text-sm">{subtitle}</p>}
       </div>
     </div>
     {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}

@@ -110,8 +110,9 @@ async def test_tiktok_segment_without_highlights_produces_no_clip(
     candidates = await worker.process_segment_candidates(segment.id)
 
     assert candidates == []
-    # No clip means the raw source is purged to reclaim scratch disk.
-    assert not source_path.exists()
+    # No clip, but the raw capture stays on scratch until the 12h sweep so the
+    # segment is still searchable and downloadable.
+    assert source_path.exists()
 
 
 @pytest.mark.asyncio
@@ -131,7 +132,7 @@ async def test_tiktok_below_floor_moment_is_dropped(
     candidates = await worker.process_segment_candidates(segment.id)
 
     assert candidates == []
-    assert not source_path.exists()
+    assert source_path.exists()
 
 
 @pytest.mark.asyncio

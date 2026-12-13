@@ -10,6 +10,7 @@ import {
   Scissors,
   LogOut,
   Search,
+  BookOpen,
 } from 'lucide-react';
 import { StorageUsage, UserProfile } from '../types';
 import { Badge } from '../ui';
@@ -74,6 +75,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badgeTone: 'tally',
     },
     { id: 'segments', label: 'Segments', icon: Search },
+    { id: 'guide', label: 'Guide', icon: BookOpen },
   ];
 
   const operationsItems: NavItem[] = [
