@@ -22,7 +22,7 @@ from packages.shared.config import settings
 from packages.shared.database import get_db
 from packages.shared.models import Clip, Streamer, CreatorPermission, AuditEvent, User
 from packages.shared.enums import ApprovalStatus, PermissionStatus, ClipLayout
-from packages.shared.schemas import ClipResponse, ClipUpdate, ClipApprovalRequest, ClipReRenderRequest
+from packages.shared.schemas import ClipResponse, ClipUpdate, ClipApprovalRequest, ClipReRenderRequest, BulkClipApproveRequest
 from packages.shared.storage import storage_manager
 from packages.shared import headline_learning
 from packages.shared.activity import (
@@ -266,6 +266,75 @@ async def delete_clips(
     }
 
 
+@router.post("/bulk-approve")
+async def bulk_approve_clips(
+    payload: BulkClipApproveRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+) -> Dict[str, Any]:
+    """
+    Approve several reviewed clips in one action.
+
+    Permission is checked once per streamer, not once per clip: approving a
+    day's queue should not make the same query thirty times. A clip whose
+    creator has no granted permission is skipped and reported back rather than
+    failing the whole batch.
+    """
+    requested_ids = list(dict.fromkeys(payload.clip_ids))
+    clips = (
+        await db.execute(select(Clip).where(Clip.id.in_(requested_ids)))
+    ).scalars().all()
+    found_ids = {clip.id for clip in clips}
+
+    permitted_streamers: Dict[int, bool] = {}
+    approved_ids: List[int] = []
+    blocked_ids: List[int] = []
+
+    for clip in clips:
+        await ensure_streamer_access(user, clip.streamer_id, db)
+
+        if clip.streamer_id not in permitted_streamers:
+            perm = (
+                await db.execute(
+                    select(CreatorPermission).where(
+                        (CreatorPermission.streamer_id == clip.streamer_id)
+                        & (CreatorPermission.permission_status == PermissionStatus.GRANTED.value)
+                    )
+                )
+            ).scalars().first()
+            permitted_streamers[clip.streamer_id] = perm is not None
+
+        if not permitted_streamers[clip.streamer_id]:
+            blocked_ids.append(clip.id)
+            continue
+
+        clip.approval_status = ApprovalStatus.APPROVED.value
+        approved_ids.append(clip.id)
+        db.add(AuditEvent(
+            actor=user.username,
+            action="approve_clip",
+            target_type="clip",
+            target_id=str(clip.id),
+            details_json={"title": clip.title, "streamer_id": clip.streamer_id, "bulk": True},
+        ))
+
+    await db.commit()
+
+    for clip_id in approved_ids:
+        await record_event(
+            CLIP_APPROVED, user=user, target_type="clip", target_id=clip_id,
+            request=request, metadata={"bulk": True},
+        )
+
+    return {
+        "approved_count": len(approved_ids),
+        "approved_ids": approved_ids,
+        "blocked_ids": blocked_ids,
+        "not_found_ids": [clip_id for clip_id in requested_ids if clip_id not in found_ids],
+    }
+
+
 @router.post("/bulk-re-render", status_code=status.HTTP_202_ACCEPTED)
 async def bulk_re_render_clips(
     payload: BulkClipReRenderRequest,
@@ -308,6 +377,118 @@ async def bulk_re_render_clips(
         "layout": payload.layout.value,
         "message": f"Queued {len(queued_ids)} clips to re-render into {payload.layout.value}.",
     }
+
+
+@router.get("/bulk/download")
+async def bulk_download_clips(
+    request: Request,
+    ids: str = Query("", description="Comma-separated clip ids"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Download several clips as one ZIP, each file at full rendered quality.
+
+    Stored, not re-encoded: every MP4 is the clip's rendered master, copied
+    byte-for-byte, so picture quality is unchanged.
+    """
+    user = await require_media_auth(request, db)
+    if not await user_has_current_access(db, user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This trial has ended. Ask your administrator for continued access.",
+        )
+
+    requested_ids: List[int] = []
+    for raw in ids.split(","):
+        raw = raw.strip()
+        if not raw:
+            continue
+        if not raw.isdigit():
+            raise HTTPException(status_code=400, detail="Clip ids must be whole numbers")
+        clip_id = int(raw)
+        if clip_id not in requested_ids:
+            requested_ids.append(clip_id)
+
+    if not requested_ids:
+        raise HTTPException(status_code=400, detail="Select at least one clip")
+    if len(requested_ids) > MAX_BULK_DOWNLOAD_CLIPS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Download up to {MAX_BULK_DOWNLOAD_CLIPS} clips at a time",
+        )
+
+    clips = (
+        await db.execute(select(Clip).where(Clip.id.in_(requested_ids)).order_by(Clip.id.desc()))
+    ).scalars().all()
+    if not clips:
+        raise HTTPException(status_code=404, detail="Those clips are no longer available")
+
+    allowed = await get_allowed_streamer_ids(user, db)
+    if allowed is not None:
+        blocked = [clip.id for clip in clips if clip.streamer_id not in allowed]
+        if blocked:
+            raise HTTPException(status_code=403, detail="You do not have access to one or more of those clips")
+
+    streamer_ids = {clip.streamer_id for clip in clips}
+    streamers = (
+        await db.execute(select(Streamer).where(Streamer.id.in_(streamer_ids)))
+    ).scalars().all()
+    streamers_by_id = {streamer.id: streamer for streamer in streamers}
+
+    entries: List[Dict[str, Any]] = [
+        {
+            "id": clip.id,
+            "name": _clip_download_name(clip, streamers_by_id.get(clip.streamer_id)),
+            "path": _clip_local_media(clip),
+            "r2_key": clip.r2_key,
+        }
+        for clip in clips
+    ]
+
+    exports_dir = Path(settings.SCRATCH_DIR) / "exports"
+    exports_dir.mkdir(parents=True, exist_ok=True)
+    _sweep_bulk_exports(exports_dir)
+    zip_path = exports_dir / f"clips_{user.id}_{int(time.time())}_{secrets.token_hex(4)}.zip"
+
+    try:
+        # Copying tens of megabytes per clip must not block the event loop that
+        # is also serving live thumbnails and previews.
+        result = await asyncio.to_thread(_write_clip_zip, entries, zip_path, exports_dir)
+    except Exception:
+        zip_path.unlink(missing_ok=True)
+        logger.exception("Bulk download failed for user %s", user.id)
+        raise HTTPException(status_code=500, detail="Could not build the download. Try fewer clips.")
+
+    included: List[int] = result["included"]
+    missing: List[int] = result["missing"]
+    if not included:
+        zip_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=404, detail="None of the selected clips have a video file right now")
+
+    await record_event(
+        CLIP_DOWNLOADED,
+        user=user,
+        target_type="clip",
+        target_id=f"bulk:{len(included)}",
+        metadata={
+            "bulk": True,
+            "clip_count": len(included),
+            "clip_ids": included[:50],
+            "missing_count": len(missing),
+        },
+        request=request,
+    )
+    if missing:
+        logger.warning("Bulk download skipped clips with no media: %s", missing)
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
+    return FileResponse(
+        path=str(zip_path),
+        media_type="application/zip",
+        filename=f"clips_{stamp}_{len(included)}.zip",
+        content_disposition_type="attachment",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        background=BackgroundTask(zip_path.unlink, missing_ok=True),
+    )
 
 
 @router.get("/{clip_id}", response_model=ClipResponse)
@@ -531,117 +712,6 @@ async def re_render_clip_endpoint(
     await db.refresh(clip)
     return enrich_clip_urls(clip)
 
-
-@router.get("/bulk/download")
-async def bulk_download_clips(
-    request: Request,
-    ids: str = Query("", description="Comma-separated clip ids"),
-    db: AsyncSession = Depends(get_db),
-):
-    """Download several clips as one ZIP, each file at full rendered quality.
-
-    Stored, not re-encoded: every MP4 is the clip's rendered master, copied
-    byte-for-byte, so picture quality is unchanged.
-    """
-    user = await require_media_auth(request, db)
-    if not await user_has_current_access(db, user):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="This trial has ended. Ask your administrator for continued access.",
-        )
-
-    requested_ids: List[int] = []
-    for raw in ids.split(","):
-        raw = raw.strip()
-        if not raw:
-            continue
-        if not raw.isdigit():
-            raise HTTPException(status_code=400, detail="Clip ids must be whole numbers")
-        clip_id = int(raw)
-        if clip_id not in requested_ids:
-            requested_ids.append(clip_id)
-
-    if not requested_ids:
-        raise HTTPException(status_code=400, detail="Select at least one clip")
-    if len(requested_ids) > MAX_BULK_DOWNLOAD_CLIPS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Download up to {MAX_BULK_DOWNLOAD_CLIPS} clips at a time",
-        )
-
-    clips = (
-        await db.execute(select(Clip).where(Clip.id.in_(requested_ids)).order_by(Clip.id.desc()))
-    ).scalars().all()
-    if not clips:
-        raise HTTPException(status_code=404, detail="Those clips are no longer available")
-
-    allowed = await get_allowed_streamer_ids(user, db)
-    if allowed is not None:
-        blocked = [clip.id for clip in clips if clip.streamer_id not in allowed]
-        if blocked:
-            raise HTTPException(status_code=403, detail="You do not have access to one or more of those clips")
-
-    streamer_ids = {clip.streamer_id for clip in clips}
-    streamers = (
-        await db.execute(select(Streamer).where(Streamer.id.in_(streamer_ids)))
-    ).scalars().all()
-    streamers_by_id = {streamer.id: streamer for streamer in streamers}
-
-    entries: List[Dict[str, Any]] = [
-        {
-            "id": clip.id,
-            "name": _clip_download_name(clip, streamers_by_id.get(clip.streamer_id)),
-            "path": _clip_local_media(clip),
-            "r2_key": clip.r2_key,
-        }
-        for clip in clips
-    ]
-
-    exports_dir = Path(settings.SCRATCH_DIR) / "exports"
-    exports_dir.mkdir(parents=True, exist_ok=True)
-    _sweep_bulk_exports(exports_dir)
-    zip_path = exports_dir / f"clips_{user.id}_{int(time.time())}_{secrets.token_hex(4)}.zip"
-
-    try:
-        # Copying tens of megabytes per clip must not block the event loop that
-        # is also serving live thumbnails and previews.
-        result = await asyncio.to_thread(_write_clip_zip, entries, zip_path, exports_dir)
-    except Exception:
-        zip_path.unlink(missing_ok=True)
-        logger.exception("Bulk download failed for user %s", user.id)
-        raise HTTPException(status_code=500, detail="Could not build the download. Try fewer clips.")
-
-    included: List[int] = result["included"]
-    missing: List[int] = result["missing"]
-    if not included:
-        zip_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=404, detail="None of the selected clips have a video file right now")
-
-    await record_event(
-        CLIP_DOWNLOADED,
-        user=user,
-        target_type="clip",
-        target_id=f"bulk:{len(included)}",
-        metadata={
-            "bulk": True,
-            "clip_count": len(included),
-            "clip_ids": included[:50],
-            "missing_count": len(missing),
-        },
-        request=request,
-    )
-    if missing:
-        logger.warning("Bulk download skipped clips with no media: %s", missing)
-
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
-    return FileResponse(
-        path=str(zip_path),
-        media_type="application/zip",
-        filename=f"clips_{stamp}_{len(included)}.zip",
-        content_disposition_type="attachment",
-        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
-        background=BackgroundTask(zip_path.unlink, missing_ok=True),
-    )
 
 
 @router.get("/{clip_id}/download")

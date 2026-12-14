@@ -162,6 +162,14 @@ class Settings(BaseSettings):
     ZERNIO_BASE_URL: str = "https://api.zernio.com/v1"
     ZERNIO_ACCOUNT_IDS: str = ""
 
+    # Publishing follow-through. A post that was accepted is not proof the
+    # platform took it, so the worker asks the adapter for the real status a few
+    # times before calling it published. Media is only swept once that status
+    # settles, so a failed or rejected post can still be retried.
+    PUBLISH_STATUS_CHECKS: int = 6          # status lookups before giving up
+    PUBLISH_STATUS_BACKOFF_SECONDS: int = 90  # base gap between those lookups
+    PUBLISH_MEDIA_GRACE_MINUTES: int = 1320  # 22h: keep media until just before the 24h clip TTL
+
     # Operational Alerts (Resend email notifications)
     # The worker emails the operator when something breaks: a live stream stops
     # producing capture segments (expired TikTok cookie / IP rate-limit), a

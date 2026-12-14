@@ -8,9 +8,12 @@ import {
   Square,
   Layers,
   RefreshCw,
+  Scissors,
 } from 'lucide-react';
 import { api } from '../api';
 import { SegmentSearchItem, Streamer } from '../types';
+import { useFeedback } from '../feedback';
+import { ClipEditorOverlay } from './ClipEditorOverlay';
 import {
   Badge,
   PageHeader,
@@ -25,6 +28,7 @@ import {
 
 interface SegmentsViewProps {
   streamers: Streamer[];
+  onClipCreated?: () => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -50,7 +54,8 @@ function formatOffset(sec?: number | null): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
+export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers, onClipCreated }) => {
+  const feedback = useFeedback();
   const [query, setQuery] = useState('');
   const [streamerId, setStreamerId] = useState<number | undefined>(undefined);
   const [segments, setSegments] = useState<SegmentSearchItem[]>([]);
@@ -59,6 +64,7 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
   const [activeSegment, setActiveSegment] = useState<SegmentSearchItem | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [merging, setMerging] = useState(false);
+  const [clippingSegment, setClippingSegment] = useState<SegmentSearchItem | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const runSearch = async (qVal = query, sVal = streamerId) => {
@@ -120,6 +126,7 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
     setError(null);
     try {
       await api.downloadMergedSegments(selectedIds);
+      feedback.success('Merged MP4 is downloading.');
     } catch (err: any) {
       setError(err?.message || 'Failed to join and download segments');
     } finally {
@@ -265,6 +272,15 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
                     <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
+                        onClick={() => setClippingSegment(seg)}
+                        className={`${btnPrimary} !px-3 !py-1.5 !text-xs`}
+                        title="Trim and cut a clip from this segment"
+                      >
+                        <Scissors className="h-3.5 w-3.5" />
+                        Clip
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleWatch(seg)}
                         className={`${btnGhost} !px-3 !py-1.5 !text-xs`}
                       >
@@ -302,11 +318,19 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
                   </div>
                   <a
                     href={api.segmentDownloadUrl(activeSegment.id)}
-                    className={`${btnPrimary} !px-3 !py-1.5 !text-xs`}
+                    className={`${btnGhost} !px-3 !py-1.5 !text-xs`}
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Download MP4
+                    MP4
                   </a>
+                  <button
+                    type="button"
+                    onClick={() => setClippingSegment(activeSegment)}
+                    className={`${btnPrimary} !px-3 !py-1.5 !text-xs`}
+                  >
+                    <Scissors className="h-3.5 w-3.5" />
+                    Clip this
+                  </button>
                 </div>
 
                 <video
@@ -339,6 +363,15 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers }) => {
           </div>
         </div>
       </div>
+
+      {clippingSegment && (
+        <ClipEditorOverlay
+          segment={clippingSegment}
+          defaultLayout={streamers.find((s) => s.id === clippingSegment.streamer_id)?.clip_layout}
+          onClose={() => setClippingSegment(null)}
+          onCreated={() => onClipCreated?.()}
+        />
+      )}
     </div>
   );
 };

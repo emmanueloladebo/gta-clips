@@ -4,7 +4,8 @@ Enforces review-before-post by default, creator licensing checks,
 and asynchronous status polling.
 """
 import asyncio
-from datetime import datetime, timezone
+import logging
+from datetime import datetime, timezone, timedelta
 from typing import List
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,8 @@ from packages.shared.models import Clip, CreatorPermission, DestinationAccount, 
 from packages.shared.enums import ApprovalStatus, PermissionStatus, PublishStatus
 from packages.shared.storage import storage_manager
 from packages.shared.zernio import zernio_adapter
+
+logger = logging.getLogger("publish_worker")
 
 
 class AutoPublishWorker:
@@ -134,13 +137,12 @@ class AutoPublishWorker:
                     job.status = PublishStatus.PUBLISHED.value if not job.scheduled_at else PublishStatus.QUEUED.value
                     job.published_at = datetime.now(timezone.utc) if not job.scheduled_at else None
 
-                    # Once confirmed posted, clean up video and thumbnail storage from both scratch and Cloudflare R2
+                    # Once confirmed posted, mark the clip published. The media
+                    # itself is kept: a platform can reject a post after
+                    # accepting the upload, and the clip must survive so the
+                    # operator can still retry it. Retention sweeps it later.
                     if job.status == PublishStatus.PUBLISHED.value:
                         clip.approval_status = ApprovalStatus.PUBLISHED.value
-                        try:
-                            storage_manager.cleanup_clip_media(clip)
-                        except Exception:
-                            pass
 
                     processed += 1
                 except Exception as e:
@@ -150,6 +152,59 @@ class AutoPublishWorker:
 
             await db.commit()
         return processed
+
+    async def reconcile_published_jobs(self) -> int:
+        """
+        Ask the platform for the real status of recently submitted posts.
+
+        A successful submit only means the platform accepted the upload. The
+        post can still be rejected afterwards (review, copyright, format), and
+        until now nothing checked. This runs for every submitted post that does
+        not yet have a confirming status, marks the settled ones, and leaves the
+        rest for the next pass.
+        """
+        settled = 0
+        lookback_hours = max(1, int(settings.PUBLISH_STATUS_CHECKS) * settings.PUBLISH_STATUS_BACKOFF_SECONDS // 3600 + 1)
+        since = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
+
+        async with AsyncSessionLocal() as db:
+            stmt = select(PublishJob).where(
+                PublishJob.external_post_id.isnot(None),
+                PublishJob.status.in_([PublishStatus.SUBMITTED.value, PublishStatus.QUEUED.value, PublishStatus.PUBLISHED.value]),
+                PublishJob.created_at >= since,
+            )
+            jobs = (await db.execute(stmt)).scalars().all()
+
+            for job in jobs:
+                try:
+                    status_res = await self.adapter.get_publish_status(job.external_post_id)
+                except Exception as exc:
+                    logger.debug("Status check failed for job %s: %s", job.id, exc)
+                    continue
+
+                remote_status = str((status_res or {}).get("status") or "").lower()
+                if not remote_status:
+                    continue
+
+                if remote_status in ("published", "success", "completed"):
+                    if job.status != PublishStatus.PUBLISHED.value:
+                        job.status = PublishStatus.PUBLISHED.value
+                        job.published_at = job.published_at or datetime.now(timezone.utc)
+                        clip = (await db.execute(select(Clip).where(Clip.id == job.clip_id))).scalar_one_or_none()
+                        if clip is not None:
+                            clip.approval_status = ApprovalStatus.PUBLISHED.value
+                        settled += 1
+                elif remote_status in ("failed", "error", "rejected"):
+                    if job.status != PublishStatus.FAILED.value:
+                        job.status = PublishStatus.FAILED.value
+                        job.error_message = str((status_res or {}).get("error") or "The platform reported the post failed")
+                        settled += 1
+                elif remote_status in ("scheduled", "processing", "pending", "queued"):
+                    job.status = PublishStatus.QUEUED.value
+
+            if settled:
+                await db.commit()
+        return settled
 
 
 publish_worker = AutoPublishWorker()

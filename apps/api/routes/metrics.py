@@ -2,7 +2,7 @@
 System metrics, cost estimation, and usage overview endpoints.
 """
 from datetime import datetime, timedelta, timezone
-from typing import Dict
+from typing import Dict, List
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import select, func
@@ -10,11 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.config import settings
 from packages.shared.database import get_db
-from packages.shared.models import Streamer, Clip, UsageRecord, User, AuditEvent
+from packages.shared.models import ActivityEvent, Streamer, Clip, UsageRecord, User, UserStreamerAccess, AuditEvent
 from packages.shared.enums import StreamerStatus, ApprovalStatus, PublishStatus, MetricType
 from packages.shared.schemas import (
     MetricSummaryResponse, CostReportResponse, CostLineItem, StreamerCost, DailyCost,
+    ClipperUsageResponse, ClipperUsageRow,
 )
+from packages.shared.activity import CLIP_APPROVED, CLIP_DOWNLOADED, CLIP_VIEWED, VISIT
 from packages.shared.storage import storage_manager
 from apps.api.auth import require_current_user, require_admin_user
 
@@ -257,4 +259,110 @@ async def get_cost_report(
         projected_monthly_usd=round(total / window_days * 30.0, 2),
         daily=daily,
         by_streamer=by_streamer,
+    )
+
+
+@router.get("/clipper-usage", response_model=ClipperUsageResponse)
+async def get_clipper_usage(
+    days: int = 30,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin_user),
+):
+    """
+    What each clipper actually did in the window.
+
+    Downloads and views are derived from the append-only activity table, so this
+    is real usage rather than a counter that can drift. It answers the two
+    questions seat pricing needs: who is consuming the platform, and which
+    streamers are earning their share of the roster.
+    """
+    window_days = max(1, min(days, 180))
+    since = datetime.now(timezone.utc) - timedelta(days=window_days)
+
+    users = (await db.execute(select(User))).scalars().all()
+
+    access_rows = (
+        await db.execute(select(UserStreamerAccess.user_id, UserStreamerAccess.streamer_id))
+    ).all()
+    streamers_by_user: Dict[int, List[int]] = {}
+    for uid, sid in access_rows:
+        streamers_by_user.setdefault(uid, []).append(sid)
+
+    rows = (
+        await db.execute(
+            select(
+                ActivityEvent.user_id,
+                ActivityEvent.action,
+                func.count(ActivityEvent.id),
+                func.count(func.distinct(func.date(ActivityEvent.created_at))),
+                func.max(ActivityEvent.created_at),
+            )
+            .where(
+                ActivityEvent.created_at >= since,
+                ActivityEvent.user_id.isnot(None),
+            )
+            .group_by(ActivityEvent.user_id, ActivityEvent.action)
+        )
+    ).all()
+
+    per_user: Dict[int, Dict[str, int]] = {}
+    last_seen: Dict[int, datetime] = {}
+    for uid, action, count, _active_days, latest in rows:
+        bucket = per_user.setdefault(uid, {"downloaded": 0, "viewed": 0, "approved": 0})
+        if action == CLIP_DOWNLOADED:
+            bucket["downloaded"] += int(count)
+        elif action == CLIP_VIEWED:
+            bucket["viewed"] += int(count)
+        elif action == CLIP_APPROVED:
+            bucket["approved"] += int(count)
+        if latest is not None:
+            if uid not in last_seen or latest > last_seen[uid]:
+                last_seen[uid] = latest
+
+    # Active days has to count visits and downloads together, so it is computed
+    # separately from the per-action buckets above.
+    active_day_rows = (
+        await db.execute(
+            select(ActivityEvent.user_id, func.count(func.distinct(func.date(ActivityEvent.created_at))))
+            .where(
+                ActivityEvent.created_at >= since,
+                ActivityEvent.user_id.isnot(None),
+                ActivityEvent.action.in_([VISIT, CLIP_DOWNLOADED, CLIP_VIEWED, CLIP_APPROVED]),
+            )
+            .group_by(ActivityEvent.user_id)
+        )
+    ).all()
+    active_days = {uid: int(count) for uid, count in active_day_rows}
+
+    out: List[ClipperUsageRow] = []
+    total_downloads = 0
+    active_clippers = 0
+    for u in users:
+        bucket = per_user.get(u.id, {"downloaded": 0, "viewed": 0, "approved": 0})
+        ad = active_days.get(u.id, 0)
+        if not u.is_admin and (ad > 0 or bucket["downloaded"] > 0):
+            active_clippers += 1
+        total_downloads += bucket["downloaded"]
+        out.append(ClipperUsageRow(
+            user_id=u.id,
+            username=u.username,
+            email=u.email,
+            is_admin=bool(u.is_admin),
+            clips_downloaded=bucket["downloaded"],
+            clips_viewed=bucket["viewed"],
+            clips_approved=bucket["approved"],
+            active_days=ad,
+            last_seen_at=last_seen.get(u.id),
+            streamer_ids=sorted(streamers_by_user.get(u.id, [])),
+        ))
+
+    # Busiest clippers first; admins last so the team view starts with customers.
+    out.sort(key=lambda r: (r.is_admin, -r.clips_downloaded, -r.active_days, r.username.lower()))
+
+    return ClipperUsageResponse(
+        window_days=window_days,
+        generated_at=datetime.now(timezone.utc),
+        total_clips_downloaded=total_downloads,
+        active_clippers=active_clippers,
+        rows=out,
     )

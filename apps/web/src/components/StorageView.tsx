@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useFeedback } from '../feedback';
 import { HardDrive, Trash2, Clock, AlertTriangle } from 'lucide-react';
 import { StorageUsage } from '../types';
 import { PageHeader, SectionTitle, StatCard, cardCls, btnGhost } from '../ui';
@@ -9,6 +10,7 @@ interface StorageViewProps {
 }
 
 export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerCleanup }) => {
+  const feedback = useFeedback();
   const [cleaning, setCleaning] = useState(false);
   const [cleanupResult, setCleanupResult] = useState<string | null>(null);
 
@@ -31,7 +33,7 @@ export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerClea
       const res = await onTriggerCleanup();
       setCleanupResult(res.message || '24h cleanup completed.');
     } catch (err: any) {
-      alert(err.message || 'Cleanup failed');
+      feedback.error(err.message || 'Cleanup failed');
     } finally {
       setCleaning(false);
     }

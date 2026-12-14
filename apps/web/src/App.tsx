@@ -232,6 +232,12 @@ export const App: React.FC = () => {
     return updated;
   };
 
+  const handleBulkApproveClips = async (ids: number[]) => {
+    const result = await api.bulkApproveClips(ids);
+    await fetchData();
+    return result;
+  };
+
   const handleBulkReRenderClips = async (ids: number[], layout: string) => {
     const res = await api.bulkReRenderClips(ids, layout);
     await fetchData();
@@ -260,6 +266,11 @@ export const App: React.FC = () => {
 
   const handleRetryJob = async (jobId: number) => {
     await api.retryPublishJob(jobId);
+    await fetchData();
+  };
+
+  const handleRefreshJob = async (jobId: number) => {
+    await api.refreshPublishJob(jobId);
     await fetchData();
   };
 
@@ -425,12 +436,13 @@ export const App: React.FC = () => {
                 onReviewClip={handleReviewClip}
                 onReRenderClip={handleReRenderClip}
                 onBulkReRenderClips={handleBulkReRenderClips}
+                onBulkApproveClips={handleBulkApproveClips}
                 onDeleteClips={handleDeleteClips}
               />
             )}
 
             {currentTab === 'segments' && (
-              <SegmentsView streamers={streamers} />
+              <SegmentsView streamers={streamers} onClipCreated={fetchData} />
             )}
 
             {currentTab === 'guide' && <GuideView />}
@@ -446,6 +458,7 @@ export const App: React.FC = () => {
                 onSyncZernio={handleSyncZernio}
                 onPublishClip={handlePublishClip}
                 onRetryJob={handleRetryJob}
+                onRefreshJob={handleRefreshJob}
               />
             )}
 

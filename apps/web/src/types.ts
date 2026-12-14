@@ -341,3 +341,24 @@ export interface DailyAnalyticsResponse {
   daily: DailyAnalyticsDay[];
   clippers: ClipperAnalyticsRow[];
 }
+
+export interface ClipperUsageRow {
+  user_id: number;
+  username: string;
+  email: string;
+  is_admin: boolean;
+  clips_downloaded: number;
+  clips_viewed: number;
+  clips_approved: number;
+  active_days: number;
+  last_seen_at: string | null;
+  streamer_ids: number[];
+}
+
+export interface ClipperUsageResponse {
+  window_days: number;
+  generated_at: string;
+  total_clips_downloaded: number;
+  active_clippers: number;
+  rows: ClipperUsageRow[];
+}

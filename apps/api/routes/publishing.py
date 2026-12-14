@@ -224,13 +224,11 @@ async def publish_clip(
         job.status = PublishStatus.PUBLISHED.value if not payload.scheduled_at else PublishStatus.QUEUED.value
         job.published_at = datetime.now(timezone.utc) if not payload.scheduled_at else None
 
-        # Once confirmed published, clean up media files from scratch disk and Cloudflare R2
+        # Media is deliberately kept. A platform can still reject a post after
+        # accepting the upload, and the clip has to survive long enough to be
+        # retried or re-posted. cleanup_worker sweeps it on the normal TTL.
         if job.status == PublishStatus.PUBLISHED.value:
             clip.approval_status = ApprovalStatus.PUBLISHED.value
-            try:
-                storage_manager.cleanup_clip_media(clip)
-            except Exception:
-                pass
 
         db.add(AuditEvent(
             actor=user.username,
@@ -297,14 +295,51 @@ async def retry_publish_job(
         job.retry_count += 1
         if job.status == PublishStatus.PUBLISHED.value:
             clip.approval_status = ApprovalStatus.PUBLISHED.value
-            try:
-                storage_manager.cleanup_clip_media(clip)
-            except Exception:
-                pass
+            # Media stays available so another retry is still possible.
     except Exception as e:
         job.status = PublishStatus.FAILED.value
         job.error_message = str(e)
         job.retry_count += 1
+
+    await db.commit()
+    await db.refresh(job)
+    return job
+
+
+@router.post("/jobs/{job_id}/refresh-status", response_model=PublishJobResponse)
+async def refresh_publish_job_status(
+    job_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user)
+):
+    """Ask the platform how one post is really doing, on demand.
+
+    The worker does this in the background too; this endpoint is what the
+    Publishing screen's refresh button calls so an operator can check right now.
+    """
+    job = (await db.execute(select(PublishJob).where(PublishJob.id == job_id))).scalar_one_or_none()
+    if not job:
+        raise HTTPException(status_code=404, detail="Publish job not found")
+    if not job.external_post_id:
+        raise HTTPException(status_code=400, detail="This job has not been submitted to a platform yet")
+
+    try:
+        status_res = await zernio_adapter.get_publish_status(job.external_post_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not reach the publishing platform: {exc}") from exc
+
+    remote_status = str((status_res or {}).get("status") or "").lower()
+    if remote_status in ("published", "success", "completed"):
+        job.status = PublishStatus.PUBLISHED.value
+        job.error_message = None
+        if job.published_at is None:
+            job.published_at = datetime.now(timezone.utc)
+        clip = (await db.execute(select(Clip).where(Clip.id == job.clip_id))).scalar_one_or_none()
+        if clip is not None:
+            clip.approval_status = ApprovalStatus.PUBLISHED.value
+    elif remote_status in ("failed", "error", "rejected"):
+        job.status = PublishStatus.FAILED.value
+        job.error_message = str((status_res or {}).get("error") or "The platform reported the post failed")
 
     await db.commit()
     await db.refresh(job)

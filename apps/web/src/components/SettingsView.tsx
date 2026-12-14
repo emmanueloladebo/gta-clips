@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useFeedback } from '../feedback';
 import {
   Sliders, Shield, CheckCircle2, Key, Cpu, Zap, Users, UserPlus, Trash2,
   History, Clock, Download, Eye, LogIn, Loader2, BarChart3, MonitorSmartphone,
 } from 'lucide-react';
 import {
-  ActivityEvent, AccessType, DailyAnalyticsResponse, HealthStatus,
+  ActivityEvent, AccessType, DailyAnalyticsResponse, ClipperUsageResponse, HealthStatus,
   AiModelSettings, Streamer, UserProfile,
 } from '../types';
 import { api } from '../api';
@@ -40,6 +41,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToggleRouter,
   onUpdateAiSettings,
 }) => {
+  const feedback = useFeedback();
   const [toggling, setToggling] = useState(false);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [newUsername, setNewUsername] = useState('');
@@ -58,6 +60,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [analyticsDays, setAnalyticsDays] = useState<7 | 14 | 30>(14);
   const [analyticsUserId, setAnalyticsUserId] = useState<number | undefined>(undefined);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [usage, setUsage] = useState<ClipperUsageResponse | null>(null);
 
   // Two channels can share a display name (a Twitch Larry and a TikTok Larry).
   // Add the platform only where names actually collide, so chips stay short.
@@ -91,9 +94,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const loadUsage = async (days = 30) => {
+    try {
+      setUsage(await api.getClipperUsage(days));
+    } catch {
+      // non-admin or transient failure
+    }
+  };
+
   useEffect(() => {
     loadUsers();
     loadAnalytics(analyticsDays, analyticsUserId);
+    loadUsage(30);
     // Trial countdowns and activity numbers drift, so refresh the panel while it
     // is open. One minute is frequent enough without being noisy.
     const interval = setInterval(() => {
@@ -131,7 +143,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setNewTrialHours(24);
       await loadUsers();
     } catch (err: any) {
-      alert(err.message || 'Failed to create clipper account');
+      feedback.error(err.message || 'Failed to create clipper account');
     } finally {
       setCreatingUser(false);
     }
@@ -146,7 +158,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await api.updateClipperUser(u.id, { streamer_ids: nextIds });
       await loadUsers();
     } catch (err: any) {
-      alert(err.message || 'Failed to update access');
+      feedback.error(err.message || 'Failed to update access');
     } finally {
       setSavingUserId(null);
     }
@@ -158,19 +170,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await api.updateClipperUser(u.id, { is_active: !u.is_active });
       await loadUsers();
     } catch (err: any) {
-      alert(err.message || 'Failed to update user');
+      feedback.error(err.message || 'Failed to update user');
     } finally {
       setSavingUserId(null);
     }
   };
 
   const handleDeleteUser = async (u: UserProfile) => {
-    if (!window.confirm(`Remove clipper account "${u.username}"?`)) return;
+    const ok = await feedback.confirm({
+      title: `Remove ${u.username}?`,
+      message: 'Their account and streamer access are deleted. Downloaded clips stay with whoever saved them.',
+      confirmLabel: 'Remove',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api.deleteClipperUser(u.id);
       await loadUsers();
     } catch (err: any) {
-      alert(err.message || 'Failed to delete user');
+      feedback.error(err.message || 'Failed to delete user');
     }
   };
 
@@ -180,7 +198,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await api.updateClipperUser(u.id, { access_type: 'trial', trial_hours: hours });
       await loadUsers();
     } catch (err: any) {
-      alert(err.message || 'Failed to extend trial');
+      feedback.error(err.message || 'Failed to extend trial');
     } finally {
       setSavingUserId(null);
     }
@@ -192,7 +210,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await api.updateClipperUser(u.id, { access_type: 'standard' });
       await loadUsers();
     } catch (err: any) {
-      alert(err.message || 'Failed to convert to standard');
+      feedback.error(err.message || 'Failed to convert to standard');
     } finally {
       setSavingUserId(null);
     }
@@ -202,39 +220,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const next = window.prompt(`New password for "${u.username}" (min 6 characters):`);
     if (next === null) return;
     if (next.length < 6) {
-      alert('Password must be at least 6 characters.');
+      feedback.info('Password must be at least 6 characters.');
       return;
     }
     setSavingUserId(u.id);
     try {
       await api.updateClipperUser(u.id, { password: next });
-      alert(`Password updated for ${u.username}.`);
+      feedback.success(`Password updated for ${u.username}.`);
       await loadUsers();
     } catch (err: any) {
-      alert(err.message || 'Failed to reset password');
+      feedback.error(err.message || 'Failed to reset password');
     } finally {
       setSavingUserId(null);
     }
   };
 
   const handleResetDevices = async (u: UserProfile) => {
-    if (
-      !window.confirm(
-        `Sign out all devices for "${u.username}"? They will need to sign in again, and both slots become free.`
-      )
-    )
-      return;
+    const ok = await feedback.confirm({
+      title: `Sign out all devices for ${u.username}?`,
+      message: 'They will need to sign in again, and both device slots become free.',
+      confirmLabel: 'Sign out all',
+      danger: true,
+    });
+    if (!ok) return;
     setSavingUserId(u.id);
     try {
       const result = await api.resetUserDevices(u.id);
-      alert(
+      feedback.success(
         result.revoked > 0
           ? `Signed out ${result.revoked} device${result.revoked === 1 ? '' : 's'} for ${u.username}.`
           : `${u.username} had no active devices.`
       );
       await loadUsers();
     } catch (err: any) {
-      alert(err.message || 'Failed to reset devices');
+      feedback.error(err.message || 'Failed to reset devices');
     } finally {
       setSavingUserId(null);
     }
@@ -248,7 +267,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const events = await api.getUserActivity(u.id, 50);
       setActivityEvents(events);
     } catch (err: any) {
-      alert(err.message || 'Failed to load activity');
+      feedback.error(err.message || 'Failed to load activity');
     } finally {
       setActivityLoading(false);
     }
@@ -260,7 +279,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       await onToggleRouter();
     } catch (err: any) {
-      alert(err.message || 'Failed to toggle AI model');
+      feedback.error(err.message || 'Failed to toggle AI model');
     } finally {
       setToggling(false);
     }
@@ -281,7 +300,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       await onUpdateAiSettings(patch);
     } catch (err: any) {
-      alert(err.message || 'Failed to update AI settings');
+      feedback.error(err.message || 'Failed to update AI settings');
     } finally {
       setToggling(false);
     }
@@ -293,7 +312,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       await onUpdateAiSettings({ openrouter_model_id: openrouterModelDraft.trim() });
     } catch (err: any) {
-      alert(err.message || 'Failed to save OpenRouter model');
+      feedback.error(err.message || 'Failed to save OpenRouter model');
     } finally {
       setSavingOrModel(false);
     }
@@ -815,6 +834,95 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ) : (
             <div className="flex items-center gap-2 py-6 text-xs text-dim">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading daily analytics...
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* ── Value by clipper ─────────────────────────────────── */}
+      <section className="space-y-3">
+        <SectionTitle>
+          <span className="inline-flex items-center gap-2">
+            <Users className="h-3.5 w-3.5 text-tally" />
+            Clipper value (last {usage?.window_days ?? 30} days)
+          </span>
+        </SectionTitle>
+
+        <div className={`${cardCls} space-y-4 p-6`}>
+          <p className="text-xs leading-relaxed text-dim">
+            Who is actually using the platform: downloads, views, approvals and active days per
+            account. This is the view to price seats and spot heavy users from.
+          </p>
+
+          <div className="flex items-center justify-end gap-2">
+            {([7, 30, 90] as const).map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => loadUsage(d)}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  (usage?.window_days ?? 30) === d
+                    ? 'border-tally bg-tally/15 text-tally'
+                    : 'border-line bg-ink text-dim hover:text-white'
+                }`}
+              >
+                {d}d
+              </button>
+            ))}
+          </div>
+
+          {usage ? (
+            <>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <div className={`${insetCls} p-3.5`}>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Downloads</div>
+                  <div className="mt-1 font-display text-2xl font-bold text-white">{usage.total_clips_downloaded}</div>
+                </div>
+                <div className={`${insetCls} p-3.5`}>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Active clippers</div>
+                  <div className="mt-1 font-display text-2xl font-bold text-white">{usage.active_clippers}</div>
+                </div>
+                <div className={`${insetCls} p-3.5`}>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-faint">Accounts</div>
+                  <div className="mt-1 font-display text-2xl font-bold text-white">{usage.rows.length}</div>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[560px] text-left text-xs">
+                  <thead className="text-[10px] uppercase tracking-wide text-faint">
+                    <tr className="border-b border-line">
+                      <th className="py-2 pr-3">Clipper</th>
+                      <th className="py-2 pr-3 text-right">Downloads</th>
+                      <th className="py-2 pr-3 text-right">Views</th>
+                      <th className="py-2 pr-3 text-right">Approved</th>
+                      <th className="py-2 pr-3 text-right">Active days</th>
+                      <th className="py-2 text-right">Last seen</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {usage.rows.map((row) => (
+                      <tr key={row.user_id} className="border-b border-line/60 last:border-0">
+                        <td className="py-2 pr-3">
+                          <span className="font-semibold text-white">{row.username}</span>
+                          {row.is_admin && <span className="ml-1.5 text-[10px] text-tally">admin</span>}
+                        </td>
+                        <td className="py-2 pr-3 text-right tabular-nums text-slate-200">{row.clips_downloaded}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums text-dim">{row.clips_viewed}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums text-dim">{row.clips_approved}</td>
+                        <td className="py-2 pr-3 text-right tabular-nums text-dim">{row.active_days}</td>
+                        <td className="py-2 text-right text-[11px] text-faint">
+                          {row.last_seen_at ? new Date(row.last_seen_at).toLocaleDateString() : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : (
+            <div className="flex items-center gap-2 py-6 text-xs text-dim">
+              <Loader2 className="h-4 w-4 animate-spin" /> Loading clipper usage...
             </div>
           )}
         </div>

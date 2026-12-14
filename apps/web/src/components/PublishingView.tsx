@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useFeedback } from '../feedback';
 import { Send, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { DestinationAccount, PublishJob, Clip } from '../types';
 import {
@@ -27,6 +28,7 @@ interface PublishingViewProps {
   onSyncZernio?: () => Promise<void>;
   onPublishClip: (clipId: number, destId: number) => Promise<void>;
   onRetryJob: (jobId: number) => Promise<void>;
+  onRefreshJob?: (jobId: number) => Promise<void>;
 }
 
 export const PublishingView: React.FC<PublishingViewProps> = ({
@@ -39,7 +41,9 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
   onSyncZernio,
   onPublishClip,
   onRetryJob,
+  onRefreshJob,
 }) => {
+  const feedback = useFeedback();
   const [showAddModal, setShowAddModal] = useState(false);
   const [platform, setPlatform] = useState('tiktok');
   const [accountName, setAccountName] = useState('');
@@ -47,6 +51,7 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [retryingId, setRetryingId] = useState<number | null>(null);
+  const [refreshingId, setRefreshingId] = useState<number | null>(null);
 
   // Manual publish modal
   const [showPublishModal, setShowPublishModal] = useState(false);
@@ -71,7 +76,7 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
       setAccountName('');
       setExternalId('');
     } catch (err: any) {
-      alert(err.message || 'Failed to add destination');
+      feedback.error(err.message || 'Failed to add destination');
     } finally {
       setIsSubmitting(false);
     }
@@ -85,7 +90,7 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
       await onPublishClip(selectedClipId, selectedDestId);
       setShowPublishModal(false);
     } catch (err: any) {
-      alert(err.message || 'Publishing failed');
+      feedback.error(err.message || 'Publishing failed');
     } finally {
       setIsSubmitting(false);
     }
@@ -96,9 +101,22 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
     try {
       await onRetryJob(jobId);
     } catch (err: any) {
-      alert(err.message || 'Retry failed');
+      feedback.error(err.message || 'Retry failed');
     } finally {
       setRetryingId(null);
+    }
+  };
+
+  const handleRefreshStatus = async (jobId: number) => {
+    if (!onRefreshJob) return;
+    setRefreshingId(jobId);
+    try {
+      await onRefreshJob(jobId);
+      feedback.success('Status refreshed from the platform.');
+    } catch (err: any) {
+      feedback.error(err.message || 'Could not check the post status');
+    } finally {
+      setRefreshingId(null);
     }
   };
 
@@ -108,7 +126,7 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
     try {
       await onSyncZernio();
     } catch (err: any) {
-      alert(err.message || 'Syncing Zernio accounts failed');
+      feedback.error(err.message || 'Syncing Zernio accounts failed');
     } finally {
       setIsSyncing(false);
     }
@@ -190,10 +208,14 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
                     <span className="w-2 h-2 rounded-full bg-emerald-400" title="Active" />
                     {onDeleteDestination && (
                       <button
-                        onClick={() => {
-                          if (confirm(`Remove ${dest.account_name}?`)) {
-                            onDeleteDestination(dest.id);
-                          }
+                        onClick={async () => {
+                          const ok = await feedback.confirm({
+                            title: `Remove ${dest.account_name}?`,
+                            message: 'This destination stops receiving clips.',
+                            confirmLabel: 'Remove',
+                            danger: true,
+                          });
+                          if (ok) onDeleteDestination(dest.id);
                         }}
                         className={iconBtnCls}
                         title="Remove destination"
@@ -248,16 +270,29 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
                     )}
                   </div>
 
-                  {isFailed && (
-                    <button
-                      onClick={() => handleRetry(job.id)}
-                      disabled={retryingId === job.id}
-                      className={btnDanger}
-                    >
-                      <RefreshCw className={`w-3 h-3 ${retryingId === job.id ? 'animate-spin' : ''}`} />
-                      Retry
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {onRefreshJob && job.external_post_id && !isFailed && (
+                      <button
+                        onClick={() => handleRefreshStatus(job.id)}
+                        disabled={refreshingId === job.id}
+                        className={btnGhost}
+                        title="Ask the platform for this post's real status"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${refreshingId === job.id ? 'animate-spin' : ''}`} />
+                        Check status
+                      </button>
+                    )}
+                    {isFailed && (
+                      <button
+                        onClick={() => handleRetry(job.id)}
+                        disabled={retryingId === job.id}
+                        className={btnDanger}
+                      >
+                        <RefreshCw className={`w-3 h-3 ${retryingId === job.id ? 'animate-spin' : ''}`} />
+                        Retry
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}

@@ -316,6 +316,12 @@ class CandidateResponse(BaseModel):
 # =====================
 # Clips & Approval
 # =====================
+class BulkClipApproveRequest(BaseModel):
+    """Approve several clips at once from the review queue."""
+
+    clip_ids: List[int] = Field(..., min_length=1, max_length=100)
+
+
 class ClipApprovalRequest(BaseModel):
     action: str = Field(..., pattern="^(approve|reject)$")
     custom_title: Optional[str] = None
@@ -461,6 +467,29 @@ class StreamerCost(BaseModel):
 class DailyCost(BaseModel):
     date: str
     usd: float
+
+
+class ClipperUsageRow(BaseModel):
+    """One clipper account's contribution and consumption over the window."""
+
+    user_id: int
+    username: str
+    email: str
+    is_admin: bool
+    clips_downloaded: int
+    clips_viewed: int
+    clips_approved: int
+    active_days: int
+    last_seen_at: Optional[datetime] = None
+    streamer_ids: List[int] = Field(default_factory=list)
+
+
+class ClipperUsageResponse(BaseModel):
+    window_days: int
+    generated_at: datetime
+    total_clips_downloaded: int
+    active_clippers: int
+    rows: List[ClipperUsageRow]
 
 
 class CostReportResponse(BaseModel):

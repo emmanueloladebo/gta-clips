@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useFeedback } from '../feedback';
 import { Plus, Radio, Users, RefreshCw, Trash2, CheckCircle2, AlertCircle, Shield, ExternalLink, Flame, Edit3 } from 'lucide-react';
 import {
   Streamer, ClipLayout, CLIP_LAYOUT_OPTIONS, clipLayoutAspect, clipLayoutLabel,
@@ -70,6 +71,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
   onUpdateStreamer,
   isAdmin = true,
 }) => {
+  const feedback = useFeedback();
   const [showAddModal, setShowAddModal] = useState(false);
   const [selectedStreamerForPerm, setSelectedStreamerForPerm] = useState<Streamer | null>(null);
   const [editingStreamer, setEditingStreamer] = useState<Streamer | null>(null);
@@ -131,7 +133,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
       });
       setEditingStreamer(null);
     } catch (err: any) {
-      alert(err.message || 'Failed to update streamer details');
+      feedback.error(err.message || 'Failed to update streamer details');
     } finally {
       setIsUpdating(false);
     }
@@ -166,7 +168,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
       setGender('auto');
       setNotes('');
     } catch (err: any) {
-      alert(err.message || 'Failed to add streamer');
+      feedback.error(err.message || 'Failed to add streamer');
     } finally {
       setIsSubmitting(false);
     }
@@ -187,7 +189,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
     try {
       await onToggleRecording(id);
     } catch (err: any) {
-      alert(err.message || 'Failed to toggle recording');
+      feedback.error(err.message || 'Failed to toggle recording');
     } finally {
       setTogglingId(null);
     }
@@ -198,9 +200,9 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
     setCapturingId(id);
     try {
       await onInstantCapture(id);
-      alert('Capture started! We are recording a 60-second slice in the background. It will transcribe the audio, score for viral moments, and appear in Review shortly.');
+      feedback.success('Capture started — a 60-second slice is recording in the background. It will score and appear in Review shortly.');
     } catch (err: any) {
-      alert(err.message || 'Capture slice failed');
+      feedback.error(err.message || 'Capture slice failed');
     } finally {
       setCapturingId(null);
     }
@@ -374,10 +376,14 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                     <Edit3 className="w-4 h-4" />
                   </button>
                   <button
-                    onClick={() => {
-                      if (confirm(`Remove ${s.display_name} from monitored streamers?`)) {
-                        onDeleteStreamer(s.id);
-                      }
+                    onClick={async () => {
+                      const ok = await feedback.confirm({
+                        title: `Remove ${s.display_name}?`,
+                        message: 'They stop being monitored. Existing clips are kept.',
+                        confirmLabel: 'Remove',
+                        danger: true,
+                      });
+                      if (ok) onDeleteStreamer(s.id);
                     }}
                     className="inline-flex items-center justify-center h-8 w-8 rounded-lg text-faint hover:text-rose-300 hover:bg-rose-500/10 transition-colors"
                     title="Remove streamer"

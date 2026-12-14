@@ -161,6 +161,7 @@ async def publish_loop():
         try:
             await publish_worker.evaluate_auto_post_queue()
             await publish_worker.process_queued_jobs()
+            await publish_worker.reconcile_published_jobs()
         except Exception as e:
             logger.error(f"Error in publish loop: {e}")
         await asyncio.sleep(30)

@@ -31,7 +31,9 @@ from apps.api.auth import (
 )
 from packages.shared.config import settings
 from packages.shared.database import get_db
-from packages.shared.models import Segment, StreamSession, Streamer, Transcript, User
+from packages.shared.models import AuditEvent, Clip, Segment, StreamSession, Streamer, Transcript, User
+from packages.shared.enums import ClipLayout
+from packages.shared.schemas import ClipResponse
 
 logger = logging.getLogger("api.segments")
 
@@ -60,6 +62,15 @@ class SegmentSearchItem(BaseModel):
 
 class MergedDownloadRequest(BaseModel):
     segment_ids: List[int] = Field(..., min_length=1, max_length=6)
+
+
+class ManualClipRequest(BaseModel):
+    """A hand-picked window inside one scratch segment."""
+
+    start_sec: float = Field(..., ge=0.0)
+    end_sec: float = Field(..., gt=0.0)
+    headline: str = Field(default="", max_length=300)
+    layout: Optional[str] = None
 
 
 def _preview_dir() -> Path:
@@ -247,6 +258,86 @@ async def search_segments(
             break
 
     return items
+
+
+@router.post("/{segment_id}/manual-clip", response_model=ClipResponse, status_code=201)
+async def create_manual_clip(
+    segment_id: int,
+    body: ManualClipRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+):
+    """
+    Cut a clip from a hand-picked window of one segment.
+
+    The resulting clip is saved as a normal per-streamer clip, so it appears in
+    that streamer's shared collection for every clipper with access — not only
+    the person who cut it.
+    """
+    row = (
+        await db.execute(
+            select(Segment, StreamSession)
+            .join(StreamSession, Segment.session_id == StreamSession.id)
+            .where(Segment.id == segment_id)
+        )
+    ).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Segment not found")
+    _seg, sess = row
+    await ensure_streamer_access(user, sess.streamer_id, db)
+
+    start = float(body.start_sec)
+    end = float(body.end_sec)
+    if end <= start:
+        raise HTTPException(status_code=400, detail="The clip end must come after its start.")
+    if end - start < float(settings.MIN_CLIP_SECONDS):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Pick at least {int(settings.MIN_CLIP_SECONDS)} seconds so the clip has room to breathe.",
+        )
+    if end - start > float(settings.MAX_CLIP_SECONDS):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Clips are capped at {int(settings.MAX_CLIP_SECONDS)} seconds.",
+        )
+
+    requested_layout = (body.layout or "").strip().lower() or None
+    valid_layouts = {l.value for l in ClipLayout}
+    if requested_layout and requested_layout not in valid_layouts:
+        raise HTTPException(status_code=400, detail="Unknown clip layout.")
+
+    from workers.render_worker import render_worker
+
+    clip = await render_worker.create_manual_clip(
+        segment_id=segment_id,
+        start_sec=start,
+        end_sec=end,
+        headline=body.headline,
+        layout=requested_layout,
+        created_by=user.username,
+    )
+    if clip is None:
+        raise HTTPException(
+            status_code=409,
+            detail="This segment could not be cut. It may have been cleaned up since it was listed.",
+        )
+
+    db.add(AuditEvent(
+        actor=user.username,
+        action="manual_clip",
+        target_type="clip",
+        target_id=str(clip.id),
+        details_json={
+            "segment_id": segment_id,
+            "start_sec": round(start, 2),
+            "end_sec": round(end, 2),
+            "layout": clip.clip_layout,
+        },
+    ))
+    await db.commit()
+
+    from apps.api.routes.clips import enrich_clip_urls
+    return enrich_clip_urls(clip)
 
 
 @router.get("/{segment_id}/stream")

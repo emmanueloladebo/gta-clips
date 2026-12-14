@@ -1,7 +1,8 @@
 import {
   Streamer, Clip, Candidate, DestinationAccount,
   PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile,
-  ActivityEvent, AccessType, SegmentSearchItem, DailyAnalyticsResponse, DeviceSession
+  ActivityEvent, AccessType, SegmentSearchItem, DailyAnalyticsResponse, DeviceSession,
+  ClipperUsageResponse
 } from './types';
 
 const API_BASE = '/api';
@@ -135,6 +136,21 @@ export const api = {
       method: 'DELETE',
       body: JSON.stringify({ clip_ids: clipIds }),
     }),
+  bulkApproveClips: (clipIds: number[]) =>
+    request<{
+      approved_count: number;
+      approved_ids: number[];
+      blocked_ids: number[];
+      not_found_ids: number[];
+    }>('/clips/bulk-approve', {
+      method: 'POST',
+      body: JSON.stringify({ clip_ids: clipIds }),
+    }),
+  createManualClip: (segmentId: number, data: { start_sec: number; end_sec: number; headline?: string; layout?: string }) =>
+    request<Clip>(`/segments/${segmentId}/manual-clip`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   markClipViewed: (id: number) =>
     fetch(`${API_BASE}/clips/${id}/view`, {
       method: 'POST',
@@ -191,12 +207,16 @@ export const api = {
     }),
   retryPublishJob: (id: number) =>
     request<PublishJob>(`/publishing/jobs/${id}/retry`, { method: 'POST' }),
+  refreshPublishJob: (id: number) =>
+    request<PublishJob>(`/publishing/jobs/${id}/refresh-status`, { method: 'POST' }),
   getAutoPostStatus: () => request<{ auto_post_enabled: boolean; mode: string }>('/publishing/auto-post-status'),
 
   // Storage & Health
   getStorageUsage: () => request<StorageUsage>('/storage/usage'),
   triggerCleanup: () => request<any>('/storage/cleanup', { method: 'POST' }),
   getMetrics: () => request<SystemMetrics>('/metrics/summary'),
+  getClipperUsage: (days = 30) =>
+    request<ClipperUsageResponse>(`/metrics/clipper-usage?days=${days}`),
   getCostReport: (days: number = 30) => request<CostReport>(`/metrics/cost?days=${days}`),
   getHealth: () => request<HealthStatus>('/health'),
 

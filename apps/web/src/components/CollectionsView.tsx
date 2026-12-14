@@ -10,9 +10,13 @@ import {
   ChevronRight,
   Sparkles,
   Trash2,
+  Copy,
+  Hash,
+  Type,
 } from 'lucide-react';
 import { Clip, Streamer, clipLayoutLabel, clipLayoutAspect } from '../types';
 import { api } from '../api';
+import { useFeedback } from '../feedback';
 import { scoreTone, ScoreFilterKey, SCORE_FILTERS, matchesScoreFilter } from '../score';
 import { PageHeader, Badge, inputCls, selectCls, cardCls, platformTone } from '../ui';
 import type { Tone } from '../ui';
@@ -39,6 +43,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
   onDeleteClips,
   isAdmin = false,
 }) => {
+  const feedback = useFeedback();
   const [selectedStreamerId, setSelectedStreamerId] = useState<number | null>(
     streamers.length === 1 ? streamers[0].id : null
   );
@@ -147,9 +152,12 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
 
   const handleDeleteSelected = async () => {
     if (selectedClipIds.length === 0) return;
-    const confirmed = window.confirm(
-      `Permanently delete ${selectedClipIds.length} selected clip${selectedClipIds.length === 1 ? '' : 's'} and their media?`
-    );
+    const confirmed = await feedback.confirm({
+      title: `Delete ${selectedClipIds.length} clip${selectedClipIds.length === 1 ? '' : 's'}?`,
+      message: 'Their videos and thumbnails are removed permanently. This cannot be undone.',
+      confirmLabel: 'Delete',
+      danger: true,
+    });
     if (!confirmed) return;
 
     setIsDeleting(true);
@@ -157,14 +165,40 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
       const result = await onDeleteClips(selectedClipIds);
       setSelectedClipIds([]);
       if (result.not_found_ids.length > 0) {
-        alert(`${result.deleted_count} clips deleted. ${result.not_found_ids.length} were already unavailable.`);
+        feedback.success(`${result.deleted_count} clips deleted. ${result.not_found_ids.length} were already unavailable.`);
       } else {
-        alert(`${result.deleted_count} clips deleted.`);
+        feedback.success(`${result.deleted_count} clips deleted.`);
       }
     } catch (err: any) {
-      alert(err.message || 'Failed to delete selected clips');
+      feedback.error(err.message || 'Failed to delete selected clips');
     } finally {
       setIsDeleting(false);
+    }
+  };
+
+  /** Copy one clip's publishing text; the fallback covers non-secure origins. */
+  const copyText = async (label: string, value: string) => {
+    const text = (value || '').trim();
+    if (!text) {
+      feedback.info(`${label} is empty for this clip.`);
+      return;
+    }
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+      }
+      feedback.success(`${label} copied.`);
+    } catch {
+      feedback.error(`Could not copy ${label.toLowerCase()}.`);
     }
   };
 
@@ -363,6 +397,30 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                         <Download className="h-3.5 w-3.5" />
                         Download
                       </a>
+                      <button
+                        type="button"
+                        onClick={() => copyText('Caption', [clip.description, clip.tags].filter(Boolean).join('\n\n'))}
+                        title="Copy caption and hashtags"
+                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-2.5 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyText('Headline', clip.title)}
+                        title="Copy headline"
+                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-2.5 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
+                      >
+                        <Type className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyText('Hashtags', clip.tags || '')}
+                        title="Copy hashtags"
+                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-2.5 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
+                      >
+                        <Hash className="h-3.5 w-3.5" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => onOpenInReview(clip.id)}

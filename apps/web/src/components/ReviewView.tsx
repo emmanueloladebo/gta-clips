@@ -15,9 +15,13 @@ import {
   Download,
   Sparkles,
   Play,
+  Copy,
+  Hash,
+  Type,
 } from 'lucide-react';
 import { Clip, ClipLayout, CLIP_LAYOUT_OPTIONS, clipLayoutLabel, clipLayoutAspect } from '../types';
 import { api } from '../api';
+import { useFeedback } from '../feedback';
 import { scoreTone, ScoreFilterKey, SCORE_FILTERS, matchesScoreFilter } from '../score';
 import { PageHeader, Badge, cardCls, selectCls, textareaCls, labelCls } from '../ui';
 import type { Tone } from '../ui';
@@ -30,6 +34,12 @@ interface ReviewViewProps {
   onReRenderClip?: (id: number, headline: string, caption?: string, tags?: string, layout?: string) => Promise<any>;
   onBulkReRenderClips?: (ids: number[], layout: string) => Promise<{ queued_count: number; message: string }>;
   onDeleteClips: (ids: number[]) => Promise<{ deleted_count: number; deleted_ids: number[]; not_found_ids: number[] }>;
+  onBulkApproveClips?: (ids: number[]) => Promise<{
+    approved_count: number;
+    approved_ids: number[];
+    blocked_ids: number[];
+    not_found_ids: number[];
+  }>;
 }
 
 type FilterKey = 'pending_review' | 'approved' | 'published' | 'rejected' | 'all';
@@ -113,7 +123,9 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   onReRenderClip,
   onBulkReRenderClips,
   onDeleteClips,
+  onBulkApproveClips,
 }) => {
+  const feedback = useFeedback();
   const [selectedClipId, setSelectedClipId] = useState<number | null>(initialClipId || clips[0]?.id || null);
   const [selectedClipIds, setSelectedClipIds] = useState<number[]>([]);
   const [filter, setFilter] = useState<FilterKey>(initialClipId ? 'all' : 'pending_review');
@@ -128,6 +140,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [isReRendering, setIsReRendering] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isBulkApproving, setIsBulkApproving] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(Date.now());
   const [videoLoading, setVideoLoading] = useState(true);
   // Click-to-play facade: no video bytes are fetched until the operator taps
@@ -234,7 +247,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
         if (updated.clip_layout) setEditLayout(updated.clip_layout as ClipLayout);
       }
     } catch (err: any) {
-      alert(err.message || 'Failed to re-render clip');
+      feedback.error(err.message || 'Failed to re-render clip');
     } finally {
       setIsReRendering(false);
     }
@@ -251,7 +264,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       });
       if (advance) goToNextClip();
     } catch (err: any) {
-      alert(err.message || 'Approval failed');
+      feedback.error(err.message || 'Approval failed');
     } finally {
       setIsProcessing(false);
     }
@@ -268,7 +281,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       setRejectNote('');
       if (advance) goToNextClip();
     } catch (err: any) {
-      alert(err.message || 'Rejection failed');
+      feedback.error(err.message || 'Rejection failed');
     } finally {
       setIsProcessing(false);
     }
@@ -291,7 +304,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   const handleBulkReRender = async () => {
     if (!onBulkReRenderClips || selectedClipIds.length === 0) return;
     if (selectedClipIds.length > 10) {
-      alert('Please select up to 10 clips at once so the server stays fast.');
+      feedback.info('Please select up to 10 clips at once so the server stays fast.');
       return;
     }
     setIsBulkRendering(true);
@@ -302,7 +315,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       setSelectedClipIds([]);
       setRefreshNonce(Date.now());
     } catch (err: any) {
-      alert(err.message || 'Failed to queue bulk layout re-render');
+      feedback.error(err.message || 'Failed to queue bulk layout re-render');
     } finally {
       setIsBulkRendering(false);
     }
@@ -311,7 +324,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   const handleBulkDownload = () => {
     if (selectedClipIds.length === 0) return;
     if (selectedClipIds.length > MAX_BULK_DOWNLOAD) {
-      alert(`Please download up to ${MAX_BULK_DOWNLOAD} clips at a time.`);
+      feedback.info(`Please download up to ${MAX_BULK_DOWNLOAD} clips at a time.`);
       return;
     }
     // The server answers with an attachment, so the browser saves the ZIP and
@@ -327,9 +340,12 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
 
   const handleDeleteSelected = async () => {
     if (selectedClipIds.length === 0) return;
-    const confirmed = window.confirm(
-      `Permanently delete ${selectedClipIds.length} selected clip${selectedClipIds.length === 1 ? '' : 's'} and their media?`
-    );
+    const confirmed = await feedback.confirm({
+      title: `Delete ${selectedClipIds.length} clip${selectedClipIds.length === 1 ? '' : 's'}?`,
+      message: 'Their videos and thumbnails are removed permanently. This cannot be undone.',
+      confirmLabel: 'Delete',
+      danger: true,
+    });
     if (!confirmed) return;
 
     setIsDeleting(true);
@@ -337,16 +353,107 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       const result = await onDeleteClips(selectedClipIds);
       setSelectedClipIds([]);
       if (result.not_found_ids.length > 0) {
-        alert(`${result.deleted_count} clips deleted. ${result.not_found_ids.length} were already unavailable.`);
+        feedback.success(`${result.deleted_count} clips deleted. ${result.not_found_ids.length} were already unavailable.`);
       } else {
-        alert(`${result.deleted_count} clips deleted.`);
+        feedback.success(`${result.deleted_count} clips deleted.`);
       }
     } catch (err: any) {
-      alert(err.message || 'Failed to delete selected clips');
+      feedback.error(err.message || 'Failed to delete selected clips');
     } finally {
       setIsDeleting(false);
     }
   };
+
+  const handleBulkApprove = async () => {
+    if (!onBulkApproveClips || selectedClipIds.length === 0) return;
+    const pending = selectedClipIds.length;
+    setIsBulkApproving(true);
+    try {
+      const result = await onBulkApproveClips(selectedClipIds);
+      setSelectedClipIds([]);
+      if (result.approved_count > 0) {
+        feedback.success(`Approved ${result.approved_count} clip${result.approved_count === 1 ? '' : 's'}.`);
+      }
+      if (result.blocked_ids.length > 0) {
+        feedback.error(
+          `${result.blocked_ids.length} clip${result.blocked_ids.length === 1 ? '' : 's'} skipped — creator permission is not granted for that streamer.`
+        );
+      }
+      if (result.approved_count === 0 && result.blocked_ids.length === 0) {
+        feedback.info(`Nothing to approve out of ${pending} selected.`);
+      }
+    } catch (err: any) {
+      feedback.error(err.message || 'Bulk approval failed');
+    } finally {
+      setIsBulkApproving(false);
+    }
+  };
+
+  /** Copy a clip's text to the clipboard, with a fallback for insecure origins. */
+  const copyText = async (label: string, value: string) => {
+    const text = (value || '').trim();
+    if (!text) {
+      feedback.info(`${label} is empty for this clip.`);
+      return;
+    }
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+      }
+      feedback.success(`${label} copied.`);
+    } catch {
+      feedback.error(`Could not copy ${label.toLowerCase()}.`);
+    }
+  };
+
+  // Keyboard shortcuts: A approve, R reject, arrow keys move, D download,
+  // Space play/pause. Skipped while typing in a field or with a dialog open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      if (rejectOpen || isProcessing || isDeleting) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const idx = filteredClips.findIndex((c) => c.id === activeClip?.id);
+        if (idx < 0) return;
+        const nextIdx = e.key === 'ArrowRight' ? Math.min(filteredClips.length - 1, idx + 1) : Math.max(0, idx - 1);
+        if (filteredClips[nextIdx]) handleSelectClip(filteredClips[nextIdx]);
+        return;
+      }
+      if (e.key === 'a' || e.key === 'A') {
+        e.preventDefault();
+        void handleApprove();
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        setRejectOpen(true);
+      } else if (e.key === 'd' || e.key === 'D') {
+        e.preventDefault();
+        if (activeClip) window.open(api.clipDownloadUrl(activeClip.id), '_blank', 'noopener');
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        setPlayerActive((v) => !v);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [
+    filteredClips, activeClip?.id, rejectOpen, isProcessing, isDeleting,
+    playerActive, editTitle, editDescription, editTags,
+  ]);
 
   return (
     <div className="space-y-6">
@@ -450,6 +557,18 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     {isDeleting ? 'Deleting…' : 'Delete'}
+                  </button>
+                )}
+                {onBulkApproveClips && (
+                  <button
+                    type="button"
+                    onClick={handleBulkApprove}
+                    disabled={isBulkApproving || selectedClipIds.length === 0}
+                    title="Approve every selected clip that is still pending"
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-bold text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <CheckCheck className="h-3.5 w-3.5" />
+                    {isBulkApproving ? 'Approving…' : `Approve${selectedClipIds.length > 0 ? ` (${selectedClipIds.length})` : ''}`}
                   </button>
                 )}
               </div>
@@ -592,6 +711,44 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
+                  <div className="hidden items-center gap-1 sm:flex">
+                    <button
+                      type="button"
+                      onClick={() => copyText('Headline', activeClip.title)}
+                      title="Copy the headline text"
+                      className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink px-2 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:text-white"
+                    >
+                      <Type className="h-3 w-3" />
+                      Headline
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyText('Caption', activeClip.description || '')}
+                      title="Copy the caption text"
+                      className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink px-2 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:text-white"
+                    >
+                      <Copy className="h-3 w-3" />
+                      Caption
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyText('Hashtags', activeClip.tags || '')}
+                      title="Copy the hashtags"
+                      className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink px-2 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:text-white"
+                    >
+                      <Hash className="h-3 w-3" />
+                      Hashtags
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyText('Caption and hashtags', [activeClip.description, activeClip.tags].filter(Boolean).join('\n\n'))}
+                      title="Copy caption and hashtags together, ready to paste"
+                      className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink px-2 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:text-white"
+                    >
+                      <Copy className="h-3 w-3" />
+                      All
+                    </button>
+                  </div>
                   <a
                     href={api.clipDownloadUrl(activeClip.id)}
                     download

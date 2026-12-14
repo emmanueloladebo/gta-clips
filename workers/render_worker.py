@@ -1810,4 +1810,145 @@ class FFmpegRenderWorker:
                     pass
 
 
+    # ------------------------------------------------------------------
+    # Manual clipping from the Segments screen.
+    # ------------------------------------------------------------------
+
+    async def create_manual_clip(
+        self,
+        segment_id: int,
+        start_sec: float,
+        end_sec: float,
+        headline: str = "",
+        layout: Optional[str] = None,
+        created_by: Optional[str] = None,
+    ) -> Optional[Clip]:
+        """
+        Cut a clip from a hand-picked window of one scratch segment.
+
+        This is the clipper's own rescue path for a moment the scorer missed or
+        rated too low. The clip it produces is an ordinary Clip row with no
+        candidate behind it, so it lands in the shared per-streamer collection
+        for everyone with access and behaves exactly like an AI clip afterwards
+        (review, approve, download, delete, re-render).
+
+        The window is clamped to the footage that actually exists, so a careless
+        trim can never ask FFmpeg for frames that were never captured.
+        """
+        async with AsyncSessionLocal() as db:
+            row = (
+                await db.execute(
+                    select(Segment, StreamSession, Streamer)
+                    .join(StreamSession, Segment.session_id == StreamSession.id)
+                    .join(Streamer, StreamSession.streamer_id == Streamer.id)
+                    .where(Segment.id == segment_id)
+                )
+            ).first()
+            if not row:
+                return None
+            segment, session, streamer = row
+
+            if not segment.file_path or not Path(segment.file_path).exists():
+                return None
+
+            real_duration = self._probe_duration(segment.file_path) or float(segment.duration_seconds or 0.0)
+            if real_duration <= 0.0:
+                return None
+
+            start = max(0.0, float(start_sec))
+            end = min(float(end_sec), real_duration)
+            if end - start < 1.0:
+                return None
+
+            layout_key = (layout or (streamer.clip_layout if streamer else "") or ClipLayout.SQUARE.value).lower()
+            duration_sec = round(end - start, 2)
+
+            ts = int(datetime.now(timezone.utc).timestamp())
+            tag = f"manual_{segment_id}_{ts}_{os.getpid()}"
+            clip_path = str(self.output_dir / f"clip_{tag}.mp4")
+            thumb_path = str(self.output_dir / f"thumb_{tag}.jpg")
+
+            parts, _complete = self._resolve_render_parts(segment, start, duration_sec)
+            if not parts:
+                parts = [(segment.file_path, start, duration_sec)]
+            parts = self._guard_silent_tail(parts)
+
+            battle, battle_start = (None, None) if self._is_plain_layout(layout_key) else await self._battle_for_render(
+                db, session.streamer_id, segment, parts
+            )
+
+            clean_name = ((streamer.display_name if streamer else "") or "Streamer").strip() or "Streamer"
+            headline_text = (headline or "").strip()
+            if headline_text:
+                headline_text = re.sub(r"\bSTREAMER\b", clean_name, headline_text, flags=re.IGNORECASE)
+
+            rendered = await asyncio.to_thread(
+                self._render_parts_to_file,
+                parts=parts,
+                output_file=clip_path,
+                headline_text=headline_text,
+                layout=layout_key,
+                tag=tag,
+                battle=battle,
+                clip_start_epoch=battle_start,
+            )
+            if not rendered or not Path(clip_path).exists() or Path(clip_path).stat().st_size < 50000:
+                return None
+
+            probed = self._probe_duration(clip_path)
+            if probed > 0.0:
+                duration_sec = round(probed, 2)
+
+            self.generate_thumbnail(
+                video_file=clip_path,
+                output_thumb=thumb_path,
+                at_second=min(2.0, duration_sec / 2),
+            )
+
+            now = datetime.now(timezone.utc)
+            resolution, aspect_ratio = self._output_spec(layout_key)
+            clip = Clip(
+                candidate_id=None,
+                streamer_id=session.streamer_id,
+                title=headline_text or f"Manual clip · {clean_name}",
+                context_summary=None,
+                description=None,
+                tags=None,
+                portrait_video_path=clip_path,
+                thumbnail_path=thumb_path,
+                duration_seconds=duration_sec,
+                file_size_bytes=Path(clip_path).stat().st_size,
+                resolution=resolution,
+                aspect_ratio=aspect_ratio,
+                clip_layout=layout_key,
+                battle_id=(battle.battle_id if battle is not None else None),
+                clip_start_epoch=battle_start,
+                score=None,
+                excitement_score=None,
+                clarity_score=None,
+                approval_status=ApprovalStatus.PENDING_REVIEW.value,
+                auto_post_eligible=False,
+                created_at=now,
+                expires_at=now + timedelta(hours=settings.MEDIA_TTL_HOURS),
+            )
+            db.add(clip)
+
+            db.add(UsageRecord(
+                metric_type=MetricType.RENDER_SECONDS.value,
+                count_or_value=duration_sec * 1.5,
+                streamer_id=session.streamer_id,
+                metadata_json={"clip_title": clip.title, "layout": layout_key, "manual": True, "created_by": created_by},
+            ))
+
+            await db.commit()
+            await db.refresh(clip)
+
+            from workers.storage_worker import storage_worker
+            try:
+                asyncio.create_task(storage_worker.upload_clip_to_r2(clip.id))
+            except Exception:
+                pass
+            return clip
+
+
 render_worker = FFmpegRenderWorker()
