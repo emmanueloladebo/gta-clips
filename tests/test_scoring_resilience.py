@@ -187,6 +187,60 @@ async def test_empty_credit_balance_is_not_retried(monkeypatch):
     assert _NoCreditsClient.calls == 1
 
 
+class _ProseClient:
+    """Answers 200 with talk instead of JSON; a retry would waste a call."""
+
+    calls = 0
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def post(self, *args, **kwargs):
+        type(self).calls += 1
+
+        class _Resp:
+            status_code = 200
+            text = ""
+
+            def json(self):
+                return {
+                    "choices": [
+                        {
+                            "message": {"content": "The best moment is around 30 seconds."},
+                            "finish_reason": "stop",
+                        }
+                    ]
+                }
+
+            def raise_for_status(self):
+                return None
+
+        return _Resp()
+
+
+@pytest.mark.asyncio
+async def test_unusable_json_is_not_retried(monkeypatch):
+    _ProseClient.calls = 0
+    monkeypatch.setattr("workers.candidate_worker.httpx.AsyncClient", _ProseClient)
+
+    worker = GroqCandidateWorker()
+    with pytest.raises(candidate_worker.ProviderRejected):
+        await worker._call_llm(
+            base_url="https://openrouter.ai/api/v1",
+            api_key="test-key",
+            model_id="nvidia/nemotron-3-ultra-550b-a55b:free",
+            prompt="score this",
+        )
+
+    assert _ProseClient.calls == 1
+
+
 def test_has_source_video_follows_the_file_on_disk(tmp_path):
     from packages.shared.models import Segment
 

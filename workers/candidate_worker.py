@@ -571,11 +571,19 @@ Respond with valid JSON only."""
                         msg = choice.get("message") or {}
                         content = msg.get("content") or msg.get("reasoning") or ""
                         if not isinstance(content, str) or not content.strip():
-                            raise ValueError(
+                            raise ProviderRejected(
                                 f"{provider_name} returned empty content (finish_reason={choice.get('finish_reason')})"
                             )
-                        parsed = parse_scoring_json(content)
-                        payload = GroqScoringPayload.model_validate(parsed)
+                        try:
+                            parsed = parse_scoring_json(content)
+                            payload = GroqScoringPayload.model_validate(parsed)
+                        except Exception as exc:
+                            # A model that answers with prose or a broken shape
+                            # tends to do it again. Move on to the next model
+                            # instead of spending three more calls here.
+                            raise ProviderRejected(
+                                f"{provider_name} returned unusable JSON: {exc}"
+                            ) from exc
                         logger.info(f"{provider_name} ({model_id}) extracted {len(payload.highlights)} highlights.")
                         # Stash the provider-reported token usage so cost accounting
                         # uses real numbers instead of an estimate.
