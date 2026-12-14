@@ -71,7 +71,7 @@ async def get_ai_model_settings(
     groq_enabled_str = await get_or_set_config(db, "groq_enabled", "true")
     openrouter_enabled_str = await get_or_set_config(db, "openrouter_enabled", "true")
     primary_provider = await get_or_set_config(db, "primary_provider", "9router")
-    router_model_id = await get_or_set_config(db, "router_model_id", settings.ROUTER_MODEL_ID or "groq/openai/gpt-oss-120b")
+    router_model_id = await get_or_set_config(db, "router_model_id", settings.ROUTER_MODEL_ID or "deepseek/deepseek-flash")
     groq_model_id = await get_or_set_config(db, "groq_model_id", settings.GROQ_MODEL_ID or "openai/gpt-oss-120b")
     openrouter_model_id = await get_or_set_config(
         db,

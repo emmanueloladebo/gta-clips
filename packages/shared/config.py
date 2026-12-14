@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     # Primary AI Highlight Scorer (9router AI Gateway)
     ROUTER_API_KEY: str = ""
     ROUTER_BASE_URL: str = "https://api.9router.oladapo.dev/v1"
-    ROUTER_MODEL_ID: str = "groq/openai/gpt-oss-120b"
+    ROUTER_MODEL_ID: str = "deepseek/deepseek-flash"
 
     # Fallback AI Highlight Scorer (Groq / GPT-OSS)
     GROQ_API_KEY: str = ""
