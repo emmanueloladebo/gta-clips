@@ -16,7 +16,11 @@ from packages.shared.enums import SegmentStatus, CandidateStatus, ApprovalStatus
 from packages.shared import headline_learning, notifications
 from workers.capture_worker import capture_worker
 from workers.transcription_worker import transcription_worker
-from workers.candidate_worker import candidate_worker
+from workers.candidate_worker import (
+    candidate_worker,
+    provider_outage_seconds_left,
+    scoring_cooldown_seconds_left,
+)
 from workers.render_worker import render_worker
 from workers.storage_worker import storage_worker
 from workers.cleanup_worker import cleanup_worker
@@ -81,7 +85,7 @@ async def transcription_loop():
 async def candidate_loop():
     while not _shutdown_event.is_set():
         try:
-            pause = candidate_worker.provider_outage_seconds_left()
+            pause = provider_outage_seconds_left()
             if pause:
                 logger.warning(f"Scoring providers unavailable; pausing the queue for {pause}s.")
                 await asyncio.sleep(min(pause, 120))
@@ -100,12 +104,12 @@ async def candidate_loop():
             # the rest of the backlog.
             ready = [
                 s for s in segments
-                if candidate_worker.scoring_cooldown_seconds_left(s.id) == 0
+                if scoring_cooldown_seconds_left(s.id) == 0
             ][:5]
 
             for seg in ready:
                 await candidate_worker.process_segment_candidates(seg.id)
-                if candidate_worker.provider_outage_seconds_left():
+                if provider_outage_seconds_left():
                     break
         except Exception as e:
             logger.error(f"Error in candidate scoring loop: {e}")
