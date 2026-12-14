@@ -26,6 +26,33 @@ from packages.shared.speakers import build_speaker_directive, dominant_speaker_i
 
 logger = logging.getLogger(__name__)
 
+
+class ProviderRejected(RuntimeError):
+    """The provider refused us in a way that retrying cannot fix.
+
+    A missing key, an empty credit balance, or an unknown model id all look the
+    same on the wire: one fast 4xx. Retrying those three times just makes the
+    backlog slower without ever succeeding.
+    """
+
+
+# Free OpenRouter models that still answered with valid JSON after the paid
+# balance ran out. Tried after whatever model the operator configured, so the
+# pipeline keeps scoring at zero cost instead of stalling on 402.
+OPENROUTER_FREE_FALLBACKS = (
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "google/gemma-4-31b-it:free",
+)
+
+
+def openrouter_model_chain(configured: str) -> List[str]:
+    """The configured model first, then the free models, without repeats."""
+    chain: List[str] = []
+    for model in (configured, *OPENROUTER_FREE_FALLBACKS):
+        if model and model not in chain:
+            chain.append(model)
+    return chain[:3]
+
 # A segment whose scoring call failed is retried later, not dropped. Hold it
 # out of the queue for a while so one broken moment cannot starve the backlog.
 SCORING_COOLDOWN_SECONDS = 30 * 60
@@ -559,11 +586,18 @@ Respond with valid JSON only."""
                             raise RuntimeError(f"{provider_name} returned status {resp.status_code} after {self.max_retries} attempts")
                         await asyncio.sleep(delay)
                         delay *= 2
+                    elif resp.status_code in [401, 402, 403, 404, 422]:
+                        # Bad key, empty balance, unknown model: retrying is pointless.
+                        raise ProviderRejected(
+                            f"{provider_name} returned status {resp.status_code}: {resp.text[:200]}"
+                        )
                     else:
                         logger.error(f"{provider_name} returned error status {resp.status_code}: {resp.text}")
                         resp.raise_for_status()
             except Exception as e:
                 logger.warning(f"{provider_name} attempt {attempt+1}/{self.max_retries} failed: {e}")
+                if isinstance(e, ProviderRejected):
+                    raise
                 if attempt == self.max_retries - 1:
                     logger.error(f"All {provider_name} attempts failed: {e}")
                     raise
@@ -700,35 +734,24 @@ Respond with valid JSON only."""
             if not self.openrouter_api_key or not openrouter_enabled:
                 return GroqScoringPayload()
             attempted += 1
-            try:
-                res = await self._call_llm(
-                    base_url=self.openrouter_base_url,
-                    api_key=self.openrouter_api_key,
-                    model_id=openrouter_model,
-                    prompt=prompt,
-                    provider_name="OpenRouter"
-                )
-                succeeded += 1
-                return res
-            except Exception as e:
-                logger.error(f"OpenRouter ({openrouter_model}) failed: {e}")
-                # One more model on the same key. This is the pair that kept
-                # returning valid JSON when the free reasoner truncated.
-                if openrouter_model != "google/gemini-3.1-flash-lite":
-                    try:
-                        logger.info("Trying secondary OpenRouter model (google/gemini-3.1-flash-lite)...")
-                        res = await self._call_llm(
-                            base_url=self.openrouter_base_url,
-                            api_key=self.openrouter_api_key,
-                            model_id="google/gemini-3.1-flash-lite",
-                            prompt=prompt,
-                            provider_name="OpenRouter/Gemini-3.1-Flash-Lite"
-                        )
-                        succeeded += 1
-                        return res
-                    except Exception as e2:
-                        logger.error(f"OpenRouter (google/gemini-3.1-flash-lite) failed: {e2}")
-                return GroqScoringPayload()
+            for model in openrouter_model_chain(openrouter_model):
+                try:
+                    res = await self._call_llm(
+                        base_url=self.openrouter_base_url,
+                        api_key=self.openrouter_api_key,
+                        model_id=model,
+                        prompt=prompt,
+                        provider_name=f"OpenRouter/{model.split('/')[-1]}"
+                    )
+                    succeeded += 1
+                    return res
+                except ProviderRejected as e:
+                    # Keep walking the chain: a paid model can be rejected for
+                    # an empty balance while a free model on the same key works.
+                    logger.error(f"OpenRouter ({model}) refused: {e}")
+                except Exception as e:
+                    logger.error(f"OpenRouter ({model}) failed: {e}")
+            return GroqScoringPayload()
 
         def _accept(payload: GroqScoringPayload) -> bool:
             if payload and payload.highlights:

@@ -125,6 +125,68 @@ async def test_healthy_empty_result_still_marks_the_segment_scored(
     assert candidate_worker.scoring_cooldown_seconds_left(segment.id) == 0
 
 
+def test_openrouter_chain_tries_the_configured_model_first():
+    chain = candidate_worker.openrouter_model_chain("deepseek/deepseek-v4.1-flash")
+
+    assert chain[0] == "deepseek/deepseek-v4.1-flash"
+    assert "nvidia/nemotron-3-ultra-550b-a55b:free" in chain
+    assert len(chain) == len(set(chain))
+    assert len(chain) <= 3
+
+
+def test_openrouter_chain_does_not_repeat_a_free_model():
+    chain = candidate_worker.openrouter_model_chain("nvidia/nemotron-3-ultra-550b-a55b:free")
+
+    assert chain.count("nvidia/nemotron-3-ultra-550b-a55b:free") == 1
+
+
+class _NoCreditsResponse:
+    status_code = 402
+    text = '{"error":{"message":"Insufficient credits"}}'
+
+    def json(self):
+        return {}
+
+    def raise_for_status(self):
+        raise AssertionError("a 402 should not be raised through httpx")
+
+
+class _NoCreditsClient:
+    """Stands in for httpx.AsyncClient and counts how often we are called."""
+
+    calls = 0
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def post(self, *args, **kwargs):
+        type(self).calls += 1
+        return _NoCreditsResponse()
+
+
+@pytest.mark.asyncio
+async def test_empty_credit_balance_is_not_retried(monkeypatch):
+    _NoCreditsClient.calls = 0
+    monkeypatch.setattr("workers.candidate_worker.httpx.AsyncClient", _NoCreditsClient)
+
+    worker = GroqCandidateWorker()
+    with pytest.raises(candidate_worker.ProviderRejected):
+        await worker._call_llm(
+            base_url="https://openrouter.ai/api/v1",
+            api_key="test-key",
+            model_id="deepseek/deepseek-v4.1-flash",
+            prompt="score this",
+        )
+
+    assert _NoCreditsClient.calls == 1
+
+
 def test_backfill_uses_the_worker_instance_not_the_module():
     from workers import backfill
 
