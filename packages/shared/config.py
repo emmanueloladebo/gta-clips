@@ -63,7 +63,7 @@ class Settings(BaseSettings):
 
     # Free / Third AI Highlight Scorer (OpenRouter)
     OPENROUTER_API_KEY: str = ""
-    OPENROUTER_MODEL_ID: str = "nvidia/nemotron-3-ultra-550b-a55b:free"
+    OPENROUTER_MODEL_ID: str = "deepseek/deepseek-v4.1-flash"
     OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
 
     # Fallback LLM Provider

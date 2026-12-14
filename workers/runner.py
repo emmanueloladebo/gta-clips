@@ -81,20 +81,35 @@ async def transcription_loop():
 async def candidate_loop():
     while not _shutdown_event.is_set():
         try:
+            pause = candidate_worker.provider_outage_seconds_left()
+            if pause:
+                logger.warning(f"Scoring providers unavailable; pausing the queue for {pause}s.")
+                await asyncio.sleep(min(pause, 120))
+                continue
+
             async with AsyncSessionLocal() as db:
                 stmt = (
                     select(Segment)
                     .where(Segment.status == SegmentStatus.TRANSCRIBED.value)
                     .order_by(Segment.id.asc())
-                    .limit(10)
+                    .limit(40)
                 )
                 segments = (await db.execute(stmt)).scalars().all()
 
-            for seg in segments:
+            # Skip segments that just failed so one bad moment does not block
+            # the rest of the backlog.
+            ready = [
+                s for s in segments
+                if candidate_worker.scoring_cooldown_seconds_left(s.id) == 0
+            ][:5]
+
+            for seg in ready:
                 await candidate_worker.process_segment_candidates(seg.id)
+                if candidate_worker.provider_outage_seconds_left():
+                    break
         except Exception as e:
             logger.error(f"Error in candidate scoring loop: {e}")
-        await asyncio.sleep(10)
+        await asyncio.sleep(5)
 
 
 async def render_loop():
@@ -110,7 +125,7 @@ async def render_loop():
                         ),
                         Candidate.status == CandidateStatus.SHORTLISTED.value,
                     )
-                ).limit(2)
+                ).limit(3)
                 candidates = (await db.execute(stmt)).scalars().all()
 
             for cand in candidates:

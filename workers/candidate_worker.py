@@ -8,6 +8,7 @@ import json
 import hashlib
 import logging
 import re
+import time
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, List, Optional, Tuple
@@ -24,6 +25,107 @@ from packages.shared import headline_learning
 from packages.shared.speakers import build_speaker_directive, dominant_speaker_id, resolve_speaker_labels, speaker_talk_stats
 
 logger = logging.getLogger(__name__)
+
+# A segment whose scoring call failed is retried later, not dropped. Hold it
+# out of the queue for a while so one broken moment cannot starve the backlog.
+SCORING_COOLDOWN_SECONDS = 30 * 60
+_scoring_cooldown_until: Dict[int, float] = {}
+
+# When every provider fails, pause the queue instead of hammering all of them
+# once per segment. This is what kept the backlog stuck at ~9 minutes a segment.
+PROVIDER_OUTAGE_PAUSE_SECONDS = 120
+_provider_outage_until = 0.0
+
+
+def scoring_cooldown_seconds_left(segment_id: int) -> int:
+    """Seconds before this segment may be scored again (0 = ready now)."""
+    until = _scoring_cooldown_until.get(segment_id)
+    if not until:
+        return 0
+    left = until - time.monotonic()
+    if left <= 0:
+        _scoring_cooldown_until.pop(segment_id, None)
+        return 0
+    return int(left)
+
+
+def mark_scoring_failure(segment_id: int) -> None:
+    _scoring_cooldown_until[segment_id] = time.monotonic() + SCORING_COOLDOWN_SECONDS
+
+
+def provider_outage_seconds_left() -> int:
+    """Seconds left on the shared provider pause (0 = providers look healthy)."""
+    left = _provider_outage_until - time.monotonic()
+    return max(0, int(left))
+
+
+def _mark_provider_outage() -> None:
+    global _provider_outage_until
+    _provider_outage_until = time.monotonic() + PROVIDER_OUTAGE_PAUSE_SECONDS
+
+
+def parse_scoring_json(text: str) -> Dict[str, Any]:
+    """Parse a model reply into a dict, repairing JSON cut off mid-stream.
+
+    Free routers often stop at the token limit and leave the last string
+    unclosed. Rather than throw the whole answer away, keep every complete
+    highlight object and re-close the array.
+    """
+    cleaned = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL).strip()
+    if cleaned.startswith("```"):
+        lines = cleaned.split("\n")
+        if lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].startswith("```"):
+            lines = lines[:-1]
+        cleaned = "\n".join(lines).strip()
+    if not cleaned.startswith("{"):
+        first, last = cleaned.find("{"), cleaned.rfind("}")
+        if first != -1 and last > first:
+            cleaned = cleaned[first:last + 1]
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        pass
+
+    # Walk the highlights array and keep complete objects at brace depth 0.
+    key = cleaned.find('"highlights"')
+    start = cleaned.find("[", key) if key != -1 else -1
+    if start == -1:
+        raise ValueError("reply has no highlights array")
+
+    objects: List[str] = []
+    depth = 0
+    in_string = False
+    escaped = False
+    obj_start = -1
+    for i in range(start + 1, len(cleaned)):
+        ch = cleaned[i]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            if depth == 0:
+                obj_start = i
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0 and obj_start != -1:
+                objects.append(cleaned[obj_start:i + 1])
+                obj_start = -1
+
+    if not objects:
+        raise ValueError("reply was truncated before any complete highlight")
+    logger.warning(f"Repaired truncated scoring JSON: kept {len(objects)} complete highlight(s).")
+    return json.loads('{"highlights": [' + ",".join(objects) + "]}")
+
 
 
 def _utterance_spans(utterances: List[Dict[str, Any]]) -> List[Tuple[float, float, str]]:
@@ -415,8 +517,6 @@ Respond with valid JSON only."""
             "response_format": {"type": "json_object"},
             "max_tokens": 6000 if "openrouter.ai" in base_url else 2048,
         }
-        if "openrouter.ai" in base_url:
-            body["reasoning"] = {"effort": "low"}
         # Models like luna and o1 only support default temperature
         if "luna" not in model_id.lower() and "o1" not in model_id.lower():
             body["temperature"] = 0.2
@@ -424,7 +524,7 @@ Respond with valid JSON only."""
         delay = 1.0
         for attempt in range(self.max_retries):
             try:
-                async with httpx.AsyncClient(timeout=45.0) as client:
+                async with httpx.AsyncClient(timeout=60.0) as client:
                     resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=body)
                     if resp.status_code == 200:
                         data = resp.json()
@@ -435,22 +535,8 @@ Respond with valid JSON only."""
                             raise ValueError(
                                 f"{provider_name} returned empty content (finish_reason={choice.get('finish_reason')})"
                             )
-                        # Clean potential <think> blocks and markdown fences
-                        clean_content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
-                        if clean_content.startswith("```"):
-                            lines = clean_content.split("\n")
-                            if lines[0].startswith("```"):
-                                lines = lines[1:]
-                            if lines and lines[-1].startswith("```"):
-                                lines = lines[:-1]
-                            clean_content = "\n".join(lines).strip()
-                        # Extract outermost JSON object if extra prose surrounds it
-                        if not clean_content.startswith("{"):
-                            first_brace = clean_content.find("{")
-                            last_brace = clean_content.rfind("}")
-                            if first_brace != -1 and last_brace > first_brace:
-                                clean_content = clean_content[first_brace:last_brace + 1]
-                        payload = GroqScoringPayload.model_validate_json(clean_content)
+                        parsed = parse_scoring_json(content)
+                        payload = GroqScoringPayload.model_validate(parsed)
                         logger.info(f"{provider_name} ({model_id}) extracted {len(payload.highlights)} highlights.")
                         # Stash the provider-reported token usage so cost accounting
                         # uses real numbers instead of an estimate.
@@ -591,20 +677,22 @@ Respond with valid JSON only."""
                 return res
             except Exception as e:
                 logger.error(f"Groq ({groq_model}) failed: {e}")
-                if groq_model != "llama-3.3-70b-versatile":
+                # gpt-oss-20b sits in a separate, cheaper rate-limit bucket than
+                # gpt-oss-120b, so it is a real fallback on a 429 day.
+                if groq_model != "openai/gpt-oss-20b":
                     try:
-                        logger.info("Trying secondary Groq model (llama-3.3-70b-versatile)...")
+                        logger.info("Trying secondary Groq model (openai/gpt-oss-20b)...")
                         res = await self._call_llm(
                             base_url=self.groq_base_url,
                             api_key=self.groq_api_key,
-                            model_id="llama-3.3-70b-versatile",
+                            model_id="openai/gpt-oss-20b",
                             prompt=prompt,
-                            provider_name="Groq/Llama-3.3-70B"
+                            provider_name="Groq/GPT-OSS-20B"
                         )
                         succeeded += 1
                         return res
                     except Exception as e2:
-                        logger.error(f"Groq (llama-3.3-70b-versatile) failed: {e2}")
+                        logger.error(f"Groq (openai/gpt-oss-20b) failed: {e2}")
                 return GroqScoringPayload()
 
         async def call_openrouter() -> GroqScoringPayload:
@@ -624,6 +712,22 @@ Respond with valid JSON only."""
                 return res
             except Exception as e:
                 logger.error(f"OpenRouter ({openrouter_model}) failed: {e}")
+                # One more model on the same key. This is the pair that kept
+                # returning valid JSON when the free reasoner truncated.
+                if openrouter_model != "google/gemini-3.1-flash-lite":
+                    try:
+                        logger.info("Trying secondary OpenRouter model (google/gemini-3.1-flash-lite)...")
+                        res = await self._call_llm(
+                            base_url=self.openrouter_base_url,
+                            api_key=self.openrouter_api_key,
+                            model_id="google/gemini-3.1-flash-lite",
+                            prompt=prompt,
+                            provider_name="OpenRouter/Gemini-3.1-Flash-Lite"
+                        )
+                        succeeded += 1
+                        return res
+                    except Exception as e2:
+                        logger.error(f"OpenRouter (google/gemini-3.1-flash-lite) failed: {e2}")
                 return GroqScoringPayload()
 
         def _accept(payload: GroqScoringPayload) -> bool:
@@ -657,6 +761,7 @@ Respond with valid JSON only."""
 
         if attempted > 0 and succeeded == 0:
             self.last_score_failed = True
+            _mark_provider_outage()
 
         # Do not fabricate highlights for production footage when no scorer is available.
         if not self.router_api_key and not self.groq_api_key and not self.openrouter_api_key:
@@ -872,6 +977,17 @@ Respond with valid JSON only."""
             )
             deduped = self.deduplicate_candidates(raw_highlights)
 
+            # A provider outage is not "no highlights". Keep the segment queued
+            # so the next pass can score it, instead of burying it as SCORED.
+            if not deduped and getattr(self, "last_score_failed", False):
+                logger.warning(
+                    f"Segment {segment.id}: all enabled AI providers failed (e.g. 429/timeout); "
+                    f"leaving it TRANSCRIBED to retry and keeping the raw video on disk."
+                )
+                mark_scoring_failure(segment.id)
+                await db.rollback()
+                return []
+
             # Persist the resolved speaker map so attribution stays reusable.
             if speaker_stats:
                 transcript.speaker_labels_json = resolve_speaker_labels(
@@ -900,10 +1016,6 @@ Respond with valid JSON only."""
                 logger.info(
                     f"Segment {segment.id} kept one borderline TikTok moment "
                     f"(score {viral_highlights[0].score:.1f} >= floor {settings.FALLBACK_MIN_SCORE})."
-                )
-            elif not viral_highlights and getattr(self, "last_score_failed", False):
-                logger.warning(
-                    f"Segment {segment.id}: all enabled AI providers failed (e.g. 429/timeout); keeping raw video on scratch disk."
                 )
             elif not viral_highlights:
                 logger.info(
