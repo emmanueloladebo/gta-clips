@@ -564,6 +564,7 @@ CONTENT FOCUS (this creator's usual subject matter):
 - Put the name of whoever actually spoke the highlight line in the "spoken_by" field.
 - NAME GROUNDING (MANDATORY): a name may appear in the headline, caption, context_summary or spoken_by ONLY if that exact name is spoken in the transcript below (said by someone, addressed to someone, or introduced). Never take a name from battle/room metadata, recent headlines, style examples, or your own knowledge — even if that person often appears on this streamer's lives. If nobody is named, describe them naturally instead ("her babe", "the guest", "his friend").
 - If a name is mentioned as present but never spoken in this transcript, ignore it completely.
+- A name that is only mentioned inside a story ("my friend Ngozi said...", "I told Clara...") is NOT a speaker in this clip. Never attribute a line to a merely-mentioned name unless the transcript shows that person is present and being spoken to.
 """
         pronoun_rule = ""
         if gender_note and gender_note.strip():
