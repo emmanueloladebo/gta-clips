@@ -413,8 +413,10 @@ Respond with valid JSON only."""
                 {"role": "user", "content": prompt}
             ],
             "response_format": {"type": "json_object"},
-            "max_tokens": 2048
+            "max_tokens": 6000 if "openrouter.ai" in base_url else 2048,
         }
+        if "openrouter.ai" in base_url:
+            body["reasoning"] = {"effort": "low"}
         # Models like luna and o1 only support default temperature
         if "luna" not in model_id.lower() and "o1" not in model_id.lower():
             body["temperature"] = 0.2
@@ -426,7 +428,13 @@ Respond with valid JSON only."""
                     resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=body)
                     if resp.status_code == 200:
                         data = resp.json()
-                        content = data["choices"][0]["message"]["content"]
+                        choice = (data.get("choices") or [{}])[0]
+                        msg = choice.get("message") or {}
+                        content = msg.get("content") or msg.get("reasoning") or ""
+                        if not isinstance(content, str) or not content.strip():
+                            raise ValueError(
+                                f"{provider_name} returned empty content (finish_reason={choice.get('finish_reason')})"
+                            )
                         # Clean potential <think> blocks and markdown fences
                         clean_content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
                         if clean_content.startswith("```"):
@@ -583,6 +591,20 @@ Respond with valid JSON only."""
                 return res
             except Exception as e:
                 logger.error(f"Groq ({groq_model}) failed: {e}")
+                if groq_model != "llama-3.3-70b-versatile":
+                    try:
+                        logger.info("Trying secondary Groq model (llama-3.3-70b-versatile)...")
+                        res = await self._call_llm(
+                            base_url=self.groq_base_url,
+                            api_key=self.groq_api_key,
+                            model_id="llama-3.3-70b-versatile",
+                            prompt=prompt,
+                            provider_name="Groq/Llama-3.3-70B"
+                        )
+                        succeeded += 1
+                        return res
+                    except Exception as e2:
+                        logger.error(f"Groq (llama-3.3-70b-versatile) failed: {e2}")
                 return GroqScoringPayload()
 
         async def call_openrouter() -> GroqScoringPayload:
