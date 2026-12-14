@@ -85,6 +85,7 @@ async def test_unconfigured_scorer_does_not_return_mock_highlights(monkeypatch):
     worker = GroqCandidateWorker()
     worker.router_api_key = ""
     worker.groq_api_key = ""
+    worker.openrouter_api_key = ""
     monkeypatch.setattr(
         "workers.candidate_worker.AsyncSessionLocal",
         lambda: _UnavailableDatabase(),
