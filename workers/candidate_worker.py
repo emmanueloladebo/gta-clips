@@ -557,7 +557,7 @@ Respond with valid JSON only."""
             # Free routers are reasoning models. Left to think, they spend the
             # whole budget in the hidden reasoning channel and hand back a
             # half-written JSON object. Off, the same model answers in ~26s.
-            "max_tokens": 2500 if "openrouter.ai" in base_url else 2048,
+            "max_tokens": 6000 if "deepseek" in model_id.lower() else (2500 if "openrouter.ai" in base_url else 2048),
         }
         if "openrouter.ai" in base_url:
             body["reasoning"] = {"enabled": False}
