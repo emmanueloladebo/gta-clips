@@ -189,8 +189,10 @@ class Settings(BaseSettings):
     # count each recipient, so cadence matters more than streamer count.
     DIGEST_INTERVAL_MINUTES: int = 180
     # Combined "now live" notice cadence per recipient. Live notices are queued
-    # for a few minutes and sent together, never one email per streamer.
-    LIVE_DIGEST_COOLDOWN_MINUTES: int = 90
+    # for a few minutes and sent together, never one email per streamer. Kept at
+    # the digest interval so the first live event is immediate and later ones in
+    # the same window fold into the next digest instead of adding emails.
+    LIVE_DIGEST_COOLDOWN_MINUTES: int = 180
     # A live stream with no new segment for the greater of 2x its segment length
     # or this many minutes is presumed to have a broken capture.
     CAPTURE_STALL_MINUTES: int = 20

@@ -43,6 +43,17 @@ logger = logging.getLogger(__name__)
 RESEND_ENDPOINT = "https://api.resend.com/emails"
 _COOLDOWN_PREFIX = "alert_last_sent:"
 
+# Addresses that can never be delivered still count against the provider quota,
+# so they are skipped before any send is attempted.
+_UNDELIVERABLE_SUFFIXES = (".internal", ".local", ".localhost", ".invalid")
+
+
+def _deliverable(email: Optional[str]) -> bool:
+    clean = (email or "").strip().lower()
+    if "@" not in clean or " " in clean:
+        return False
+    return not clean.endswith(_UNDELIVERABLE_SUFFIXES)
+
 # Segment states that mean "recorded but not yet fully processed". A segment
 # parked in one of these past the threshold means the pipeline is stuck.
 _IN_FLIGHT_STATUSES = (
@@ -470,13 +481,13 @@ async def _recipients_for_streamer(db: AsyncSession, streamer_id: int) -> List[T
 
     for u in admins:
         email = (u.email or "").strip()
-        if email and "@" in email and email.lower() not in seen_emails:
+        if _deliverable(email) and email.lower() not in seen_emails:
             seen_emails.add(email.lower())
             recipients.append((f"u{u.id}", email))
 
     for u in clippers:
         email = (u.email or "").strip()
-        if not email or "@" not in email or email.lower() in seen_emails:
+        if not _deliverable(email) or email.lower() in seen_emails:
             continue
         # Skip clippers whose latest grant is revoked or expired.
         grant = (await db.execute(
@@ -496,7 +507,7 @@ async def _recipients_for_streamer(db: AsyncSession, streamer_id: int) -> List[T
         recipients.append((f"u{u.id}", email))
 
     fallback = (settings.ALERT_EMAIL_TO or "").strip()
-    if fallback and "@" in fallback and fallback.lower() not in seen_emails:
+    if fallback and _deliverable(fallback) and fallback.lower() not in seen_emails:
         recipients.append(("op", fallback))
 
     return recipients
@@ -541,7 +552,7 @@ async def _recipient_directory(db: AsyncSession) -> List[dict]:
 
     def add(key: str, email: str, is_admin: bool, streamer_ids: set) -> None:
         clean = (email or "").strip()
-        if not clean or "@" not in clean or clean.lower() in seen_emails:
+        if not _deliverable(clean) or clean.lower() in seen_emails:
             return
         seen_emails.add(clean.lower())
         entries[key] = {
