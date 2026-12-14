@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   FolderOpen,
   Download,
@@ -9,6 +9,7 @@ import {
   Film,
   ChevronRight,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { Clip, Streamer, clipLayoutLabel, clipLayoutAspect } from '../types';
 import { api } from '../api';
@@ -20,6 +21,8 @@ interface CollectionsViewProps {
   streamers: Streamer[];
   clips: Clip[];
   onOpenInReview: (clipId: number) => void;
+  onDeleteClips: (ids: number[]) => Promise<{ deleted_count: number; deleted_ids: number[]; not_found_ids: number[] }>;
+  isAdmin?: boolean;
 }
 
 const STATUS_TONE: Record<string, Tone> = {
@@ -33,6 +36,8 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
   streamers,
   clips,
   onOpenInReview,
+  onDeleteClips,
+  isAdmin = false,
 }) => {
   const [selectedStreamerId, setSelectedStreamerId] = useState<number | null>(
     streamers.length === 1 ? streamers[0].id : null
@@ -41,6 +46,17 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [scoreFilter, setScoreFilter] = useState<ScoreFilterKey>('all');
   const [playingClipId, setPlayingClipId] = useState<number | null>(null);
+  const [selectedClipIds, setSelectedClipIds] = useState<number[]>([]);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  // Keep the selection honest when clips are deleted (or expire) elsewhere.
+  useEffect(() => {
+    const existing = new Set(clips.map((c) => c.id));
+    setSelectedClipIds((current) => {
+      const next = current.filter((id) => existing.has(id));
+      return next.length === current.length ? current : next;
+    });
+  }, [clips]);
 
   const collections = useMemo(() => {
     const map = new Map<number, { streamer: Streamer | null; clips: Clip[] }>();
@@ -111,6 +127,47 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
     });
   }, [activeCollection, searchQuery, statusFilter, scoreFilter]);
 
+  const visibleClipIds = useMemo(() => filteredClips.map((clip) => clip.id), [filteredClips]);
+  const allVisibleSelected =
+    visibleClipIds.length > 0 && visibleClipIds.every((id) => selectedClipIds.includes(id));
+
+  const toggleSelectAll = () => {
+    setSelectedClipIds((current) => (
+      allVisibleSelected
+        ? current.filter((id) => !visibleClipIds.includes(id))
+        : [...new Set([...current, ...visibleClipIds])]
+    ));
+  };
+
+  const toggleClipSelection = (id: number) => {
+    setSelectedClipIds((current) => (
+      current.includes(id) ? current.filter((selectedId) => selectedId !== id) : [...current, id]
+    ));
+  };
+
+  const handleDeleteSelected = async () => {
+    if (selectedClipIds.length === 0) return;
+    const confirmed = window.confirm(
+      `Permanently delete ${selectedClipIds.length} selected clip${selectedClipIds.length === 1 ? '' : 's'} and their media?`
+    );
+    if (!confirmed) return;
+
+    setIsDeleting(true);
+    try {
+      const result = await onDeleteClips(selectedClipIds);
+      setSelectedClipIds([]);
+      if (result.not_found_ids.length > 0) {
+        alert(`${result.deleted_count} clips deleted. ${result.not_found_ids.length} were already unavailable.`);
+      } else {
+        alert(`${result.deleted_count} clips deleted.`);
+      }
+    } catch (err: any) {
+      alert(err.message || 'Failed to delete selected clips');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   if (activeCollection) {
     return (
       <div className="space-y-6">
@@ -127,6 +184,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                 onClick={() => {
                   setSelectedStreamerId(null);
                   setPlayingClipId(null);
+                  setSelectedClipIds([]);
                   setSearchQuery('');
                   setStatusFilter('all');
                   setScoreFilter('all');
@@ -178,16 +236,46 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
           }
         />
 
+        {isAdmin && (
+          <div className={`${cardCls} flex flex-wrap items-center justify-between gap-3 px-4 py-3`}>
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-300">
+              <input
+                type="checkbox"
+                checked={allVisibleSelected}
+                onChange={toggleSelectAll}
+                disabled={isDeleting || filteredClips.length === 0}
+                className="h-3.5 w-3.5 cursor-pointer accent-[#FF4A2D]"
+                aria-label="Select all clips in this collection"
+              />
+              {selectedClipIds.length > 0
+                ? `${selectedClipIds.length} selected`
+                : `Select all (${filteredClips.length})`}
+            </label>
+            <button
+              type="button"
+              onClick={handleDeleteSelected}
+              disabled={isDeleting || selectedClipIds.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-[11px] font-bold text-rose-400 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {isDeleting ? 'Deleting…' : `Delete${selectedClipIds.length > 0 ? ` (${selectedClipIds.length})` : ''}`}
+            </button>
+          </div>
+        )}
+
         {filteredClips.length === 0 ? (
           <div className={`${cardCls} px-6 py-16 text-center text-sm text-dim`}>
-            No clips match your filter for {activeCollection.displayName}.
+            {activeCollection.clips.length === 0
+              ? `No clips in ${activeCollection.displayName}'s collection right now.`
+              : `No clips match your filter for ${activeCollection.displayName}.`}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
             {filteredClips.map((clip) => {
               const isPlaying = playingClipId === clip.id;
+              const isSelected = selectedClipIds.includes(clip.id);
               return (
-                <div key={clip.id} className={`${cardCls} flex flex-col justify-between overflow-hidden transition-colors hover:border-lineS`}>
+                <div key={clip.id} className={`${cardCls} flex flex-col justify-between overflow-hidden transition-colors hover:border-lineS ${isSelected ? 'ring-1 ring-tally/60' : ''}`}>
                   <div className={`media-contrast relative ${clipLayoutAspect(clip.clip_layout) === '16:9' ? 'aspect-video' : 'aspect-[9/16]'} max-h-[360px] w-full overflow-hidden bg-black`}>
                     {isPlaying ? (
                       <video
@@ -218,7 +306,18 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                         </button>
                       </>
                     )}
-                    <div className="absolute left-2.5 top-2.5">
+                    <div className="absolute left-2.5 top-2.5 flex items-center gap-2">
+                      {isAdmin && (
+                        <label className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-md bg-black/70 ring-1 ring-white/20">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleClipSelection(clip.id)}
+                            className="h-3.5 w-3.5 cursor-pointer accent-[#FF4A2D]"
+                            aria-label={`Select ${clip.title}`}
+                          />
+                        </label>
+                      )}
                       <Badge tone={STATUS_TONE[clip.approval_status] || 'warn'}>
                         {clip.approval_status.replace('_', ' ')}
                       </Badge>
@@ -316,6 +415,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
               type="button"
               onClick={() => {
                 setSelectedStreamerId(col.streamerId);
+                setSelectedClipIds([]);
                 setSearchQuery('');
                 setStatusFilter('all');
                 setScoreFilter('all');

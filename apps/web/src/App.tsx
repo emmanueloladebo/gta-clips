@@ -408,6 +408,8 @@ export const App: React.FC = () => {
               <CollectionsView
                 streamers={streamers}
                 clips={clips}
+                onDeleteClips={handleDeleteClips}
+                isAdmin={isAdmin}
                 onOpenInReview={(clipId) => {
                   setReviewClipId(clipId);
                   setCurrentTab('review');
