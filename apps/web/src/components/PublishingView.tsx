@@ -250,10 +250,10 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
               return (
                 <div
                   key={job.id}
-                  className={`${cardCls} p-4 flex items-center justify-between gap-4 text-xs`}
+                  className={`${cardCls} flex flex-col gap-3 p-4 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-4`}
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Badge tone={isPublished ? 'ok' : isFailed ? 'danger' : 'warn'}>
                         {job.status}
                       </Badge>
@@ -261,21 +261,21 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
                       <span className="text-dim">&bull; {job.platform.replace('_', ' ')}</span>
                     </div>
                     {job.external_post_id && (
-                      <p className="text-[11px] text-faint">
+                      <p className="break-all text-[11px] text-faint">
                         Zernio ID: <span className="font-mono text-white">{job.external_post_id}</span>
                       </p>
                     )}
                     {job.error_message && (
-                      <p className="text-[11px] text-rose-300">{job.error_message}</p>
+                      <p className="break-words text-[11px] text-rose-300">{job.error_message}</p>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {onRefreshJob && job.external_post_id && !isFailed && (
                       <button
                         onClick={() => handleRefreshStatus(job.id)}
                         disabled={refreshingId === job.id}
-                        className={btnGhost}
+                        className={`${btnGhost} flex-1 sm:flex-none`}
                         title="Ask the platform for this post's real status"
                       >
                         <RefreshCw className={`w-3 h-3 ${refreshingId === job.id ? 'animate-spin' : ''}`} />
@@ -286,7 +286,7 @@ export const PublishingView: React.FC<PublishingViewProps> = ({
                       <button
                         onClick={() => handleRetry(job.id)}
                         disabled={retryingId === job.id}
-                        className={btnDanger}
+                        className={`${btnDanger} flex-1 sm:flex-none`}
                       >
                         <RefreshCw className={`w-3 h-3 ${retryingId === job.id ? 'animate-spin' : ''}`} />
                         Retry

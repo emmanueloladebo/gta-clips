@@ -523,7 +523,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
           {/* ── Queue ─────────────────────────────────────────── */}
           <div className={`${cardCls} overflow-hidden lg:sticky lg:top-6`}>
-            <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-3">
               <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-300">
                 <input
                   type="checkbox"
@@ -535,7 +535,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                 />
                 {selectedClipIds.length > 0 ? `${selectedClipIds.length} selected` : `All ${filteredClips.length}`}
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {selectedClipIds.length > 0 && (
                   <button
                     type="button"
@@ -710,13 +710,13 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                     {activeClip.title}
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <div className="hidden items-center gap-1 sm:flex">
+                <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                  <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
                     <button
                       type="button"
                       onClick={() => copyText('Headline', activeClip.title)}
                       title="Copy the headline text"
-                      className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink px-2 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:text-white"
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-line bg-ink px-2 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:text-white sm:flex-none"
                     >
                       <Type className="h-3 w-3" />
                       Headline
@@ -725,7 +725,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                       type="button"
                       onClick={() => copyText('Caption', activeClip.description || '')}
                       title="Copy the caption text"
-                      className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink px-2 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:text-white"
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-line bg-ink px-2 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:text-white sm:flex-none"
                     >
                       <Copy className="h-3 w-3" />
                       Caption
@@ -734,7 +734,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                       type="button"
                       onClick={() => copyText('Hashtags', activeClip.tags || '')}
                       title="Copy the hashtags"
-                      className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink px-2 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:text-white"
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-line bg-ink px-2 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:text-white sm:flex-none"
                     >
                       <Hash className="h-3 w-3" />
                       Hashtags
@@ -743,7 +743,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                       type="button"
                       onClick={() => copyText('Caption and hashtags', [activeClip.description, activeClip.tags].filter(Boolean).join('\n\n'))}
                       title="Copy caption and hashtags together, ready to paste"
-                      className="inline-flex items-center gap-1 rounded-lg border border-line bg-ink px-2 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:text-white"
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-line bg-ink px-2 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:text-white sm:flex-none"
                     >
                       <Copy className="h-3 w-3" />
                       All
@@ -752,7 +752,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                   <a
                     href={api.clipDownloadUrl(activeClip.id)}
                     download
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-ink px-3 py-1.5 text-[11px] font-bold text-white transition-colors hover:border-tally/50 hover:text-tally"
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-line bg-ink px-3 py-1.5 text-[11px] font-bold text-white transition-colors hover:border-tally/50 hover:text-tally sm:flex-none"
                   >
                     <Download className="h-3.5 w-3.5" />
                     Download
@@ -1063,25 +1063,27 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                     Reject
                   </button>
 
-                  <div className="flex-1" />
+                  <div className="hidden flex-1 sm:block" />
 
-                  <button
-                    onClick={() => handleApprove(true)}
-                    disabled={isProcessing}
-                    className="flex items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-ink px-4 py-2.5 text-xs font-bold text-emerald-300 transition-colors hover:bg-emerald-500/10 disabled:opacity-50"
-                  >
-                    <CheckCheck className="h-4 w-4" />
-                    Approve &amp; Next
-                  </button>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <button
+                      onClick={() => handleApprove(true)}
+                      disabled={isProcessing}
+                      className="flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-ink px-4 py-2.5 text-xs font-bold text-emerald-300 transition-colors hover:bg-emerald-500/10 disabled:opacity-50 sm:flex-none"
+                    >
+                      <CheckCheck className="h-4 w-4" />
+                      Approve &amp; Next
+                    </button>
 
-                  <button
-                    onClick={() => handleApprove(false)}
-                    disabled={isProcessing}
-                    className="button-contrast flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-5 py-2.5 text-xs font-bold transition-colors hover:bg-emerald-800 disabled:opacity-50"
-                  >
-                    <Check className="h-4 w-4" />
-                    Approve &amp; Queue
-                  </button>
+                    <button
+                      onClick={() => handleApprove(false)}
+                      disabled={isProcessing}
+                      className="button-contrast flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-emerald-700 px-5 py-2.5 text-xs font-bold transition-colors hover:bg-emerald-800 disabled:opacity-50 sm:flex-none"
+                    >
+                      <Check className="h-4 w-4" />
+                      Approve &amp; Queue
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>

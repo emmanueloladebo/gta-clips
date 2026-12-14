@@ -271,7 +271,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
         />
 
         {isAdmin && (
-          <div className={`${cardCls} flex flex-wrap items-center justify-between gap-3 px-4 py-3`}>
+          <div className={`${cardCls} flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3`}>
             <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-300">
               <input
                 type="checkbox"
@@ -388,11 +388,11 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                       <p className="text-[11px] text-faint">{new Date(clip.created_at).toLocaleString()}</p>
                     </div>
 
-                    <div className="flex items-center gap-2 border-t border-line pt-3">
+                    <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
                       <a
                         href={api.clipDownloadUrl(clip.id)}
                         download
-                        className="button-contrast inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-tally px-3 py-2 text-xs font-bold transition-colors hover:bg-tally-dim"
+                        className="button-contrast inline-flex min-w-[7rem] flex-1 items-center justify-center gap-1.5 rounded-xl bg-tally px-3 py-2 text-xs font-bold transition-colors hover:bg-tally-dim"
                       >
                         <Download className="h-3.5 w-3.5" />
                         Download
@@ -401,30 +401,33 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                         type="button"
                         onClick={() => copyText('Caption', [clip.description, clip.tags].filter(Boolean).join('\n\n'))}
                         title="Copy caption and hashtags"
-                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-2.5 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
+                        className="inline-flex min-w-[2.75rem] flex-1 items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-2 py-2 text-[11px] font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white sm:flex-none sm:px-2.5 sm:text-xs"
                       >
                         <Copy className="h-3.5 w-3.5" />
+                        <span className="sm:hidden">Caption</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => copyText('Headline', clip.title)}
                         title="Copy headline"
-                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-2.5 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
+                        className="inline-flex min-w-[2.75rem] flex-1 items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-2 py-2 text-[11px] font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white sm:flex-none sm:px-2.5 sm:text-xs"
                       >
                         <Type className="h-3.5 w-3.5" />
+                        <span className="sm:hidden">Title</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => copyText('Hashtags', clip.tags || '')}
                         title="Copy hashtags"
-                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-2.5 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
+                        className="inline-flex min-w-[2.75rem] flex-1 items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-2 py-2 text-[11px] font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white sm:flex-none sm:px-2.5 sm:text-xs"
                       >
                         <Hash className="h-3.5 w-3.5" />
+                        <span className="sm:hidden">Tags</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => onOpenInReview(clip.id)}
-                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-3 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
+                        className="inline-flex min-w-[4rem] items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-3 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
                       >
                         Review
                       </button>

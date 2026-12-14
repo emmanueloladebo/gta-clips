@@ -888,7 +888,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
+              <div className="space-y-2 sm:hidden">
+                {usage.rows.map((row) => (
+                  <div key={row.user_id} className={`${insetCls} space-y-2 p-3`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-semibold text-white">
+                        {row.username}
+                        {row.is_admin && <span className="ml-1.5 text-[10px] text-tally">admin</span>}
+                      </span>
+                      <span className="shrink-0 text-[10px] text-faint">
+                        {row.last_seen_at ? new Date(row.last_seen_at).toLocaleDateString() : '—'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5 text-center">
+                      {([
+                        ['Downloads', row.clips_downloaded],
+                        ['Views', row.clips_viewed],
+                        ['Approved', row.clips_approved],
+                        ['Active days', row.active_days],
+                      ] as [string, number][]).map(([label, value]) => (
+                        <div key={label}>
+                          <div className="text-[9px] uppercase tracking-wide text-faint">{label}</div>
+                          <div className="text-sm font-bold tabular-nums text-white">{value}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden overflow-x-auto sm:block">
                 <table className="w-full min-w-[560px] text-left text-xs">
                   <thead className="text-[10px] uppercase tracking-wide text-faint">
                     <tr className="border-b border-line">

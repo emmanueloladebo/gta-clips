@@ -224,12 +224,12 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers, onClipCre
                     isActive ? 'border-accent/60 bg-panel2/60' : ''
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
                       <button
                         type="button"
                         onClick={() => toggleSelect(seg.id)}
-                        className="mt-0.5 text-dim transition-colors hover:text-white"
+                        className="mt-0.5 shrink-0 text-dim transition-colors hover:text-white"
                         title="Select segment to join & download"
                       >
                         {isSelected ? (
@@ -269,11 +269,11 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers, onClipCre
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:shrink-0">
                       <button
                         type="button"
                         onClick={() => setClippingSegment(seg)}
-                        className={`${btnPrimary} !px-3 !py-1.5 !text-xs`}
+                        className={`${btnPrimary} flex-1 !px-3 !py-1.5 !text-xs sm:flex-none`}
                         title="Trim and cut a clip from this segment"
                       >
                         <Scissors className="h-3.5 w-3.5" />
@@ -282,7 +282,7 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers, onClipCre
                       <button
                         type="button"
                         onClick={() => handleWatch(seg)}
-                        className={`${btnGhost} !px-3 !py-1.5 !text-xs`}
+                        className={`${btnGhost} flex-1 !px-3 !py-1.5 !text-xs sm:flex-none`}
                       >
                         <Play className="h-3.5 w-3.5" />
                         Watch

@@ -207,7 +207,7 @@ export const ClipEditorOverlay: React.FC<ClipEditorOverlayProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[65] flex items-center justify-center overflow-y-auto bg-black/75 p-3 backdrop-blur-sm sm:p-6"
+      className="fixed inset-0 z-[65] flex items-start justify-center overflow-y-auto bg-black/75 p-3 backdrop-blur-sm sm:items-center sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="clip-editor-title"
@@ -264,7 +264,7 @@ export const ClipEditorOverlay: React.FC<ClipEditorOverlayProps> = ({
               onPointerUp={endDrag}
               onPointerCancel={endDrag}
               onClick={handleTrackClick}
-              className="relative h-14 w-full cursor-crosshair select-none rounded-xl border border-line bg-ink"
+              className="relative h-16 w-full cursor-crosshair touch-none select-none rounded-xl border border-line bg-ink sm:h-14"
             >
               {/* selected window */}
               <div
@@ -287,10 +287,10 @@ export const ClipEditorOverlay: React.FC<ClipEditorOverlayProps> = ({
                   if (e.key === 'ArrowLeft') setStartSec((v) => Math.max(0, v - 1));
                   if (e.key === 'ArrowRight') setStartSec((v) => Math.min(endSec - 1, v + 1));
                 }}
-                className="absolute inset-y-0 -ml-2 flex w-4 cursor-ew-resize items-center justify-center"
+                className="absolute inset-y-0 -ml-5 flex w-10 cursor-ew-resize touch-none items-center justify-center"
                 style={{ left: pct(startSec) }}
               >
-                <span className="h-10 w-2 rounded-full bg-tally shadow" />
+                <span className="h-11 w-2.5 rounded-full bg-tally shadow sm:h-10 sm:w-2" />
               </div>
               <div
                 role="slider"
@@ -304,10 +304,10 @@ export const ClipEditorOverlay: React.FC<ClipEditorOverlayProps> = ({
                   if (e.key === 'ArrowLeft') setEndSec((v) => Math.max(startSec + 1, v - 1));
                   if (e.key === 'ArrowRight') setEndSec((v) => Math.min(duration, v + 1));
                 }}
-                className="absolute inset-y-0 -ml-2 flex w-4 cursor-ew-resize items-center justify-center"
+                className="absolute inset-y-0 -ml-5 flex w-10 cursor-ew-resize touch-none items-center justify-center"
                 style={{ left: pct(endSec) }}
               >
-                <span className="h-10 w-2 rounded-full bg-tally shadow" />
+                <span className="h-11 w-2.5 rounded-full bg-tally shadow sm:h-10 sm:w-2" />
               </div>
             </div>
 
