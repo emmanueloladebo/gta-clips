@@ -14,10 +14,13 @@ from packages.shared.models import (
     User,
     UserStreamerAccess,
 )
+from packages.shared import notifications
 from packages.shared.notifications import (
     _check_clip_digests,
+    _flush_live_digest,
     _recipients_for_streamer,
     notify_streamer_live,
+    render_digest_email,
     render_studio_email,
 )
 
@@ -78,36 +81,86 @@ async def test_recipients_filter_by_role_access_and_expiry(db_session: AsyncSess
 
 
 @pytest.mark.asyncio
-async def test_notify_streamer_live_and_clip_digest_respect_cooldown(db_session: AsyncSession):
-    s = Streamer(
-        platform="tiktok",
-        channel_id="mmeso07",
-        channel_url="https://tiktok.com/@mmeso07",
-        display_name="Mmeso",
-        is_monitored=True,
+async def test_live_and_clip_digests_are_one_email_per_recipient(db_session: AsyncSession, monkeypatch):
+    """Two streamers must never mean two separate emails for the same person."""
+    s1 = Streamer(
+        platform="tiktok", channel_id="mmeso07",
+        channel_url="https://tiktok.com/@mmeso07", display_name="Mmeso",
+        is_monitored=True, live_status="live",
     )
-    admin = User(username="admin2", email="admin2@example.com", hashed_password="x", is_admin=True, is_active=True)
-    db_session.add_all([s, admin])
+    s2 = Streamer(
+        platform="tiktok", channel_id="zeez01",
+        channel_url="https://tiktok.com/@zeez01", display_name="Zeez",
+        is_monitored=True, live_status="live",
+    )
+    db_session.add_all([s1, s2])
     await db_session.flush()
 
-    exp = datetime.now(timezone.utc) + timedelta(days=7)
-    db_session.add_all([
-        Clip(streamer_id=s.id, title="Mmeso story part 1 😂", expires_at=exp),
-        Clip(streamer_id=s.id, title="Mmeso story part 2 😭", expires_at=exp),
-    ])
-    await db_session.commit()
+    recipient = {
+        "key": "u_test",
+        "email": "clip@example.com",
+        "is_admin": False,
+        "streamer_ids": {s1.id, s2.id},
+    }
+    monkeypatch.setattr(
+        notifications, "_recipient_directory",
+        AsyncMock(return_value=[recipient]),
+    )
 
     with patch("packages.shared.notifications.settings.RESEND_API_KEY", "re_test_key"), \
          patch("packages.shared.notifications.settings.ALERT_EMAIL_TO", ""), \
          patch("packages.shared.notifications.send_email", new_callable=AsyncMock, return_value=True) as mock_send:
-        sent_live = await notify_streamer_live(db_session, s)
-        assert sent_live >= 1
-        # Second call within cooldown should not resend.
-        assert await notify_streamer_live(db_session, s) == 0
+
+        # Both lives are queued, not emailed one by one.
+        assert await notify_streamer_live(db_session, s1) == 0
+        assert await notify_streamer_live(db_session, s2) == 0
+        await db_session.commit()
+
+        live_fired = await _flush_live_digest(db_session)
+        assert len(live_fired) == 1
+        assert mock_send.await_count == 1
+        live_subject, live_html = mock_send.call_args.args[:2]
+        assert "2 streamers are live now" in live_subject
+        assert "Mmeso" in live_html and "Zeez" in live_html
+
+        # No pending rows left, so a second flush sends nothing.
+        assert await _flush_live_digest(db_session) == []
+        assert mock_send.await_count == 1
+
+        # Clips from both streamers arrive as ONE combined digest.
+        exp = datetime.now(timezone.utc) + timedelta(days=7)
+        db_session.add_all([
+            Clip(streamer_id=s1.id, title="Mmeso story one", expires_at=exp),
+            Clip(streamer_id=s1.id, title="Mmeso story two", expires_at=exp),
+            Clip(streamer_id=s2.id, title="Zeez reacts", expires_at=exp),
+        ])
+        await db_session.commit()
 
         fired = await _check_clip_digests(db_session)
-        assert len(fired) == sent_live
-        assert "2 new clips" in fired[0]
-        # Second digest call within 60m cooldown should not resend.
+        assert len(fired) == 1
+        assert mock_send.await_count == 2
+        subject, html = mock_send.call_args.args[:2]
+        assert "3 new clips from 2 streamers" in subject
+        assert "Mmeso" in html and "Zeez" in html
+        assert "Mmeso story one" in html and "Zeez reacts" in html
+
+        # Cooldown: the same recipient is not emailed again immediately.
         assert await _check_clip_digests(db_session) == []
-        assert mock_send.await_count == sent_live * 2
+        assert mock_send.await_count == 2
+
+
+def test_digest_email_collapses_groups_and_escapes_names():
+    html = render_digest_email(
+        "2 new clips ready",
+        "Everything new since your last digest.",
+        [
+            {"name": "Mmeso", "platform": "tiktok", "live": True, "count": 2,
+             "headlines": ["One & only", "Second"]},
+            {"name": "Zeez", "platform": "tiktok", "live": False, "count": 1,
+             "headlines": ["Third"]},
+        ],
+    )
+    assert "Mmeso" in html and "Zeez" in html
+    assert "LIVE NOW" in html
+    assert "One &amp; only" in html
+    assert html.count("<div style=\"margin:0 0 10px;padding:13px 15px") == 2

@@ -372,6 +372,7 @@ async def evaluate_alerts(db: AsyncSession) -> List[str]:
         _check_capture_stalls,
         _check_pipeline_stall,
         _check_disk_pressure,
+        _flush_live_digest,
         _check_clip_digests,
     ):
         try:
@@ -519,83 +520,326 @@ async def _send_with_cooldown(
     return False
 
 
+# --------------------------------------------------------------------------- #
+# Combined recipients and digest rendering
+# --------------------------------------------------------------------------- #
+async def _recipient_directory(db: AsyncSession) -> List[dict]:
+    """
+    Every email address that should receive digests, with the streamers it may see.
+
+    One entry per address (admins, active clippers with access, and the operator
+    fallback). This is what lets one email cover many streamers instead of one
+    email per streamer per clipper.
+    """
+    now = datetime.now(timezone.utc)
+    monitored_ids = set(
+        (await db.execute(select(Streamer.id).where(Streamer.is_monitored == True))).scalars().all()  # noqa: E712
+    )
+
+    entries: dict = {}
+    seen_emails: set = set()
+
+    def add(key: str, email: str, is_admin: bool, streamer_ids: set) -> None:
+        clean = (email or "").strip()
+        if not clean or "@" not in clean or clean.lower() in seen_emails:
+            return
+        seen_emails.add(clean.lower())
+        entries[key] = {
+            "key": key,
+            "email": clean,
+            "is_admin": is_admin,
+            "streamer_ids": set(streamer_ids),
+        }
+
+    admins = (await db.execute(
+        select(User).where(User.is_active == True, User.is_admin == True)  # noqa: E712
+    )).scalars().all()
+    for user in admins:
+        add(f"u{user.id}", user.email, True, monitored_ids)
+
+    access_rows = (await db.execute(
+        select(User, UserStreamerAccess.streamer_id)
+        .join(UserStreamerAccess, UserStreamerAccess.user_id == User.id)
+        .where(User.is_active == True, User.is_admin == False)  # noqa: E712
+    )).all()
+    clipper_access: dict = {}
+    clippers: dict = {}
+    for user, streamer_id in access_rows:
+        clippers[user.id] = user
+        clipper_access.setdefault(user.id, set()).add(streamer_id)
+
+    if clippers:
+        grants = (await db.execute(
+            select(AccessGrant).order_by(AccessGrant.id.desc())
+        )).scalars().all()
+        latest_grant: dict = {}
+        for grant in grants:
+            latest_grant.setdefault(grant.user_id, grant)
+
+        for user_id, user in clippers.items():
+            grant = latest_grant.get(user_id)
+            if grant is not None:
+                if grant.revoked_at is not None:
+                    continue
+                if grant.expires_at is not None and _as_utc(grant.expires_at) <= now:
+                    continue
+            add(f"u{user.id}", user.email, False, clipper_access.get(user_id, set()))
+
+    fallback = (settings.ALERT_EMAIL_TO or "").strip()
+    if fallback and "@" in fallback and fallback.lower() not in seen_emails:
+        entries["op"] = {
+            "key": "op",
+            "email": fallback,
+            "is_admin": True,
+            "streamer_ids": set(monitored_ids),
+        }
+
+    return list(entries.values())
+
+
+def render_digest_email(
+    title: str,
+    intro: str,
+    groups: List[dict],
+    accent: str = "#ff4d2e",
+    badge: str = "DIGEST",
+) -> str:
+    """
+    One email covering several streamers.
+
+    Each group is {"name", "platform", "live", "count", "headlines"}. Everything
+    is escaped; the layout collapses cleanly on a phone.
+    """
+    blocks = []
+    for group in groups[:12]:
+        name = escape(str(group.get("name") or "Streamer"))
+        platform = escape(str(group.get("platform") or "").capitalize())
+        live_pill = (
+            '<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;'
+            'background:#ff4d2e22;border:1px solid #ff4d2e55;color:#ff4d2e;font-size:10px;'
+            'font-weight:700;text-transform:uppercase;letter-spacing:0.06em;">LIVE NOW</span>'
+            if group.get("live") else ""
+        )
+        count = int(group.get("count") or 0)
+        count_line = f"{count} new clip{'s' if count != 1 else ''}" if count else "Live now"
+        headlines = [h for h in (group.get("headlines") or []) if h][:3]
+        hl_html = ""
+        if headlines:
+            items = "".join(
+                f'<li style="margin:5px 0;color:#cbd5e1;font-size:13px;line-height:1.45;">{escape(h)}</li>'
+                for h in headlines
+            )
+            hl_html = f'<ul style="margin:8px 0 0;padding-left:18px;">{items}</ul>'
+        blocks.append(
+            '<div style="margin:0 0 10px;padding:13px 15px;background:#0f1420;border:1px solid #263044;border-radius:12px;">'
+            f'<div style="font-size:14px;font-weight:700;color:#f8fafc;">{name}'
+            f'<span style="margin-left:8px;font-size:11px;font-weight:600;color:#94a3b8;">{platform}</span>{live_pill}</div>'
+            f'<div style="margin-top:3px;font-size:12px;color:#94a3b8;">{count_line}</div>'
+            f'{hl_html}'
+            '</div>'
+        )
+
+    if len(groups) > 12:
+        blocks.append(
+            f'<div style="font-size:12px;color:#94a3b8;">+{len(groups) - 12} more streamer(s) with new clips.</div>'
+        )
+
+    return f"""<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+</head>
+<body style="margin:0;padding:28px 12px;background:#0b0f19;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+  <div style="max-width:560px;margin:0 auto;background:#151a26;border:1px solid #263044;border-radius:16px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,0.35);">
+    <div style="height:4px;background:{accent};"></div>
+    <div style="padding:18px 24px;border-bottom:1px solid #263044;background:#111622;">
+      <span style="font-size:14px;font-weight:700;letter-spacing:0.02em;color:#f8fafc;">{escape(settings.APP_NAME)}</span>
+      <span style="float:right;display:inline-block;padding:3px 10px;border-radius:999px;background:{accent}22;border:1px solid {accent}55;color:{accent};font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;">{escape(badge)}</span>
+    </div>
+    <div style="padding:24px;">
+      <h1 style="margin:0 0 8px;font-size:20px;line-height:1.3;color:#ffffff;">{escape(title)}</h1>
+      <p style="margin:0 0 18px;font-size:14px;line-height:1.55;color:#cbd5e1;">{escape(intro)}</p>
+      {''.join(blocks)}
+      <div style="margin-top:18px;padding-top:14px;border-top:1px solid #263044;font-size:12px;color:#64748b;">
+        Sent to your {escape(settings.APP_NAME)} account email.
+      </div>
+    </div>
+  </div>
+</body>
+</html>"""
+
+
+# --------------------------------------------------------------------------- #
+# Live notices (deferred into one combined email)
+# --------------------------------------------------------------------------- #
+_LIVE_PENDING_PREFIX = "live_pending:"
+
+
+async def _set_config(db: AsyncSession, key: str, value: str) -> None:
+    row = (await db.execute(select(SystemConfig).where(SystemConfig.key == key))).scalar_one_or_none()
+    if row:
+        row.value = value
+    else:
+        db.add(SystemConfig(key=key, value=value))
+
+
 async def notify_streamer_live(db: AsyncSession, streamer: Streamer) -> int:
     """
-    Notify admins and assigned clippers when a streamer goes live and capture begins.
-    Returns the number of emails sent.
+    Record that a streamer went live. The email itself is sent on the next
+    flush, combined with every other streamer that went live in the same window,
+    instead of one email per streamer.
+
+    Returns 0 because nothing is sent synchronously now.
     """
     if not settings.RESEND_API_KEY:
         return 0
-    name = (streamer.display_name or streamer.channel_id or "Streamer").strip()
-    platform = (streamer.platform or "live").capitalize()
-    subject = f"{name} is live on {platform} — capturing moments now"
-    html = render_studio_email(
-        badge="LIVE NOW",
-        title=f"{name} is live",
-        intro=f"{name} just went live on {platform} and live moments have started capturing.",
-        details=[
-            ("Streamer", name),
-            ("Platform", platform),
-            ("Status", "Capturing live moments"),
-        ],
-        accent="#ff4d2e",
+    await _set_config(
+        db,
+        f"{_LIVE_PENDING_PREFIX}{streamer.id}",
+        datetime.now(timezone.utc).isoformat(),
     )
-    sent = 0
-    for rec_key, email in await _recipients_for_streamer(db, streamer.id):
-        key = f"live_alert:{streamer.id}:{rec_key}"
-        if await _send_with_cooldown(db, key, 45, subject, html, email):
-            sent += 1
-    return sent
+    return 0
+
+
+async def _flush_live_digest(db: AsyncSession) -> List[str]:
+    """Send one combined 'now live' email per recipient, then clear the queue."""
+    if not settings.RESEND_API_KEY:
+        return []
+    rows = (await db.execute(
+        select(SystemConfig).where(SystemConfig.key.like(f"{_LIVE_PENDING_PREFIX}%"))
+    )).scalars().all()
+    if not rows:
+        return []
+
+    streamer_ids = []
+    for row in rows:
+        try:
+            streamer_ids.append(int(row.key.split(":", 1)[1]))
+        except (ValueError, IndexError):
+            continue
+    if not streamer_ids:
+        return []
+
+    live = (await db.execute(
+        select(Streamer).where(
+            Streamer.id.in_(streamer_ids),
+            Streamer.live_status == StreamerStatus.LIVE.value,
+        )
+    )).scalars().all()
+
+    fired: List[str] = []
+    if live:
+        for recipient in await _recipient_directory(db):
+            visible = [s for s in live if s.id in recipient["streamer_ids"]]
+            if not visible:
+                continue
+            names = [(s.display_name or s.channel_id or "Streamer").strip() for s in visible]
+            subject = (
+                f"{names[0]} is live now" if len(names) == 1
+                else f"{len(names)} streamers are live now"
+            )
+            groups = [
+                {
+                    "name": name,
+                    "platform": s.platform,
+                    "live": True,
+                    "count": 0,
+                    "headlines": [],
+                }
+                for name, s in zip(names, visible)
+            ]
+            html = render_digest_email(
+                subject,
+                "Live capture has started. Open the workspace to see moments as they become clips.",
+                groups,
+                badge="LIVE NOW",
+            )
+            if await _send_with_cooldown(
+                db, f"live_digest:{recipient['key']}",
+                settings.LIVE_DIGEST_COOLDOWN_MINUTES, subject, html, recipient["email"],
+            ):
+                fired.append(f"{subject} -> {recipient['email']}")
+
+    for row in rows:
+        await db.delete(row)
+    await db.commit()
+    return fired
 
 
 async def _check_clip_digests(db: AsyncSession) -> List[str]:
     """
-    Notify admins and assigned clippers when a streamer has 2+ new clips
-    in the last 60 minutes (60-minute cooldown per streamer + recipient).
+    One email per recipient covering every streamer with new clips.
+
+    Previously this sent one email per streamer per recipient every hour, which
+    is what exhausted the email quota. Now each address gets a single combined
+    digest, at most once per hour, and only containing clips created since its
+    previous digest.
     """
     if not settings.RESEND_API_KEY:
         return []
     now = datetime.now(timezone.utc)
-    cutoff = now - timedelta(minutes=60)
+    lookback = now - timedelta(hours=6)
 
-    streamers = (await db.execute(
-        select(Streamer).where(Streamer.is_monitored == True)
-    )).scalars().all()
+    rows = (await db.execute(
+        select(Clip, Streamer)
+        .join(Streamer, Clip.streamer_id == Streamer.id)
+        .where(Clip.created_at >= lookback)
+        .order_by(Clip.created_at.desc())
+    )).all()
+
+    by_streamer: dict = {}
+    for clip, streamer in rows:
+        entry = by_streamer.setdefault(streamer.id, {"streamer": streamer, "clips": []})
+        entry["clips"].append(clip)
+    if not by_streamer:
+        return []
 
     fired: List[str] = []
-    for streamer in streamers:
-        recent_clips = (await db.execute(
-            select(Clip)
-            .where(Clip.streamer_id == streamer.id, Clip.created_at >= cutoff)
-            .order_by(Clip.created_at.desc())
-            .limit(20)
-        )).scalars().all()
-        count = len(recent_clips)
-        if count < 2:
+    interval = max(15, int(settings.DIGEST_INTERVAL_MINUTES))
+    default_since = now - timedelta(minutes=interval)
+
+    for recipient in await _recipient_directory(db):
+        last = await _last_sent_at(db, f"clip_digest:{recipient['key']}")
+        # One digest per recipient per interval, no matter how many streamers
+        # produced clips in between.
+        if last is not None and (now - last) < timedelta(minutes=interval):
+            continue
+        since = last or default_since
+
+        groups = []
+        for streamer_id, entry in by_streamer.items():
+            if streamer_id not in recipient["streamer_ids"]:
+                continue
+            fresh = [c for c in entry["clips"] if _as_utc(c.created_at) > since]
+            if not fresh:
+                continue
+            streamer = entry["streamer"]
+            groups.append({
+                "name": (streamer.display_name or streamer.channel_id or "Streamer").strip(),
+                "platform": streamer.platform,
+                "live": streamer.live_status == StreamerStatus.LIVE.value,
+                "count": len(fresh),
+                "headlines": [(c.title or "").strip() for c in fresh if (c.title or "").strip()],
+            })
+
+        if not groups:
             continue
 
-        name = (streamer.display_name or streamer.channel_id or "Streamer").strip()
-        platform = (streamer.platform or "live").capitalize()
-        subject = f"{name} has {count} new clips in the last 60 minutes"
-        headlines = [
-            (c.title or "").strip()
-            for c in recent_clips
-            if (c.title or "").strip()
-        ][:3]
-        html = render_studio_email(
-            badge="NEW CLIPS",
-            title=f"{count} new clips from {name}",
-            intro=f"{name} has {count} clips from the last 60 minutes. You might find something good to post.",
-            details=[
-                ("Streamer", name),
-                ("Platform", platform),
-                ("New clips (60m)", str(count)),
-            ],
-            highlights=headlines,
-            accent="#ff4d2e",
+        total = sum(group["count"] for group in groups)
+        subject = (
+            f"{total} new clip from {len(groups)} streamer"
+            if total == 1 and len(groups) == 1
+            else f"{total} new clips from {len(groups)} streamers"
         )
-        for rec_key, email in await _recipients_for_streamer(db, streamer.id):
-            key = f"clip_digest:{streamer.id}:{rec_key}"
-            if await _send_with_cooldown(db, key, 60, subject, html, email):
-                fired.append(f"{subject} -> {email}")
+        html = render_digest_email(
+            f"{total} new clip{'s' if total != 1 else ''} ready",
+            "Here is everything new since your last digest, across the streamers you follow.",
+            groups,
+            badge="NEW CLIPS",
+        )
+        if await send_email(subject, html, to=recipient["email"]):
+            await _mark_sent(db, f"clip_digest:{recipient['key']}", now)
+            fired.append(f"{subject} -> {recipient['email']}")
+
     return fired

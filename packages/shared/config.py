@@ -184,6 +184,13 @@ class Settings(BaseSettings):
     # Minimum gap between repeats of the *same* alert so a persistent fault
     # emails once per window instead of every check.
     ALERT_COOLDOWN_MINUTES: int = 60
+    # Streamer digests are batched: each recipient gets ONE email covering every
+    # streamer they follow, at most once per this many minutes. Email providers
+    # count each recipient, so cadence matters more than streamer count.
+    DIGEST_INTERVAL_MINUTES: int = 180
+    # Combined "now live" notice cadence per recipient. Live notices are queued
+    # for a few minutes and sent together, never one email per streamer.
+    LIVE_DIGEST_COOLDOWN_MINUTES: int = 90
     # A live stream with no new segment for the greater of 2x its segment length
     # or this many minutes is presumed to have a broken capture.
     CAPTURE_STALL_MINUTES: int = 20
