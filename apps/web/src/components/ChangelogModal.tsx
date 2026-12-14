@@ -1,7 +1,7 @@
 import React from 'react';
-import { X, Megaphone, Swords, Music, FolderArchive, LayoutGrid, Search, Languages } from 'lucide-react';
+import { X, Megaphone, Sparkles, PenLine } from 'lucide-react';
 
-export const CHANGELOG_VERSION = '2026-12-11';
+export const CHANGELOG_VERSION = '2026-12-14';
 export const CHANGELOG_STORAGE_KEY = 'liveclips_changelog_seen';
 
 interface ChangelogModalProps {
@@ -11,52 +11,20 @@ interface ChangelogModalProps {
 
 const UPDATES = [
   {
-    icon: Languages,
-    tag: 'New',
-    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-    title: 'Yoruba & Mixed-Language Understanding',
-    description:
-      'Clip Studio now automatically detects when streamers switch to Yoruba or Nigerian Pidgin and transcribes those moments accurately.',
-  },
-  {
-    icon: Search,
-    tag: 'New',
-    tagTone: 'bg-tally/15 text-tally border-tally/30',
-    title: 'Search & Watch Live Segments',
-    description:
-      'Search recent stream recordings by what was said, jump straight to that moment in the player, or join back-to-back parts into one MP4 download.',
-  },
-  {
-    icon: Swords,
+    icon: Sparkles,
     tag: 'Improved',
-    tagTone: 'bg-tally/15 text-tally border-tally/30',
-    title: 'Animated Live Battle Score Bar',
-    description:
-      'Battle clips — including 1v1, 3-way, 4-way, and team battles — now feature a moving score bar and animated clash divider that react as points climb.',
-  },
-  {
-    icon: Music,
-    tag: 'New',
     tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-    title: 'Dance & Non-Speech Moments',
+    title: 'A stronger, more robust system',
     description:
-      'Funny dances, welcoming skits, and physical moments without talking are now detected and clipped automatically.',
+      'The system has been improved and upgraded to a more robust system.',
   },
   {
-    icon: FolderArchive,
-    tag: 'New',
-    tagTone: 'bg-sky-500/15 text-sky-400 border-sky-500/30',
-    title: 'Bulk Zip Downloads',
+    icon: PenLine,
+    tag: 'Important',
+    tagTone: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+    title: 'Always review headlines before posting',
     description:
-      'Select multiple clips at once and download all of them together in a single zip file instead of saving one by one.',
-  },
-  {
-    icon: LayoutGrid,
-    tag: 'Improved',
-    tagTone: 'bg-panel2 text-dim border-line',
-    title: 'Cleaner Headlines & Studio Layouts',
-    description:
-      'Easier-to-read sentence-case headlines, sharper framing across all 7 video layouts, and a dark/light studio theme toggle.',
+      'Please always review headlines that have been burned onto a clip before posting. You can always crop it out and rewrite it in your own way, because AI can make mistakes. Most times the headline does not actually give what is best for a TikTok viral video — they are just there to help and guide you on what actually happened and what to write. Sometimes you will get a perfect headline that is suitable for direct posting, but make sure that you always review before posting.',
   },
 ];
 
