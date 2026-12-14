@@ -740,11 +740,27 @@ async def _flush_live_digest(db: AsyncSession) -> List[str]:
     )).scalars().all()
 
     fired: List[str] = []
+    failures = 0
+    oldest_pending: Optional[datetime] = None
+    for row in rows:
+        try:
+            stamp = datetime.fromisoformat(row.value)
+            stamp = stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+            if oldest_pending is None or stamp < oldest_pending:
+                oldest_pending = stamp
+        except (TypeError, ValueError):
+            continue
+
     if live:
+        now = datetime.now(timezone.utc)
         for recipient in await _recipient_directory(db):
             visible = [s for s in live if s.id in recipient["streamer_ids"]]
             if not visible:
                 continue
+            key = f"live_digest:{recipient['key']}"
+            last = await _last_sent_at(db, key)
+            if last is not None and (now - last) < timedelta(minutes=settings.LIVE_DIGEST_COOLDOWN_MINUTES):
+                continue  # already received a live notice recently, not a failure
             names = [(s.display_name or s.channel_id or "Streamer").strip() for s in visible]
             subject = (
                 f"{names[0]} is live now" if len(names) == 1
@@ -766,11 +782,18 @@ async def _flush_live_digest(db: AsyncSession) -> List[str]:
                 groups,
                 badge="LIVE NOW",
             )
-            if await _send_with_cooldown(
-                db, f"live_digest:{recipient['key']}",
-                settings.LIVE_DIGEST_COOLDOWN_MINUTES, subject, html, recipient["email"],
-            ):
+            if await send_email(subject, html, to=recipient["email"]):
+                await _mark_sent(db, key, now)
                 fired.append(f"{subject} -> {recipient['email']}")
+            else:
+                failures += 1
+
+    # Keep the queue when a send failed (provider outage/quota) so the notice is
+    # not lost; recipients who already got it are skipped by their cooldown on
+    # the next pass. Abandoned pending rows expire after two hours.
+    expired = oldest_pending is not None and (datetime.now(timezone.utc) - oldest_pending) > timedelta(hours=2)
+    if failures and not expired:
+        return fired
 
     for row in rows:
         await db.delete(row)

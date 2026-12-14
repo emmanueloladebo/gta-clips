@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.models import (
@@ -147,6 +148,48 @@ async def test_live_and_clip_digests_are_one_email_per_recipient(db_session: Asy
         # Cooldown: the same recipient is not emailed again immediately.
         assert await _check_clip_digests(db_session) == []
         assert mock_send.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_live_pending_survives_a_failed_send(db_session: AsyncSession, monkeypatch):
+    s = Streamer(
+        platform="tiktok", channel_id="failcase",
+        channel_url="https://tiktok.com/@failcase", display_name="Failcase",
+        is_monitored=True, live_status="live",
+    )
+    db_session.add(s)
+    await db_session.flush()
+    recipient = {"key": "u_fail", "email": "fail@example.com", "is_admin": False,
+                 "streamer_ids": {s.id}}
+    monkeypatch.setattr(notifications, "_recipient_directory", AsyncMock(return_value=[recipient]))
+
+    with patch("packages.shared.notifications.settings.RESEND_API_KEY", "re_test_key"), \
+         patch("packages.shared.notifications.settings.ALERT_EMAIL_TO", ""), \
+         patch("packages.shared.notifications.send_email", new_callable=AsyncMock, return_value=False):
+        await notify_streamer_live(db_session, s)
+        await db_session.commit()
+        assert await _flush_live_digest(db_session) == []
+
+    pending = (await db_session.execute(
+        select(notifications.SystemConfig).where(
+            notifications.SystemConfig.key == f"live_pending:{s.id}"
+        )
+    )).scalar_one_or_none()
+    assert pending is not None, "a failed send must not drop the live notice"
+
+    with patch("packages.shared.notifications.settings.RESEND_API_KEY", "re_test_key"), \
+         patch("packages.shared.notifications.settings.ALERT_EMAIL_TO", ""), \
+         patch("packages.shared.notifications.send_email", new_callable=AsyncMock, return_value=True) as ok:
+        fired = await _flush_live_digest(db_session)
+        assert len(fired) == 1
+        assert ok.await_count == 1
+
+    pending = (await db_session.execute(
+        select(notifications.SystemConfig).where(
+            notifications.SystemConfig.key == f"live_pending:{s.id}"
+        )
+    )).scalar_one_or_none()
+    assert pending is None
 
 
 def test_digest_email_collapses_groups_and_escapes_names():
