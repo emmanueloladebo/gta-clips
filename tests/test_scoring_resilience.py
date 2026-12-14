@@ -123,3 +123,10 @@ async def test_healthy_empty_result_still_marks_the_segment_scored(
     await db_session.refresh(segment)
     assert segment.status == SegmentStatus.SCORED.value
     assert candidate_worker.scoring_cooldown_seconds_left(segment.id) == 0
+
+
+def test_backfill_uses_the_worker_instance_not_the_module():
+    from workers import backfill
+
+    assert callable(backfill.candidate_worker.process_segment_candidates)
+    assert callable(backfill.candidate_worker.score_transcript)

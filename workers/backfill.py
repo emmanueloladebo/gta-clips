@@ -27,7 +27,11 @@ from sqlalchemy import select, update
 from packages.shared.database import AsyncSessionLocal
 from packages.shared.enums import SegmentStatus
 from packages.shared.models import Candidate, Segment
-import workers.candidate_worker as candidate_worker
+from workers.candidate_worker import (
+    candidate_worker,
+    provider_outage_seconds_left,
+    scoring_cooldown_seconds_left,
+)
 
 logger = logging.getLogger("backfill")
 
@@ -102,7 +106,7 @@ async def claim_next() -> int | None:
         ).scalars().all()
 
         for segment_id in ids:
-            if candidate_worker.scoring_cooldown_seconds_left(segment_id):
+            if scoring_cooldown_seconds_left(segment_id):
                 continue
             result = await db.execute(
                 update(Segment)
@@ -131,7 +135,7 @@ async def run() -> int:
     idle_rounds = 0
 
     while True:
-        pause = candidate_worker.provider_outage_seconds_left()
+        pause = provider_outage_seconds_left()
         if pause:
             logger.warning("All providers just failed; waiting %ss before the next attempt.", pause)
             await asyncio.sleep(pause)
@@ -148,7 +152,7 @@ async def run() -> int:
         idle_rounds = 0
         try:
             await candidate_worker.process_segment_candidates(segment_id)
-            if candidate_worker.scoring_cooldown_seconds_left(segment_id):
+            if scoring_cooldown_seconds_left(segment_id):
                 # Provider failure: keep it queued, do not lose the segment.
                 failed += 1
                 await _release(segment_id)
