@@ -235,7 +235,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2 font-bold text-white">
             <span>Smart Virality Detection Active</span>
-            <Badge tone="warn">Min Viral Score: 75/100</Badge>
+            <Badge tone="warn">Min Viral Score: 70/100</Badge>
           </div>
           <p className="text-dim">
             Our AI continuously finds the best talking moments — funny banter, insightful takeaways, emotional beats, relatable conversations, and surprising reactions — and turns them into ready-to-post clips.

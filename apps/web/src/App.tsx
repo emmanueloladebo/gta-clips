@@ -336,16 +336,13 @@ export const App: React.FC = () => {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <Header
-          storage={storage}
           health={health}
-          onLogout={handleLogout}
+          currentSection={currentSection}
           mobileMenuOpen={mobileMenuOpen}
           onToggleMobileMenu={() => setMobileMenuOpen((v) => !v)}
           liveCount={liveStreamersCount}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-          isAdmin={isAdmin}
-          onOpenChangelog={() => setChangelogOpen(true)}
         />
 
         <header className="hidden h-[72px] shrink-0 items-center justify-between border-b border-line bg-panel px-8 lg:flex xl:px-10">
