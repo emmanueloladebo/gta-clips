@@ -7,6 +7,7 @@ import asyncio
 import json
 import hashlib
 import logging
+import os
 import re
 import time
 from pathlib import Path
@@ -52,6 +53,17 @@ def openrouter_model_chain(configured: str) -> List[str]:
         if model and model not in chain:
             chain.append(model)
     return chain[:3]
+
+
+def has_source_video(segment: Segment) -> bool:
+    """Whether this segment's raw capture is still on disk to cut a clip from.
+
+    The retention sweep deletes raw segments after 12 hours. Anything older
+    that never got scored cannot be rescued, so callers skip it rather than
+    paying for a scoring call and then failing to render.
+    """
+    path = getattr(segment, "file_path", None)
+    return bool(path) and os.path.exists(path)
 
 # A segment whose scoring call failed is retried later, not dropped. Hold it
 # out of the queue for a while so one broken moment cannot starve the backlog.

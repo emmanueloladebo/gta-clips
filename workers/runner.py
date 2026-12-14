@@ -18,6 +18,7 @@ from workers.capture_worker import capture_worker
 from workers.transcription_worker import transcription_worker
 from workers.candidate_worker import (
     candidate_worker,
+    has_source_video,
     provider_outage_seconds_left,
     scoring_cooldown_seconds_left,
 )
@@ -99,6 +100,19 @@ async def candidate_loop():
                     .limit(40)
                 )
                 segments = (await db.execute(stmt)).scalars().all()
+
+                # A segment whose raw capture was already swept can never become
+                # a clip. Retire it instead of spending model quota on it.
+                swept = [s for s in segments if not has_source_video(s)]
+                for seg in swept:
+                    seg.status = SegmentStatus.FAILED.value
+                    seg.error_message = "Raw capture was swept before scoring; nothing left to clip."
+                if swept:
+                    await db.commit()
+                    logger.warning(
+                        f"Retired {len(swept)} segment(s) whose raw capture was already swept."
+                    )
+                segments = [s for s in segments if s not in swept]
 
             # Skip segments that just failed so one bad moment does not block
             # the rest of the backlog.

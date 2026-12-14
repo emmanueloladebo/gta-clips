@@ -29,6 +29,7 @@ from packages.shared.enums import SegmentStatus
 from packages.shared.models import Candidate, Segment
 from workers.candidate_worker import (
     candidate_worker,
+    has_source_video,
     provider_outage_seconds_left,
     scoring_cooldown_seconds_left,
 )
@@ -96,18 +97,26 @@ async def requeue_unclipped_segments() -> int:
 async def claim_next() -> int | None:
     """Atomically claim the oldest ready segment, skipping cooled-down ones."""
     async with AsyncSessionLocal() as db:
-        ids = (
+        rows = (
             await db.execute(
-                select(Segment.id)
+                select(Segment)
                 .where(Segment.status == SegmentStatus.TRANSCRIBED.value)
                 .order_by(Segment.id.asc())
                 .limit(60)
             )
         ).scalars().all()
 
-        for segment_id in ids:
-            if scoring_cooldown_seconds_left(segment_id):
+        for segment in rows:
+            if scoring_cooldown_seconds_left(segment.id):
                 continue
+            if not has_source_video(segment):
+                segment.status = SegmentStatus.FAILED.value
+                segment.error_message = (
+                    "Raw capture was swept before scoring; nothing left to clip."
+                )
+                await db.commit()
+                continue
+            segment_id = segment.id
             result = await db.execute(
                 update(Segment)
                 .where(

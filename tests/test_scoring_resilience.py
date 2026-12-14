@@ -187,6 +187,47 @@ async def test_empty_credit_balance_is_not_retried(monkeypatch):
     assert _NoCreditsClient.calls == 1
 
 
+def test_has_source_video_follows_the_file_on_disk(tmp_path):
+    from packages.shared.models import Segment
+
+    source = tmp_path / "segment.ts"
+    source.write_bytes(b"captured")
+    segment = Segment(
+        session_id=1,
+        sequence_num=1,
+        file_path=str(source),
+        duration_seconds=300,
+    )
+
+    assert candidate_worker.has_source_video(segment) is True
+
+    source.unlink()
+    assert candidate_worker.has_source_video(segment) is False
+
+
+@pytest.mark.asyncio
+async def test_backfill_retires_a_segment_whose_capture_is_gone(
+    db_session, mock_session_factory, tmp_path, monkeypatch
+):
+    from workers import backfill
+
+    segment, source_path = await _seed_segment(db_session, tmp_path)
+    source_path.unlink()
+    monkeypatch.setattr("workers.backfill.AsyncSessionLocal", mock_session_factory)
+
+    # Drain the queue: other tests may leave rows behind, but ours must never
+    # be handed out while its capture is gone.
+    for _ in range(50):
+        claimed = await backfill.claim_next()
+        if claimed is None:
+            break
+        assert claimed != segment.id
+
+    await db_session.refresh(segment)
+    assert segment.status == SegmentStatus.FAILED.value
+    assert "swept" in (segment.error_message or "")
+
+
 def test_backfill_uses_the_worker_instance_not_the_module():
     from workers import backfill
 
