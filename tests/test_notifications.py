@@ -200,6 +200,25 @@ async def test_pipeline_stall_alert_fires_for_stuck_segment(db_session, monkeypa
     assert send.await_count >= 1
 
 
+@pytest.mark.asyncio
+async def test_provider_backoff_stops_repeat_calls(monkeypatch):
+    """A quota/outage rejection must not be retried every worker cycle."""
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "re_test_key")
+    monkeypatch.setattr(settings, "ALERT_EMAIL_TO", "me@example.com")
+    monkeypatch.setattr(notifications, "_PROVIDER_COOLDOWN_UNTIL", 0.0)
+    calls = []
+    _patch_client(monkeypatch, _FakeResponse(429, "quota"), calls)
+
+    assert await notifications.send_email("s", "<p>x</p>") is False
+    assert len(calls) == 1
+
+    # Second attempt inside the backoff window never reaches the provider.
+    assert await notifications.send_email("s", "<p>x</p>") is False
+    assert len(calls) == 1
+
+    monkeypatch.setattr(notifications, "_PROVIDER_COOLDOWN_UNTIL", 0.0)
+
+
 def test_render_email_supports_dark_mode_and_title():
     html = notifications.render_email("Hello", "Body", [("A", "B")])
     assert "prefers-color-scheme: dark" in html

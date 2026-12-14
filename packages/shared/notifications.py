@@ -18,6 +18,7 @@ instead of on every check.
 from html import escape
 import logging
 import shutil
+import time
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Tuple
 
@@ -42,6 +43,9 @@ logger = logging.getLogger(__name__)
 
 RESEND_ENDPOINT = "https://api.resend.com/emails"
 _COOLDOWN_PREFIX = "alert_last_sent:"
+# How long to stop calling Resend after it rejects us (quota or outage).
+PROVIDER_BACKOFF_SECONDS = 15 * 60
+_PROVIDER_COOLDOWN_UNTIL = 0.0
 
 # Addresses that can never be delivered still count against the provider quota,
 # so they are skipped before any send is attempted.
@@ -68,12 +72,18 @@ _IN_FLIGHT_STATUSES = (
 # --------------------------------------------------------------------------- #
 async def send_email(subject: str, html: str, to: Optional[str] = None) -> bool:
     """Send one transactional email through Resend. Returns True on 2xx."""
+    global _PROVIDER_COOLDOWN_UNTIL
     recipient = (to or settings.ALERT_EMAIL_TO or "").strip()
     if not settings.RESEND_API_KEY:
         logger.warning("Alert email skipped: RESEND_API_KEY is not configured")
         return False
     if not recipient:
         logger.warning("Alert email skipped: ALERT_EMAIL_TO is not configured")
+        return False
+
+    # After a quota/outage rejection, stop calling the provider for a while.
+    # Digests otherwise retry every worker cycle and fill the log.
+    if time.monotonic() < _PROVIDER_COOLDOWN_UNTIL:
         return False
 
     payload = {
@@ -91,6 +101,12 @@ async def send_email(subject: str, html: str, to: Optional[str] = None) -> bool:
             resp = await client.post(RESEND_ENDPOINT, json=payload, headers=headers)
         if resp.status_code >= 300:
             logger.error(f"Resend rejected alert email ({resp.status_code}): {resp.text[:300]}")
+            if resp.status_code == 429 or resp.status_code >= 500:
+                _PROVIDER_COOLDOWN_UNTIL = time.monotonic() + PROVIDER_BACKOFF_SECONDS
+                logger.warning(
+                    "Pausing outbound email for %s minutes after a provider rejection",
+                    PROVIDER_BACKOFF_SECONDS // 60,
+                )
             return False
         logger.info(f"Alert email sent to {recipient}: {subject}")
         return True
