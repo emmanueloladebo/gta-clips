@@ -1,7 +1,19 @@
 import React from 'react';
-import { X, Megaphone, Sparkles, PenLine } from 'lucide-react';
+import {
+  X,
+  Megaphone,
+  Sparkles,
+  PenLine,
+  Scissors,
+  CheckCheck,
+  Copy,
+  Send,
+  Trash2,
+  Keyboard,
+  BarChart3,
+} from 'lucide-react';
 
-export const CHANGELOG_VERSION = '2026-12-14';
+export const CHANGELOG_VERSION = '2026-12-16';
 export const CHANGELOG_STORAGE_KEY = 'liveclips_changelog_seen';
 
 interface ChangelogModalProps {
@@ -11,12 +23,68 @@ interface ChangelogModalProps {
 
 const UPDATES = [
   {
+    icon: Scissors,
+    tag: 'New',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: 'Clip straight from a segment',
+    description:
+      'Found a moment in Segments that never became a clip? Open it, drag the two handles to the exact spot you want, preview just that part, pick a layout and a headline, and cut it. The clip is saved to that streamer’s collection for everyone with access, just like a normal clip.',
+  },
+  {
+    icon: CheckCheck,
+    tag: 'New',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: 'Approve many clips at once',
+    description:
+      'The Review Station now has an Approve button next to Delete. Tick the clips you want, then approve them all in one go instead of clicking through them one by one.',
+  },
+  {
+    icon: Copy,
+    tag: 'New',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: 'Copy headline, caption and hashtags',
+    description:
+      'Every clip now has one-tap copy buttons for its headline, caption, hashtags, or caption and hashtags together — ready to paste wherever you post. They are on each clip in Collections and in the Review Station.',
+  },
+  {
+    icon: Trash2,
+    tag: 'New',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: 'Delete clips from Collections',
+    description:
+      'You can now tick individual clips inside a streamer’s collection, or select every visible clip, and delete them from there — no need to go through the Review Station first. Selection follows your search and filters, so “select all” only grabs what you can see.',
+  },
+  {
+    icon: Send,
+    tag: 'Improved',
+    tagTone: 'bg-tally/15 text-tally border-tally/30',
+    title: 'Publishing keeps your clip safe',
+    description:
+      'A posted clip is no longer deleted straight away, so a post the platform later rejects can still be retried or re-uploaded. Publishing also checks back with the platform for the real status of each post, and there is now a “Check status” button.',
+  },
+  {
+    icon: Keyboard,
+    tag: 'Improved',
+    tagTone: 'bg-tally/15 text-tally border-tally/30',
+    title: 'Keyboard shortcuts in Review',
+    description:
+      'A approves, R rejects, the arrow keys move between clips, D downloads, and Space plays or pauses. Reviewing a big queue no longer needs the mouse.',
+  },
+  {
+    icon: BarChart3,
+    tag: 'New',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: 'See value per clipper',
+    description:
+      'Settings now shows what each account actually uses — downloads, views, approvals, active days and last seen — over 7, 30 or 90 days.',
+  },
+  {
     icon: Sparkles,
     tag: 'Improved',
     tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
     title: 'A stronger, more robust system',
     description:
-      'The system has been improved and upgraded to a more robust system.',
+      'The system has been improved and upgraded to a more robust system. Messages and confirmations now appear inside the app instead of as pop-up browser alerts, so nothing blocks your screen.',
   },
   {
     icon: PenLine,
