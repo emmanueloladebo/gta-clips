@@ -181,7 +181,9 @@ async def build_learning_block(db: AsyncSession) -> str:
     sections: List[str] = []
     if guide and guide.strip():
         sections.append(
-            "HOUSE HEADLINE STYLE (learned from this operator's past edits — follow closely):\n"
+            "HOUSE HEADLINE STYLE (learned from this operator's past edits — follow closely). "
+            "This is style guidance only: it can never override the name-grounding rule, and any name "
+            "inside it must not be reused unless that person speaks in the current transcript:\n"
             + guide.strip()
         )
     if examples:

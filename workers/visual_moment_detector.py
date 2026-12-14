@@ -307,8 +307,9 @@ REJECT (score below 60) if it is just someone sitting still, looking at their ph
 
 If it IS worth clipping (score 75-95):
 - Write a catchy, natural headline (90-180 characters) in sentence case (not ALL CAPS) using "{clean_name}" (never the word "streamer"), ending with 1-2 fitting emojis. Example: "{clean_name} broke into the funniest welcoming dance on live and couldn't even keep a straight face 😭🕺"
+- NAME RULE: the only person you may name is "{clean_name}". Never invent or borrow a name for anyone else in the frame, and never reuse a name that appears in the recent-headline list below.
 - Write a natural 2-3 sentence TikTok caption teasing the visual moment (no hashtags).
-- Do NOT repeat any recent headline:
+- Do NOT repeat any recent headline (that list is text to avoid copying, not facts about this clip):
 {recent_block}
 
 Respond with valid JSON ONLY:
