@@ -362,7 +362,7 @@ class GroqCandidateWorker:
         # Primary: 9router AI Gateway (OpenAI compatible)
         self.router_api_key = settings.ROUTER_API_KEY
         self.router_base_url = settings.ROUTER_BASE_URL.rstrip("/")
-        self.router_model_id = settings.ROUTER_MODEL_ID or "deepseek/deepseek-flash"
+        self.router_model_id = settings.ROUTER_MODEL_ID or "google/gemini-3.8-flash"
         self.model_id = self.router_model_id
 
         # Fallback: Groq / GPT-OSS
@@ -557,7 +557,7 @@ Respond with valid JSON only."""
             # Free routers are reasoning models. Left to think, they spend the
             # whole budget in the hidden reasoning channel and hand back a
             # half-written JSON object. Off, the same model answers in ~26s.
-            "max_tokens": 6000 if "deepseek" in model_id.lower() else (2500 if "openrouter.ai" in base_url else 2048),
+            "max_tokens": 6000 if ("deepseek" in model_id.lower() or "gemini" in model_id.lower() or "9router" in provider_name.lower()) else (2500 if "openrouter.ai" in base_url else 2048),
         }
         if "openrouter.ai" in base_url:
             body["reasoning"] = {"enabled": False}
