@@ -167,6 +167,140 @@ def parse_scoring_json(text: str) -> Dict[str, Any]:
 
 
 
+def _aware(value: Optional[datetime]) -> Optional[datetime]:
+    """SQLite returns naive datetimes; they were written as UTC."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def _name_tokens(value: str) -> List[str]:
+    return [p for p in re.split(r"[^a-z0-9]+", (value or "").lower()) if len(p) >= 3]
+
+
+def name_is_spoken(name: str, transcript_lower: str, transcript_tokens: set) -> bool:
+    """
+    Whether a candidate name is actually supported by this segment's transcript.
+
+    Handles, nicknames and display names all get a chance: the full string is
+    tried first, then its meaningful tokens (so "Ngozi_festus" matches a
+    transcript that says "Ngozi"). Anything not spoken in this segment is
+    treated as not present.
+    """
+    clean = (name or "").strip().lower()
+    if len(clean) < 2:
+        return False
+    if clean in transcript_lower:
+        return True
+    return any(token in transcript_tokens for token in _name_tokens(clean))
+
+
+async def resolve_cohost_names(
+    db: AsyncSession,
+    segment: Segment,
+    session: StreamSession,
+    transcript_text: str,
+) -> List[str]:
+    """
+    Names of other people who are genuinely part of this segment.
+
+    A battle row is only evidence for the window it covers. Historically this
+    lookup had no lower bound, so a battle that never closed (a dropped socket
+    or a restart) kept supplying its opponent's name to every later segment —
+    which is how a guest who is not in the video ends up in a headline. Now a
+    battle must overlap the segment, belong to the same stream session, and its
+    name must be spoken in this transcript before it is offered to the scorer.
+    """
+    seg_start = _aware(segment.start_time) or (
+        _aware(segment.created_at) - timedelta(seconds=float(segment.duration_seconds or 300))
+    )
+    seg_end = _aware(segment.end_time) or _aware(segment.created_at) or seg_start
+    if seg_start is None or seg_end is None:
+        return []
+
+    # Battles run for minutes. Two hours is already far more than any real one.
+    lookback_start = seg_start - timedelta(hours=2)
+    battles = (
+        await db.execute(
+            select(LiveBattle)
+            .where(
+                (LiveBattle.streamer_id == session.streamer_id)
+                & (LiveBattle.started_at <= seg_end + timedelta(minutes=5))
+                & (LiveBattle.started_at >= lookback_start)
+            )
+            .order_by(LiveBattle.started_at.desc())
+            .limit(10)
+        )
+    ).scalars().all()
+
+    streamer_rows = (await db.execute(select(Streamer.channel_id, Streamer.display_name))).all()
+    handle_to_display = {
+        (ch or "").strip().lower(): (dn or "").strip()
+        for ch, dn in streamer_rows
+        if ch and dn
+    }
+
+    transcript_lower = (transcript_text or "").lower()
+    transcript_tokens = set(_name_tokens(transcript_lower))
+
+    names: List[str] = []
+    seen = set()
+    for battle in battles:
+        started = _aware(battle.started_at)
+        if started is None:
+            continue
+
+        # A row without an end time still cannot describe a later segment: it
+        # covers at most its own duration (or a generous battle-length cap).
+        ended = _aware(battle.ended_at)
+        if ended is None:
+            duration = int(battle.duration_seconds or 0)
+            ended = started + timedelta(seconds=duration if duration > 0 else 90 * 60)
+        if ended < seg_start - timedelta(minutes=2) or started > seg_end + timedelta(minutes=5):
+            continue
+
+        # A battle belongs to the stream session it was recorded in. When both
+        # sides have one, require a match so a previous live can never leak in.
+        if battle.session_id and session.id and battle.session_id != session.id:
+            continue
+
+        for participant in (battle.participants_json or []):
+            if not isinstance(participant, dict) or participant.get("own"):
+                continue
+            handles = participant.get("handles") or (
+                [participant.get("handle")] if participant.get("handle") else []
+            )
+            nicknames = participant.get("nicknames") or []
+            for index, handle in enumerate(handles):
+                handle_clean = str(handle or "").strip()
+                if not handle_clean:
+                    continue
+                nickname = str(nicknames[index]).strip() if index < len(nicknames) and nicknames[index] else ""
+                options = [
+                    handle_to_display.get(handle_clean.lower()),
+                    nickname,
+                    handle_clean,
+                ]
+                chosen = next((candidate.strip() for candidate in options if candidate and candidate.strip()), None)
+                if not chosen:
+                    continue
+                key = chosen.lower()
+                if key in seen:
+                    continue
+                # Grounding: only offer a name the transcript actually contains.
+                if not any(
+                    name_is_spoken(option, transcript_lower, transcript_tokens)
+                    for option in options
+                    if option
+                ):
+                    continue
+                seen.add(key)
+                names.append(chosen)
+    return names
+
+
 def _utterance_spans(utterances: List[Dict[str, Any]]) -> List[Tuple[float, float, str]]:
     """Normalise raw Deepgram utterances into sorted (start, end, text) spans."""
     spans: List[Tuple[float, float, str]] = []
@@ -401,6 +535,7 @@ STRICT HEADLINE DIVERSITY (DO NOT REPEAT):
 Do NOT use or closely imitate any of these existing headlines:
 {formatted_recent}
 Every new headline must be 100% fresh, creative, and strictly specific to what happened in THIS clip.
+Treat this list as text to avoid copying, not as facts about this clip: never reuse a name from it unless that name is also spoken in this transcript.
 """
 
         clean_name = streamer_name.strip() or "Host"
@@ -427,6 +562,8 @@ CONTENT FOCUS (this creator's usual subject matter):
 - Only state that "{clean_name}" said or did something when {clean_name}'s speaker is the one who said it.
 - Never write the generic word "streamer". Never invent a name, quote, or person that was not present.
 - Put the name of whoever actually spoke the highlight line in the "spoken_by" field.
+- NAME GROUNDING (MANDATORY): a name may appear in the headline, caption, context_summary or spoken_by ONLY if that exact name is spoken in the transcript below (said by someone, addressed to someone, or introduced). Never take a name from battle/room metadata, recent headlines, style examples, or your own knowledge — even if that person often appears on this streamer's lives. If nobody is named, describe them naturally instead ("her babe", "the guest", "his friend").
+- If a name is mentioned as present but never spoken in this transcript, ignore it completely.
 """
         pronoun_rule = ""
         if gender_note and gender_note.strip():
@@ -466,7 +603,8 @@ HEADLINE ON-SCREEN RULES (PROVEN VIRAL STYLE — READ CAREFULLY):
 - Curiosity Gap / Cliffhanger: Tease the twist or reaction so people MUST watch to find out (e.g. ending with "...then", "you'll be shocked who she used", "Ngozi's reply will shock you"). Never spoil the final punchline in the headline.
 - Correct Person & Real Names: ALWAYS use the real names of who actually spoke and who they are talking to/about ("{clean_name}", co-hosts, or people mentioned). Never swap speakers, and never write "streamer".
 - Emojis (REQUIRED): Always end with 1-3 expressive emojis matching the vibe — especially laughter (😂, 😭), love/softness (❤️, 🥹, 🥺), or shock/heartbreak (💔, 😳, 😢).
-- Proven 50k+ view headline examples to learn the exact vibe from:
+- Proven 50k+ view headline examples to learn the exact vibe from
+  (these are for TONE ONLY — never reuse the people, names or events in them):
   * "Mmeso explaining to a friend how hard it is to feel wanted and how hard it is to contact her babe coz her babes phone is always on dnd 💔😢"
   * "Mmeso asks her babe what he means by he gets bored of someone and this give her babe a chance to express his love to Mmeso 🥺❤️"
   * "Which kind combo be this ? 😂💔💔 Zeez and Clara 😂💔"
@@ -935,48 +1073,22 @@ Respond with valid JSON only."""
                 if dialogue_lines:
                     scoring_text = "\n".join(dialogue_lines)
 
-            # Resolve active co-host / battle participant display names for this segment window
+            # Resolve co-host names for this segment window. Only names that are
+            # actually spoken in this transcript survive, so a guest who is not
+            # in the clip can never be named from old battle metadata.
             cohost_names: List[str] = []
             try:
                 sess_row = (
                     await db.execute(select(StreamSession).where(StreamSession.id == segment.session_id))
                 ).scalar_one_or_none()
                 if sess_row:
-                    seg_start_dt = segment.start_time or (segment.created_at - timedelta(seconds=float(segment.duration_seconds or 300)))
-                    seg_end_dt = segment.end_time or segment.created_at
-                    battles = (
-                        await db.execute(
-                            select(LiveBattle).where(
-                                (LiveBattle.streamer_id == sess_row.streamer_id) &
-                                (LiveBattle.started_at <= seg_end_dt + timedelta(minutes=5))
-                            ).order_by(LiveBattle.started_at.desc()).limit(10)
-                        )
-                    ).scalars().all()
-                    streamer_rows = (await db.execute(select(Streamer.channel_id, Streamer.display_name))).all()
-                    handle_to_display = {
-                        (ch or "").strip().lower(): (dn or "").strip()
-                        for ch, dn in streamer_rows
-                        if ch and dn
-                    }
-                    seen_cohosts = set()
-                    for b in battles:
-                        if b.ended_at and b.ended_at < seg_start_dt - timedelta(minutes=5):
-                            continue
-                        for p in (b.participants_json or []):
-                            if not isinstance(p, dict) or p.get("own"):
-                                continue
-                            handles = p.get("handles") or ([p.get("handle")] if p.get("handle") else [])
-                            nicks = p.get("nicknames") or []
-                            for idx_h, hdl in enumerate(handles):
-                                h_clean = str(hdl or "").strip()
-                                if not h_clean:
-                                    continue
-                                mapped = handle_to_display.get(h_clean.lower())
-                                nick = str(nicks[idx_h]).strip() if idx_h < len(nicks) and nicks[idx_h] else ""
-                                chosen = mapped or nick or h_clean
-                                if chosen and chosen.lower() != streamer_name.lower() and chosen.lower() not in seen_cohosts:
-                                    seen_cohosts.add(chosen.lower())
-                                    cohost_names.append(chosen)
+                    raw_cohosts = await resolve_cohost_names(
+                        db, segment, sess_row, transcript.text or ""
+                    )
+                    cohost_names = [
+                        name for name in raw_cohosts
+                        if name.strip().lower() != streamer_name.strip().lower()
+                    ]
             except Exception as cohost_err:
                 logger.debug(f"Could not resolve co-host names for segment {segment.id}: {cohost_err}")
 

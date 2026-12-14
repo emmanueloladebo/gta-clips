@@ -87,8 +87,9 @@ def build_speaker_directive(
     lines: List[str] = []
     if clean_cohosts:
         lines.append(
-            f'- Known co-host(s) / battle guest(s) on this live: {", ".join(clean_cohosts)}. '
-            f'Use these real names (not "a guest") when attributing their lines!'
+            f'- Other people whose names appear in THIS transcript: {", ".join(clean_cohosts)}. '
+            f'Only use one of these names when the transcript shows that person speaking, being addressed, '
+            f'or introducing themselves. A name that is not said in this transcript is not present in this clip.'
         )
 
     for idx, s in enumerate(stats):
@@ -97,22 +98,23 @@ def build_speaker_directive(
             guess = f'most likely "{host}" (largest talk share — verify from context, never force if a guest is speaking)'
         elif clean_cohosts:
             guess = (
-                f'could be "{host}" OR co-host ({", ".join(clean_cohosts)}) — '
-                f'do NOT assume the loudest or only voice is "{host}"; verify from who is speaking/addressed'
+                f'could be "{host}" OR one of the named people above — '
+                f'do NOT assume the loudest or only voice is "{host}"; verify from who is speaking or addressed'
             )
         else:
-            guess = "a co-host / guest (name unknown — infer it if they are addressed by name)"
+            guess = "a co-host / guest (name unknown — infer it only if they are addressed by name)"
         lines.append(f"- Speaker {s['speaker_id']}: ~{pct}% of talking time -> {guess}")
 
     if len(stats) == 1:
         if clean_cohosts:
             lines.append(
-                f'- Only one voice was detected in this segment, but co-host(s) ({", ".join(clean_cohosts)}) are on the live: '
-                f'"{host}" may be quiet or muted while a guest is speaking. Only credit "{host}" if context confirms it is "{host}".'
+                f'- Only one voice was detected, and a known name appears in the transcript. Credit "{host}" only '
+                f'if context confirms it is "{host}", and never hand that name to a different speaker.'
             )
         else:
             lines.append(
-                f'- Only one voice was detected — usually "{host}", unless they address "{host}" by name or clearly speak as a guest.'
+                f'- Only one voice was detected — usually "{host}". Do not attach any other name that is not '
+                f'spoken in this transcript.'
             )
 
     return "\n".join(lines)

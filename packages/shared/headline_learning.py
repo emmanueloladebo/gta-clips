@@ -194,7 +194,9 @@ async def build_learning_block(db: AsyncSession) -> str:
                 f'  Operator final: "{ex.user_headline}"'
             )
         sections.append(
-            "RECENT OPERATOR EDITS (study how the operator improved the AI draft, then match that judgment):\n"
+            "RECENT OPERATOR EDITS (study how the operator improved the AI draft, then match that judgment). "
+            "STYLE ONLY: never copy a name, quote or event from these examples — only people who speak in the "
+            "current transcript may appear:\n"
             + "\n".join(lines)
         )
 

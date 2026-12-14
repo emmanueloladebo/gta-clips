@@ -15,7 +15,7 @@ read-only: it never posts, follows, or sends anything.
 """
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional
 
 from sqlalchemy import select
@@ -126,6 +126,21 @@ class BattleWatcher:
                 pass
         if self._task is not None:
             self._task.cancel()
+
+    async def aclose(self) -> None:
+        """
+        Finish any open battle, then stop the watcher.
+
+        Without this, a streamer going offline (or a worker restart) left the
+        battle row open forever. Later segments then treated that old opponent as
+        a guest of the current live, and their name leaked into headlines.
+        """
+        try:
+            await self._close_current()
+        except Exception as exc:  # pragma: no cover - best effort during shutdown
+            logger.debug("Could not close battle for %s: %s", self.handle, exc)
+        finally:
+            self.stop()
 
     async def _run(self) -> None:
         TikTokLiveClient, BattleEvent, ArmiesEvent = _load_client()
@@ -795,6 +810,48 @@ class BattleWatcher:
         self._pending = {}
 
 
+async def close_stale_battles(max_age_hours: float = 3.0) -> int:
+    """
+    End battle rows that can no longer be running.
+
+    A battle lasts minutes, so an open row older than a few hours is a record
+    left behind by a dropped socket or a restart. Closing it here keeps the
+    co-host lookup honest even if the in-memory watcher that owned it is gone.
+    """
+    from sqlalchemy import select
+
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(hours=max_age_hours)
+    closed = 0
+    async with AsyncSessionLocal() as db:
+        rows = (await db.execute(
+            select(LiveBattle).where(
+                LiveBattle.ended_at.is_(None),
+                LiveBattle.started_at < cutoff,
+            )
+        )).scalars().all()
+
+        for battle in rows:
+            started = _aware(battle.started_at) or cutoff
+            last_score = (await db.execute(
+                select(BattleScore.captured_at)
+                .where(BattleScore.battle_id == battle.id)
+                .order_by(BattleScore.captured_at.desc())
+                .limit(1)
+            )).scalar_one_or_none()
+            ended = _aware(last_score)
+            if ended is None:
+                duration = int(battle.duration_seconds or 0) or 10 * 60
+                ended = started + timedelta(seconds=duration)
+            battle.ended_at = max(started, ended)
+            closed += 1
+
+        if closed:
+            await db.commit()
+            logger.info("Closed %s stale open battle(s)", closed)
+    return closed
+
+
 class BattleSupervisor:
     """Starts one watcher per live, captured TikTok streamer."""
 
@@ -802,11 +859,15 @@ class BattleSupervisor:
         self.watchers: Dict[int, BattleWatcher] = {}
 
     async def refresh(self) -> None:
+        # Close abandoned rows even when battle capture is paused, so they can
+        # never be mistaken for a guest of a later clip.
+        await close_stale_battles()
         if not settings.BATTLE_BAR_ENABLED:
             await self.shutdown()
             return
         if _load_client()[0] is None:
             return
+
 
         async with AsyncSessionLocal() as db:
             sessions = (await db.execute(
@@ -837,18 +898,18 @@ class BattleSupervisor:
                 existing.session_id = session_by_streamer[streamer.id]
                 continue
             if existing is not None:
-                existing.stop()
+                await existing.aclose()
             watcher = BattleWatcher(streamer.id, handle, session_by_streamer[streamer.id])
             self.watchers[streamer.id] = watcher
             watcher.start()
 
         for streamer_id in list(self.watchers):
             if streamer_id not in keep:
-                self.watchers.pop(streamer_id).stop()
+                await self.watchers.pop(streamer_id).aclose()
 
     async def shutdown(self) -> None:
         for watcher in list(self.watchers.values()):
-            watcher.stop()
+            await watcher.aclose()
         self.watchers.clear()
 
 
