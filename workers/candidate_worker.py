@@ -554,8 +554,13 @@ Respond with valid JSON only."""
                 {"role": "user", "content": prompt}
             ],
             "response_format": {"type": "json_object"},
-            "max_tokens": 6000 if "openrouter.ai" in base_url else 2048,
+            # Free routers are reasoning models. Left to think, they spend the
+            # whole budget in the hidden reasoning channel and hand back a
+            # half-written JSON object. Off, the same model answers in ~26s.
+            "max_tokens": 2500 if "openrouter.ai" in base_url else 2048,
         }
+        if "openrouter.ai" in base_url:
+            body["reasoning"] = {"enabled": False}
         # Models like luna and o1 only support default temperature
         if "luna" not in model_id.lower() and "o1" not in model_id.lower():
             body["temperature"] = 0.2
@@ -563,7 +568,9 @@ Respond with valid JSON only."""
         delay = 1.0
         for attempt in range(self.max_retries):
             try:
-                async with httpx.AsyncClient(timeout=60.0) as client:
+                async with httpx.AsyncClient(
+                    timeout=150.0 if "openrouter.ai" in base_url else 60.0
+                ) as client:
                     resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=body)
                     if resp.status_code == 200:
                         data = resp.json()
