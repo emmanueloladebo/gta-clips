@@ -228,6 +228,44 @@ async def test_backfill_retires_a_segment_whose_capture_is_gone(
     assert "swept" in (segment.error_message or "")
 
 
+@pytest.mark.asyncio
+async def test_candidate_is_retired_when_its_capture_is_gone(
+    db_session, mock_session_factory, tmp_path, monkeypatch
+):
+    from packages.shared.enums import CandidateStatus
+    from packages.shared.models import Candidate
+    from workers.render_worker import render_worker
+
+    segment, source_path = await _seed_segment(db_session, tmp_path)
+    candidate = Candidate(
+        segment_id=segment.id,
+        start_second=10.0,
+        end_second=40.0,
+        duration_seconds=30.0,
+        score=90.0,
+        excitement_score=88.0,
+        clarity_score=91.0,
+        hook_summary="A moment worth clipping",
+        why_highlight="It lands a clean point.",
+        evidence_quote="Trust has to be earned.",
+        status=CandidateStatus.DETECTED.value,
+    )
+    db_session.add(candidate)
+    await db_session.commit()
+
+    source_path.unlink()
+    monkeypatch.setattr("workers.render_worker.AsyncSessionLocal", mock_session_factory)
+
+    clip = await render_worker.render_candidate_to_clip(candidate.id)
+
+    assert clip is None
+    await db_session.refresh(candidate)
+    await db_session.refresh(segment)
+    # Retired, not left at the front of the queue forever.
+    assert candidate.status == CandidateStatus.REJECTED.value
+    assert segment.status == SegmentStatus.FAILED.value
+
+
 def test_backfill_uses_the_worker_instance_not_the_module():
     from workers import backfill
 

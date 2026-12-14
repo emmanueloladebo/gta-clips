@@ -42,7 +42,7 @@ from sqlalchemy import select
 from packages.shared.config import settings
 from packages.shared.database import AsyncSessionLocal
 from packages.shared.models import Candidate, Segment, StreamSession, Streamer, Clip, UsageRecord
-from packages.shared.enums import CandidateStatus, ApprovalStatus, MetricType, ClipLayout
+from packages.shared.enums import CandidateStatus, ApprovalStatus, MetricType, ClipLayout, SegmentStatus
 from packages.shared.battle_bar import FrameSource, load_battle_timeline, load_battle_timeline_by_id
 from workers.facecam_detector import facecam_detector
 
@@ -141,6 +141,10 @@ class FFmpegRenderWorker:
         self.output_dir = Path(settings.SCRATCH_DIR) / "clips"
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.watermark_text = settings.WATERMARK_TEXT
+        # Bounded retries per candidate. The render loop always picks the first
+        # rows it sees, so a moment that keeps failing would otherwise starve
+        # every clip behind it.
+        self._render_failures: Dict[int, int] = {}
 
     def _headline_badge_y(self, badge_h: int) -> int:
         """Position the badge inside the reserved top band, shifted slightly down from the top edge."""
@@ -1083,6 +1087,19 @@ class FFmpegRenderWorker:
             streamer = (await db.execute(select(Streamer).where(Streamer.id == session.streamer_id))).scalar_one_or_none()
             clean_name = (streamer.display_name if streamer else "Streamer").strip() or "Streamer"
 
+            # A swept capture can never render. Retire the candidate so it stops
+            # being picked first on every pass and blocking the queue.
+            if not segment.file_path or not Path(segment.file_path).exists():
+                candidate.status = CandidateStatus.REJECTED.value
+                segment.status = SegmentStatus.FAILED.value
+                segment.error_message = "Raw capture was swept before the clip could be cut."
+                await db.commit()
+                logger.warning(
+                    f"Candidate {candidate.id}: raw capture for segment {segment.id} is "
+                    f"gone; retired it so the render queue can move on."
+                )
+                return None
+
             layout = (streamer.clip_layout if streamer and streamer.clip_layout else ClipLayout.SQUARE.value)
 
             clip_filename = f"clip_cand_{candidate.id}_{int(datetime.now(timezone.utc).timestamp())}.mp4"
@@ -1128,6 +1145,22 @@ class FFmpegRenderWorker:
             )
 
             if not rendered or not Path(clip_path).exists() or Path(clip_path).stat().st_size < 50000:
+                failures = self._render_failures.get(candidate.id, 0) + 1
+                self._render_failures[candidate.id] = failures
+                if failures >= 3:
+                    # Stop retrying a moment the encoder cannot cut, otherwise it
+                    # sits at the front of the queue forever.
+                    candidate.status = CandidateStatus.REJECTED.value
+                    await db.commit()
+                    logger.warning(
+                        f"Candidate {candidate.id}: render failed {failures} times; "
+                        f"retired it so the queue can move on."
+                    )
+                else:
+                    logger.warning(
+                        f"Candidate {candidate.id}: render failed "
+                        f"(attempt {failures}/3); will retry."
+                    )
                 return None
 
             # Trust the encoder's real duration (a stitched clip may be a little

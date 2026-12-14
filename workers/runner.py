@@ -143,7 +143,7 @@ async def render_loop():
                         ),
                         Candidate.status == CandidateStatus.SHORTLISTED.value,
                     )
-                ).limit(3)
+                ).order_by(Candidate.id.asc()).limit(3)
                 candidates = (await db.execute(stmt)).scalars().all()
 
             for cand in candidates:
