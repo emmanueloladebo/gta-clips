@@ -302,7 +302,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const providers = [
     {
       name: '9router Gateway',
-      description: 'Primary AI model for picking viral clips (openai/gpt-6-luna)',
+      description: `Primary AI model for picking viral clips (${aiSettings?.router_model_id || 'groq/openai/gpt-oss-120b'})`,
       status: isRouterActive ? 'Active' : 'Turned Off (Saving Credits)',
       isActive: isRouterActive,
       envVar: 'ROUTER_API_KEY & ROUTER_BASE_URL',
@@ -403,7 +403,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="min-w-0">
                   <div className="text-sm font-semibold text-white">9router Gateway</div>
                   <span className="mt-1 inline-block rounded-md border border-line bg-ink px-2 py-0.5 font-mono text-[10px] text-dim">
-                    {aiSettings?.router_model_id || 'openai/gpt-6-luna'}
+                    {aiSettings?.router_model_id || 'groq/openai/gpt-oss-120b'}
                   </span>
                 </div>
                 <Toggle

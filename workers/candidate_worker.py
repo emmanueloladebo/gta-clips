@@ -362,7 +362,7 @@ class GroqCandidateWorker:
         # Primary: 9router AI Gateway (OpenAI compatible)
         self.router_api_key = settings.ROUTER_API_KEY
         self.router_base_url = settings.ROUTER_BASE_URL.rstrip("/")
-        self.router_model_id = settings.ROUTER_MODEL_ID or "openai/gpt-6-luna"
+        self.router_model_id = settings.ROUTER_MODEL_ID or "groq/openai/gpt-oss-120b"
         self.model_id = self.router_model_id
 
         # Fallback: Groq / GPT-OSS
