@@ -481,6 +481,59 @@ class BattleWatcher:
                 names.append(nick)
         return names
 
+    async def _attach_avatars(self, db, participants: list) -> list:
+        """
+        Add a public avatar URL to each non-own side.
+
+        Cached in ``system_configs`` so a guest who battles often is looked up
+        once, not on every battle. Failures are silent: a missing avatar simply
+        means the tile keeps its normal look.
+        """
+        from packages.shared.models import SystemConfig
+        from TikTokLive import TikTokLiveClient
+
+        out = []
+        for participant in participants:
+            part = dict(participant)
+            if part.get("own") or part.get("avatar_url"):
+                out.append(part)
+                continue
+
+            handles = part.get("handles") or ([part.get("handle")] if part.get("handle") else [])
+            handle = ""
+            for candidate in handles:
+                if str(candidate or "").strip():
+                    handle = str(candidate).strip().lstrip("@")
+                    break
+            if not handle:
+                out.append(part)
+                continue
+
+            cache_key = f"avatar_url:{handle.lower()}"
+            row = (await db.execute(
+                select(SystemConfig).where(SystemConfig.key == cache_key)
+            )).scalar_one_or_none()
+            if row is not None and row.value:
+                part["avatar_url"] = row.value
+                out.append(part)
+                continue
+
+            try:
+                client = TikTokLiveClient(unique_id=handle)
+                url = await asyncio.wait_for(client.get_avatar_url(), timeout=12)
+            except Exception as exc:
+                logger.debug("Avatar fetch failed for %s: %s", handle, exc)
+                url = None
+            if url:
+                part["avatar_url"] = url
+                if row is None:
+                    db.add(SystemConfig(key=cache_key, value=url))
+                else:
+                    row.value = url
+                await db.commit()
+            out.append(part)
+        return out
+
     def _build_participants(self, own_key: str, keys, anchors: Dict[str, Dict[str, str]],
                             members: Optional[Dict[str, str]] = None) -> list:
         """
@@ -642,6 +695,16 @@ class BattleWatcher:
                 self._last_scores = {}
                 self._last_seen = None
                 return
+
+            # Fetch each guest's profile picture once, at battle open. TikTok
+            # does not send it on the battle event, but it is public on the
+            # profile page. Stored on the participants so a later render can fill
+            # a guest tile that would otherwise be a black box.
+            try:
+                async with AsyncSessionLocal() as adb:
+                    participants = await self._attach_avatars(adb, participants or [])
+            except Exception as exc:
+                logger.debug("Avatar lookup skipped for %s: %s", self.handle, exc)
 
             battle = LiveBattle(
                 streamer_id=self.streamer_id,

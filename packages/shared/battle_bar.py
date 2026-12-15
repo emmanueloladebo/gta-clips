@@ -114,6 +114,9 @@ class BattleSide:
     handle: str = ""
     own: bool = False
     handles: List[str] = field(default_factory=list)
+    # Public TikTok profile picture, captured at battle open. Used to fill a
+    # guest tile that has no camera instead of leaving a black box.
+    avatar_url: str = ""
 
     def label(self) -> str:
         names = [h for h in (self.handles or []) if h]
@@ -240,7 +243,13 @@ def _sides_from_participants(participants, anchor_handle: str, opponent_handle: 
         handle = str(item.get("handle") or (handles[0] if handles else ""))
         if handle and handle not in handles:
             handles.insert(0, handle)
-        sides.append(BattleSide(key=key, handle=handle, own=bool(item.get("own")), handles=handles))
+        sides.append(BattleSide(
+            key=key,
+            handle=handle,
+            own=bool(item.get("own")),
+            handles=handles,
+            avatar_url=str(item.get("avatar_url") or ""),
+        ))
     if sides:
         return sides
     return [

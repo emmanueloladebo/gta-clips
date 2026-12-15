@@ -136,6 +136,45 @@ def format_headline_card_text(headline: str, max_chars_per_line: int = 26) -> st
     return "\n".join(lines[:3])
 
 
+class _CombinedFrameSource:
+    """
+    Union of several animated overlay layers into one rawvideo stream.
+
+    FFmpeg receives a single RGBA input, so both overlays are composited here
+    rather than adding a second pipe. Mirrors the battle bar source's interface.
+    """
+
+    def __init__(self, sources: list):
+        self.sources = [s for s in sources if s is not None]
+        first = self.sources[0] if self.sources else None
+        self.width = getattr(first, "width", 1080)
+        self.height = getattr(first, "height", 1920)
+        self.fps = getattr(first, "fps", 10)
+        self.duration = getattr(first, "duration", 0.0)
+
+    def frames(self, duration: float):
+        iterators = [s.frames(duration) for s in self.sources]
+        while True:
+            layers = []
+            for iterator in iterators:
+                try:
+                    layers.append(next(iterator))
+                except StopIteration:
+                    return
+            if not layers:
+                return
+            if len(layers) == 1:
+                yield layers[0]
+                continue
+            from PIL import Image
+
+            base = Image.frombytes("RGBA", (self.width, self.height), layers[0])
+            for data in layers[1:]:
+                layer = Image.frombytes("RGBA", (self.width, self.height), data)
+                base.alpha_composite(layer)
+            yield base.tobytes()
+
+
 class FFmpegRenderWorker:
     def __init__(self):
         self.output_dir = Path(settings.SCRATCH_DIR) / "clips"
@@ -214,8 +253,11 @@ class FFmpegRenderWorker:
 
     def _run_ffmpeg_process(self, cmd: list, bar_frames: Optional[FrameSource], timeout: int) -> bool:
         """
-        Run FFmpeg, optionally streaming the animated bar into its raw-video
-        input. Nothing is written to disk for the overlay.
+        Run FFmpeg, optionally streaming animated overlays into raw-video inputs.
+
+        One overlay is the battle bar. A second (the guest tile layer) is
+        composite into the *same* frame source by the caller, so FFmpeg still
+        receives exactly one rawvideo stream and the pipes stay simple.
         """
         if bar_frames is None:
             try:
@@ -262,6 +304,82 @@ class FFmpegRenderWorker:
             return False
         return proc.returncode == 0
 
+
+    def _guest_overlay_for(
+        self,
+        clip_start_epoch: Optional[float],
+        duration: float,
+        layout_key: str,
+        battle=None,
+    ) -> Optional["GuestFrameSource"]:
+        """
+        Build the guest-tile layer for this clip, or None.
+
+        Runs only when a recording exists for the clip's own window, the battle
+        had at least one non-own side with an avatar, and a sampled frame really
+        does show an empty tile of plausible size. Any failure yields None, so a
+        render can never be broken by this feature.
+        """
+        try:
+            from workers.guest_tile import (
+                GuestFrameSource, GuestOverlay, detect_empty_tiles, load_avatar_from_bytes,
+                sample_frame,
+            )
+        except Exception:
+            return None
+
+        if battle is None or not getattr(battle, "sides", None):
+            return None
+        guests = [s for s in battle.sides if not getattr(s, "own", False)]
+        guests = [g for g in guests if getattr(g, "avatar_url", None)]
+        if not guests:
+            return None
+
+        ctx = getattr(self, "_active_render_ctx", None)
+        if not ctx:
+            return None
+        frame_path = sample_frame(ctx.get("input_file", ""), ctx.get("start_sec", 0.0) + min(1.0, duration / 2))
+        if not frame_path:
+            return None
+        try:
+            tiles = detect_empty_tiles(frame_path)
+        finally:
+            try:
+                os.unlink(frame_path)
+            except Exception:
+                pass
+        if not tiles:
+            return None
+
+        overlays = []
+        for tile, side in zip(tiles, guests):
+            avatar = None
+            url = getattr(side, "avatar_url", None)
+            if url:
+                try:
+                    import httpx as _httpx
+
+                    with _httpx.Client(timeout=10, follow_redirects=True) as client:
+                        resp = client.get(url)
+                    if resp.status_code == 200:
+                        avatar = load_avatar_from_bytes(resp.content)
+                except Exception as exc:
+                    logger.debug("Guest avatar download failed: %s", exc)
+            overlays.append(GuestOverlay(tile=tile, handle=getattr(side, "handle", ""), avatar=avatar))
+
+        if not overlays:
+            return None
+        source = GuestFrameSource(overlays, OUTPUT_W, OUTPUT_H, fps=BATTLE_OVERLAY_FPS)
+        source.duration = duration
+        logger.info("Guest tile overlay active for %d empty tile(s)", len(overlays))
+        return source
+
+    def _guest_tail(self, filter_str: str, guest_label: str) -> str:
+        """Composite the guest-avatar layer over the finished picture."""
+        # Chain off whatever the graph currently ends with, so the guest layer
+        # can sit above a battle bar as well as above a bare picture.
+        source = "final_bar" if "[final_bar]" in filter_str else "final_v"
+        return filter_str + f";[{source}][{guest_label}]overlay=0:0:format=auto[final_guest]"
 
     def _square_filter(self, badge_y: int, vlabel: str = "0:v", badge_label: str = "1:v") -> str:
         """
@@ -496,7 +614,11 @@ class FFmpegRenderWorker:
             ]
         cmd += [
             "-filter_complex", filter_str,
-            "-map", "[final_bar]" if bar_frames is not None else "[final_v]",
+            "-map", (
+                "[final_guest]" if "[final_guest]" in filter_str
+                else "[final_bar]" if "[final_bar]" in filter_str
+                else "[final_v]"
+            ),
             "-map", "0:a?",
             "-af", (
                 "aresample=async=1:first_pts=0,"
@@ -926,6 +1048,28 @@ class FFmpegRenderWorker:
             )
             if bar_frames is not None:
                 filter_str = self._bar_tail(filter_str, "2:v", self._bar_geometry(layout_key))
+
+            # A guest with no camera leaves a black tile. Fill it with their real
+            # avatar. The layer is composited into the battle bar's frame source
+            # so FFmpeg still sees one rawvideo pipe.
+            self._active_render_ctx = {"input_file": input_file, "start_sec": start_sec}
+            try:
+                guest_frames = self._guest_overlay_for(
+                    clip_start_epoch, duration_sec, layout_key, battle
+                )
+            finally:
+                self._active_render_ctx = None
+            if guest_frames is not None:
+                # Input numbering: 0 = video, 1 = badge (when present), then one
+                # rawvideo pipe. The guest layer shares that pipe, so its index
+                # follows the badge rather than being fixed.
+                guest_index = 2 if badge_file is not None else 1
+                if bar_frames is None:
+                    filter_str = self._guest_tail(filter_str, f"{guest_index}:v")
+                    bar_frames = guest_frames
+                else:
+                    bar_frames = _CombinedFrameSource([bar_frames, guest_frames])
+
             return self._run_ffmpeg(
                 input_file=input_file,
                 start_sec=start_sec,
