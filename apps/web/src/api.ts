@@ -2,7 +2,8 @@ import {
   Streamer, Clip, Candidate, DestinationAccount,
   PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile,
   ActivityEvent, AccessType, SegmentSearchItem, DailyAnalyticsResponse, DeviceSession,
-  ClipperUsageResponse
+  ClipperUsageResponse, BillingPlan, BillingPlansResponse, MySubscription,
+  BillingTransaction, ReferralProgress
 } from './types';
 
 const API_BASE = '/api';
@@ -190,6 +191,17 @@ export const api = {
   // is an attachment.
   bulkClipDownloadUrl: (ids: number[]) =>
     `${API_BASE}/clips/bulk/download?ids=${ids.join(',')}`,
+
+  // Billing
+  getBillingPlans: () => request<BillingPlansResponse>('/billing/plans'),
+  getMySubscription: () => request<MySubscription>('/billing/subscription'),
+  startCheckout: (planCode: string) =>
+    request<{ checkout_url: string; transaction_id: number }>('/billing/checkout', {
+      method: 'POST',
+      body: JSON.stringify({ plan_code: planCode }),
+    }),
+  getMyTransactions: () => request<BillingTransaction[]>('/billing/transactions'),
+  getMyReferrals: () => request<ReferralProgress>('/billing/referrals'),
 
   // Publishing
   getDestinations: () => request<DestinationAccount[]>('/publishing/destinations'),

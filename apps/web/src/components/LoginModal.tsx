@@ -7,6 +7,8 @@ interface LoginModalProps {
   onLogin: (user: string, pass: string) => Promise<void>;
   theme: Theme;
   onToggleTheme: () => void;
+  /** Optional link back to the public pricing page. */
+  onBackToPricing?: () => void;
 }
 
 const FEATURES = [
@@ -15,7 +17,7 @@ const FEATURES = [
   { icon: Wand2, title: 'Frame & caption', desc: 'Eight broadcast layouts with burned-in, on-brand headlines.' },
 ];
 
-export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, theme, onToggleTheme }) => {
+export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, theme, onToggleTheme, onBackToPricing }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -160,6 +162,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, theme, onToggle
           <p className="mt-8 text-center text-[11px] leading-relaxed text-faint">
             Access is provisioned by an administrator.
           </p>
+          {onBackToPricing && (
+            <button
+              type="button"
+              onClick={onBackToPricing}
+              className="mt-3 block w-full text-center text-[11px] font-semibold text-tally hover:underline"
+            >
+              View plans and pricing
+            </button>
+          )}
         </div>
       </main>
     </div>

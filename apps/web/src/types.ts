@@ -362,3 +362,70 @@ export interface ClipperUsageResponse {
   active_clippers: number;
   rows: ClipperUsageRow[];
 }
+
+/* ── Billing ─────────────────────────────────────────────── */
+export interface BillingPlan {
+  code: string;
+  name: string;
+  price: string;
+  currency: string;
+  included_streamers: number;
+  streamer_changes_per_month: number;
+  purchasable: boolean;
+  billing: 'prepaid' | 'recurring';
+  period_days: number;
+}
+
+export interface BillingPlansResponse {
+  currency: string;
+  plans: BillingPlan[];
+}
+
+export interface BillingAllowance {
+  included_plan: number;
+  paid_addon: number;
+  referral: number;
+  admin: number;
+  total: number;
+}
+
+export interface MySubscription {
+  plan: string | null;
+  status: string | null;
+  amount: string | null;
+  currency: string;
+  next_charge_at: string | null;
+  price_locked_until: string | null;
+  manual_renewal: boolean;
+  cancel_at_period_end: boolean;
+  allowance: BillingAllowance;
+}
+
+export interface BillingTransaction {
+  id: number;
+  date: string;
+  amount: string;
+  currency: string;
+  status: string;
+  description: string | null;
+  receipt_url: string | null;
+}
+
+export interface ReferralReward {
+  slots: number;
+  status: string;
+  starts_at: string;
+  expires_at: string | null;
+}
+
+export interface ReferralProgress {
+  code: string;
+  link: string;
+  referred: number;
+  qualified: number;
+  required_for_reward: number;
+  towards_next_reward: number;
+  rewards_earned: number;
+  reward_days: number;
+  rewards: ReferralReward[];
+}

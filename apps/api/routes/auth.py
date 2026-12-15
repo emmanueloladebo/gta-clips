@@ -5,6 +5,7 @@ Also owns the admin's view of clipper access: the terms each clipper is on, when
 they last logged in, how much they have actually downloaded, and a readable
 activity trail per person.
 """
+import logging
 from typing import Any, Dict, List, Optional
 from datetime import datetime, timezone
 
@@ -29,6 +30,8 @@ from packages.shared.activity import (
     replace_grant, summarize_activity, get_daily_analytics, trial_expiry, record_event, record_visit,
 )
 from apps.api.ratelimit import check_login_rate, check_register_rate
+
+logger = logging.getLogger("api.auth")
 from apps.api.auth import (
     verify_password, get_password_hash, create_access_token,
     require_current_user, require_admin_user, get_current_user,
@@ -112,6 +115,32 @@ async def register(
     db.add(user)
     await db.commit()
     await db.refresh(user)
+
+    # A referral code only records the relationship; it grants nothing until the
+    # referred account actually pays.
+    if payload.referral_code:
+        try:
+            from packages.shared.referrals import attach_referral
+
+            await attach_referral(db, new_user_id=user.id, code=payload.referral_code)
+        except Exception:
+            logger.warning("Could not attach referral code for new user %s", user.id, exc_info=True)
+
+    # Button up the account: no streamers and no entitlement until a plan is
+    # bought, so registration can never hand out working access.
+    try:
+        from packages.shared.billing import grant_entitlement
+
+        has_plan = await get_active_grant(db, user.id)
+        if has_plan is None:
+            await grant_entitlement(
+                db, user_id=user.id, source="admin", quantity=0,
+                reason="Self-registered; awaiting purchase", created_by="system",
+            )
+            await db.commit()
+    except Exception:
+        logger.warning("Post-signup billing setup skipped for user %s", user.id, exc_info=True)
+
     return user
 
 

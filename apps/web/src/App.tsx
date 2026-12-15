@@ -3,6 +3,8 @@ import { api, getAuthToken, removeAuthToken } from './api';
 import { Streamer, Clip, Candidate, DestinationAccount, PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile } from './types';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
+import { BillingView } from './components/BillingView';
+import { PricingPage } from './components/PricingPage';
 import { OverviewView } from './components/OverviewView';
 import { StreamersView } from './components/StreamersView';
 import { CollectionsView } from './components/CollectionsView';
@@ -32,6 +34,12 @@ export const App: React.FC = () => {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(Boolean(getAuthToken()));
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [booting, setBooting] = useState<boolean>(true);
+  // Public pricing is shown before sign-in; the login modal is one step in.
+  const [showPricing, setShowPricing] = useState<boolean>(true);
+  const [showLogin, setShowLogin] = useState<boolean>(false);
+  const [referralCode, setReferralCode] = useState<string>(
+    () => new URLSearchParams(window.location.search).get('ref') || ''
+  );
   const [currentTab, setCurrentTab] = useState<string>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [reviewClipId, setReviewClipId] = useState<number | null>(null);
@@ -291,11 +299,22 @@ export const App: React.FC = () => {
   };
 
   if (!isAuthenticated) {
+    // Public pricing is the first thing a visitor sees; sign-in is one click
+    // away and a referral code from the URL is remembered for signup.
+    if (showPricing && !showLogin) {
+      return (
+        <PricingPage
+          isAuthenticated={false}
+          onSignIn={() => setShowLogin(true)}
+        />
+      );
+    }
     return (
       <LoginModal
         onLogin={handleLogin}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onBackToPricing={() => { setShowLogin(false); setShowPricing(true); }}
       />
     );
   }
@@ -323,6 +342,7 @@ export const App: React.FC = () => {
     review: 'Review Station',
     segments: 'Segments',
     guide: 'Platform Guide',
+    billing: 'Billing',
     publishing: 'Publishing',
     storage: 'Storage',
     settings: 'Settings',
@@ -446,6 +466,8 @@ export const App: React.FC = () => {
             )}
 
             {currentTab === 'guide' && <GuideView />}
+
+            {currentTab === 'billing' && <BillingView />}
 
             {isAdmin && currentTab === 'publishing' && (
               <PublishingView

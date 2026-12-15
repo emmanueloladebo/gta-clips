@@ -19,14 +19,18 @@ async def test_health_endpoint(client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_auth_and_protected_routes(client: AsyncClient, auth_headers: dict):
-    # 0. Public registration is closed.
-    blocked = await client.post(
+    # 0. Public registration is open so the pricing page can convert. A
+    #    self-registered account must still get no working access.
+    public_signup = await client.post(
         "/api/auth/register",
         json={"username": "stranger", "email": "stranger@example.com", "password": "SecurePassword123!"},
     )
-    assert blocked.status_code == 403
+    assert public_signup.status_code == 200
+    stranger = public_signup.json()
+    assert stranger["is_admin"] is False
+    assert stranger["streamer_ids"] == []
 
-    # 1. Register a user (admin only now)
+    # 1. Register a user (also possible while signed in as admin)
     reg_resp = await client.post(
         "/api/auth/register",
         headers=auth_headers,

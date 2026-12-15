@@ -11,6 +11,7 @@ import {
   LogOut,
   Search,
   BookOpen,
+  CreditCard,
 } from 'lucide-react';
 import { StorageUsage, UserProfile } from '../types';
 import { Badge } from '../ui';
@@ -79,6 +80,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const operationsItems: NavItem[] = [
+    { id: 'billing', label: 'Billing', icon: CreditCard },
     { id: 'publishing', label: 'Publishing', icon: Send, adminOnly: true },
     { id: 'storage', label: 'Storage', icon: HardDrive, adminOnly: true },
     { id: 'settings', label: 'Settings', icon: Sliders, adminOnly: true },

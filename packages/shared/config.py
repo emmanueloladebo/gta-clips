@@ -120,7 +120,10 @@ class Settings(BaseSettings):
     AUTO_POST_ENABLED: bool = False  # Review-before-post default
     # Public self-registration is closed by default. Accounts are created by an
     # admin from Settings, which is the only path that assigns streamer access.
-    ALLOW_SELF_REGISTRATION: bool = False
+    # Public signup is open so the pricing page can convert. A self-registered
+    # account still has no streamers and no entitlement until it pays, so this
+    # never hands out working access.
+    ALLOW_SELF_REGISTRATION: bool = True
     # Used only on an empty database to create the first admin. When unset, a
     # random password is generated and logged once. There is no fixed default.
     INITIAL_ADMIN_PASSWORD: Optional[str] = None

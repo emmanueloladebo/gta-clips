@@ -19,6 +19,8 @@ class UserCreate(BaseModel):
     username: str = Field(..., min_length=3, max_length=50)
     email: str = Field(..., pattern=r"^[^@]+@[^@]+\.[^@]+$")
     password: str = Field(..., min_length=6)
+    # Referral code captured from a pricing link; never required.
+    referral_code: Optional[str] = Field(default=None, max_length=32)
 
 
 class UserLogin(BaseModel):
