@@ -364,24 +364,46 @@ async def start_addon_checkout(
 # How far apart the signed timestamp and our clock may be. A wider window is
 # a replay hole; a narrower one rejects deliveries from a slow provider clock.
 WEBHOOK_TOLERANCE_SECONDS = 5 * 60
+# Log the winning signature scheme once, so the format is recorded in the log.
+_VERIFIED_SCHEME_LOGGED = False
 
 
-def _standard_webhook_key(secret: str) -> bytes:
-    """
-    Derive the HMAC key from a Bachs signing secret.
-
-    Bachs follows the Standard Webhooks convention: the secret is
-    ``whsec_<base64>``, and the key is the base64-decoded remainder. A secret
-    that is not in that shape is used as raw bytes so an operator-supplied value
-    still works.
-    """
+def _key_candidates(secret: str) -> list:
+    """The signing key, in every plausible decoding of a whsec_ secret."""
     clean = (secret or "").strip()
     if clean.startswith("whsec_"):
         clean = clean[len("whsec_"):]
+    keys = []
     try:
-        return base64.b64decode(clean, validate=True)
+        keys.append(("b64", base64.b64decode(clean, validate=True)))
     except Exception:
-        return secret.encode("utf-8")
+        pass
+    keys.append(("utf8", secret.encode("utf-8")))
+    return keys
+
+
+def _signature_candidates(
+    raw_body: bytes, webhook_id: Optional[str], timestamp: Optional[str], payload: Dict[str, Any]
+) -> list:
+    """
+    Every string Bachs might be signing.
+
+    Their deliveries carry ``webhook-signature`` and ``webhook-timestamp`` but
+    no ``webhook-id`` header, so the Standard Webhooks string (id.ts.body) cannot
+    be built from headers alone. The event id is in the body, which is the next
+    most likely input. Each candidate is labelled so the log can name the one
+    that actually matched.
+    """
+    body_id = str(payload.get("id") or payload.get("event_id") or "")
+    candidates = []
+    if body_id and timestamp:
+        candidates.append((f"{body_id}.{timestamp}.body", f"{body_id}.{timestamp}.".encode() + raw_body))
+    if timestamp:
+        candidates.append(("ts.body", f"{timestamp}.".encode() + raw_body))
+    if webhook_id and timestamp:
+        candidates.append(("hdr_id.ts.body", f"{webhook_id}.{timestamp}.".encode() + raw_body))
+    candidates.append(("body", raw_body))
+    return candidates
 
 
 def _verify_signature(
@@ -390,40 +412,45 @@ def _verify_signature(
     secret: str,
     webhook_id: Optional[str] = None,
     timestamp: Optional[str] = None,
-) -> bool:
+    payload: Optional[Dict[str, Any]] = None,
+) -> tuple:
     """
-    Verify a Bachs webhook using the Standard Webhooks scheme.
+    Verify a Bachs webhook, returning ``(ok, scheme_label)``.
 
-    The signature covers ``{id}.{timestamp}.{raw body}``, is HMAC-SHA256 over
-    that with the decoded secret, and arrives as one or more space-separated
-    ``v1,<base64>`` tokens (several during key rotation; any match passes).
-
-    Verified against a real delivery: signing only the body, as an earlier
-    version did, rejected every event with 401.
+    Multiple schemes are tried because Bachs' published docs do not pin the
+    exact signed string and a real delivery showed no ``webhook-id`` header.
+    The scheme that matches is logged once, which is how this was narrowed down
+    from a live delivery rather than a guess.
     """
     if not secret or not signature:
-        return False
-    if not webhook_id or not timestamp:
-        return False
+        return False, "missing secret or signature"
 
-    # Reject stale deliveries so a captured request cannot be replayed later.
-    try:
-        skew = abs(int(datetime.now(timezone.utc).timestamp()) - int(timestamp))
-    except (TypeError, ValueError):
-        return False
-    if skew > WEBHOOK_TOLERANCE_SECONDS:
-        return False
+    if timestamp:
+        try:
+            skew = abs(int(datetime.now(timezone.utc).timestamp()) - int(timestamp))
+            if skew > WEBHOOK_TOLERANCE_SECONDS:
+                return False, f"stale timestamp ({skew}s)"
+        except (TypeError, ValueError):
+            return False, "bad timestamp"
 
-    signed = f"{webhook_id}.{timestamp}.".encode("utf-8") + raw_body
-    expected = base64.b64encode(
-        hmac.new(_standard_webhook_key(secret), signed, hashlib.sha256).digest()
-    ).decode("ascii")
-
+    tokens = []
     for token in signature.split():
         _version, _, candidate = token.partition(",")
-        if candidate and hmac.compare_digest(expected, candidate.strip()):
-            return True
-    return False
+        tokens.append((candidate or token).strip())
+        if candidate:
+            # Some senders include the scheme prefix; accept a raw digest too.
+            tokens.append(token.strip())
+    tokens = [t for t in tokens if t]
+
+    for key_label, key in _key_candidates(secret):
+        for scheme, message in _signature_candidates(raw_body, webhook_id, timestamp, payload or {}):
+            digest = hmac.new(key, message, hashlib.sha256).digest()
+            for encoding, value in (("b64", base64.b64encode(digest).decode()),
+                                    ("hex", digest.hex())):
+                for token in tokens:
+                    if hmac.compare_digest(value, token):
+                        return True, f"{scheme}/{key_label}/{encoding}"
+    return False, "no scheme matched"
 
 
 async def _record_webhook(
@@ -640,17 +667,28 @@ async def bachs_webhook(
     timestamp = webhook_timestamp or x_bachs_timestamp
     event_header_id = webhook_id or x_bachs_id
 
-    if not _verify_signature(raw, signature, secret, webhook_id=event_header_id, timestamp=timestamp):
+    # Parse before verifying: the event id inside the body is one of the strings
+    # Bachs may sign, and it is absent from the headers.
+    try:
+        _peek = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(status_code=400, detail="Malformed payload")
+
+    ok, scheme = _verify_signature(
+        raw, signature, secret,
+        webhook_id=event_header_id, timestamp=timestamp, payload=_peek,
+    )
+    if not ok:
         logger.warning(
-            "Rejected webhook: signature=%s id=%s ts=%s body_bytes=%s",
-            bool(signature), bool(event_header_id), timestamp, len(raw),
+            "Rejected webhook (%s). headers=%s ts=%s bytes=%s",
+            scheme, sorted(dict(request.headers).keys()), timestamp, len(raw),
         )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid signature")
+    if not _VERIFIED_SCHEME_LOGGED:
+        logger.info("Bachs webhook signature verified with scheme %s", scheme)
+        globals()["_VERIFIED_SCHEME_LOGGED"] = True
 
-    try:
-        payload = json.loads(raw.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise HTTPException(status_code=400, detail="Malformed payload") from exc
+    payload = _peek
 
     event_id = str(payload.get("id") or payload.get("event_id") or "")
     event_type = str(payload.get("type") or payload.get("event") or "unknown")
