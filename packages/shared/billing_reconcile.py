@@ -52,11 +52,14 @@ async def reconcile_pending_transactions(db, *, apply: bool = False) -> List[Dic
     from packages.shared.billing import grant_entitlement
     from packages.shared.billing_service import activate_subscription, current_plan_version
 
+    # ORM rows, not table rows: the apply path mutates them.
+    from sqlalchemy import select
+
     pending = (
         await db.execute(
-            Transaction.__table__.select().where(Transaction.status == TransactionStatus.PENDING.value)
+            select(Transaction).where(Transaction.status == TransactionStatus.PENDING.value)
         )
-    ).all()
+    ).scalars().all()
 
     results: List[Dict[str, Any]] = []
     for row in pending:
@@ -106,8 +109,10 @@ async def reconcile_pending_transactions(db, *, apply: bool = False) -> List[Dic
                 results.append({"transaction_id": row.id, "outcome": "user missing"})
                 continue
 
+            from datetime import datetime, timezone
+
             row.status = TransactionStatus.SUCCEEDED.value
-            row.verified_at = row.verified_at or None
+            row.verified_at = datetime.now(timezone.utc)
             await db.commit()
 
             if kind == "Addon":
