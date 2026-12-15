@@ -376,3 +376,43 @@ async def test_a_name_arriving_after_the_scores_is_still_written(db_session: Asy
     assert battle.anchor_handle == watcher.handle
     assert battle.opponent_handle == "mmeso07"
 
+
+
+def test_guest_avatar_is_read_from_the_event_not_scraped():
+    """
+    The avatar must come from the live event.
+
+    Fetching the public profile page from the server returns 403, which is why an
+    earlier version stored no avatars at all. The event carries the CDN URL even
+    for guests whose display id is empty, which is the case that matters.
+    """
+    from types import SimpleNamespace
+
+    from workers.battle_worker import BattleWatcher, _avatar_url_from_user
+
+    image = SimpleNamespace(url_list=["https://p16-sign.tiktokcdn.com/g.jpeg"])
+    guest = SimpleNamespace(
+        user_id="6806379389968008198", display_id="", nick_name="", room_id="0",
+        avatar_thumb=image, avatar_medium=image, avatar_large=image,
+    )
+
+    assert _avatar_url_from_user(guest).startswith("https://p16-sign.tiktokcdn.com/")
+
+    anchors = BattleWatcher._anchors_from_event(
+        SimpleNamespace(anchors_info=[SimpleNamespace(value=SimpleNamespace(user=guest))])
+    )
+    # A guest with no handle but a picture is still identifiable.
+    assert anchors["6806379389968008198"]["display_id"] == ""
+    assert anchors["6806379389968008198"]["avatar_url"].endswith("g.jpeg")
+
+
+def test_a_user_without_an_avatar_yields_nothing():
+    from types import SimpleNamespace
+
+    from workers.battle_worker import _avatar_url_from_user
+
+    bare = SimpleNamespace(
+        user_id="1", display_id="x", nick_name="",
+        avatar_thumb=None, avatar_medium=None, avatar_large=None,
+    )
+    assert _avatar_url_from_user(bare) == ""

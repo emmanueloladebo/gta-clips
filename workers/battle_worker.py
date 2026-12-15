@@ -52,6 +52,30 @@ BATTLE_TYPE_TEAM = 2
 _CLIENT_AVAILABLE: Optional[bool] = None
 
 
+def _avatar_url_from_user(user) -> str:
+    """
+    The user's profile picture URL, taken from the live event itself.
+
+    TikTok sends avatars as ImageModel objects holding a list of CDN URLs, the
+    first being the smallest. Falls back through medium and large, and returns
+    "" when the user has none (private or hidden guests).
+
+    This is read from the event rather than by fetching the public profile page:
+    from a datacenter IP TikTok answers that request with 403, which is why an
+    earlier version stored no avatars at all.
+    """
+    for attr in ("avatar_thumb", "avatar_medium", "avatar_large"):
+        image = getattr(user, attr, None)
+        if image is None:
+            continue
+        for url in (getattr(image, "url_list", None) or []):
+            url = str(url or "").strip()
+            if url.startswith("http"):
+                return url
+    return ""
+
+
+
 def _aware(value: Optional[datetime]) -> Optional[datetime]:
     """SQLite hands back naive datetimes; they were stored as UTC."""
     if value is not None and value.tzinfo is None:
@@ -231,6 +255,10 @@ class BattleWatcher:
                 "display_id": (getattr(user, "display_id", "") or "").strip(),
                 "nick_name": (getattr(user, "nick_name", "") or "").strip(),
                 "room_id": str(getattr(user, "room_id", "") or ""),
+                # The event already carries the profile picture on the CDN.
+                # Reading it here is reliable; fetching the public profile page
+                # from this server is not (TikTok returns 403).
+                "avatar_url": _avatar_url_from_user(user),
             }
         return anchors
 
@@ -483,54 +511,20 @@ class BattleWatcher:
 
     async def _attach_avatars(self, db, participants: list) -> list:
         """
-        Add a public avatar URL to each non-own side.
+        Fill in any avatar the event did not carry.
 
-        Cached in ``system_configs`` so a guest who battles often is looked up
-        once, not on every battle. Failures are silent: a missing avatar simply
-        means the tile keeps its normal look.
+        TikTok includes the profile picture on the battle event, so most sides
+        already have one by this point. The public profile page is deliberately
+        not scraped: from a datacenter IP TikTok answers 403, which silently
+        produced no avatars at all.
         """
-        from packages.shared.models import SystemConfig
-        from TikTokLive import TikTokLiveClient
-
         out = []
         for participant in participants:
             part = dict(participant)
-            if part.get("own") or part.get("avatar_url"):
-                out.append(part)
-                continue
-
-            handles = part.get("handles") or ([part.get("handle")] if part.get("handle") else [])
-            handle = ""
-            for candidate in handles:
-                if str(candidate or "").strip():
-                    handle = str(candidate).strip().lstrip("@")
-                    break
-            if not handle:
-                out.append(part)
-                continue
-
-            cache_key = f"avatar_url:{handle.lower()}"
-            row = (await db.execute(
-                select(SystemConfig).where(SystemConfig.key == cache_key)
-            )).scalar_one_or_none()
-            if row is not None and row.value:
-                part["avatar_url"] = row.value
-                out.append(part)
-                continue
-
-            try:
-                client = TikTokLiveClient(unique_id=handle)
-                url = await asyncio.wait_for(client.get_avatar_url(), timeout=12)
-            except Exception as exc:
-                logger.debug("Avatar fetch failed for %s: %s", handle, exc)
-                url = None
-            if url:
-                part["avatar_url"] = url
-                if row is None:
-                    db.add(SystemConfig(key=cache_key, value=url))
-                else:
-                    row.value = url
-                await db.commit()
+            if not part.get("own") and not part.get("avatar_url"):
+                logger.debug(
+                    "No avatar on the event for %s", part.get("handle") or part.get("key")
+                )
             out.append(part)
         return out
 
@@ -554,6 +548,17 @@ class BattleWatcher:
             if own and not handles and self.handle:
                 handles = [self.handle]
                 member_ids = member_ids or [key]
+            avatar_url = ""
+            for member in member_ids:
+                candidate = (anchors.get(str(member)) or {}).get("avatar_url") or ""
+                if candidate:
+                    avatar_url = candidate
+                    break
+            if not avatar_url and handles:
+                match = next((m for m in anchors.values()
+                              if m.get("display_id") in handles), None)
+                avatar_url = (match or {}).get("avatar_url") or ""
+
             participants.append({
                 "key": key,
                 "handle": handles[0] if handles else "",
@@ -561,6 +566,7 @@ class BattleWatcher:
                 "nicknames": nicknames,
                 "members": member_ids,
                 "own": own,
+                "avatar_url": avatar_url,
             })
         return participants
 
