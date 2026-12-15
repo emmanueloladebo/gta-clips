@@ -77,11 +77,11 @@ async def list_plans(
             "currency": version.currency,
             "included_streamers": version.included_streamers,
             "streamer_changes_per_month": version.streamer_changes_per_month,
-            "purchasable": bool(version.provider_product_id)
-            and (version.interval == "one_time" or billing.recurring_plans_sellable()),
-            "recurring_ngn_available": (
-                version.interval == "one_time" or billing.recurring_plans_sellable()
-            ),
+            # Prepaid model: every plan is a one-time purchase, so a linked
+            # product is the only requirement.
+            "purchasable": bool(version.provider_product_id),
+            "billing": "prepaid" if version.interval == "one_time" else "recurring",
+            "period_days": settings.PREPAID_PERIOD_DAYS,
         })
     return {"currency": settings.BILLING_CURRENCY, "plans": out}
 

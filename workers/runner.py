@@ -220,6 +220,13 @@ async def access_loop():
             async with AsyncSessionLocal() as db:
                 await expire_due_grants(db)
                 await expire_due_billing(db)
+                # Prepaid access never auto-renews, so the reminder is the only
+                # thing that keeps a customer from lapsing unexpectedly.
+                from packages.shared.billing_reminders import send_renewal_reminders
+
+                sent = await send_renewal_reminders(db)
+                if sent:
+                    logger.info(f"Renewal reminders sent: {len(sent)}")
         except Exception as e:
             logger.error(f"Error in access expiry loop: {e}")
         await asyncio.sleep(300)  # Every 5 minutes

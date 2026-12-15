@@ -169,6 +169,11 @@ class Settings(BaseSettings):
     # NGN_SUBSCRIPTIONS_NOT_AVAILABLE. Keep this False until they enable it;
     # monthly plans are then shown as unavailable rather than failing at checkout.
     BILLING_NGN_RECURRING_ENABLED: bool = False
+    # Prepaid term: one payment covers this many days of access. Renewal is a
+    # deliberate customer action, never an automatic charge.
+    PREPAID_PERIOD_DAYS: int = 30
+    # Days before expiry to email a renewal reminder.
+    PREPAID_REMINDER_DAYS: int = 3
     # Launch-price protection window applied at first successful payment.
     PRICE_LOCK_MONTHS: int = 3
     # Referral programme

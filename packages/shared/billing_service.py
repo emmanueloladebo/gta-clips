@@ -41,7 +41,9 @@ from packages.shared.models import (
 
 logger = logging.getLogger("billing")
 
-# Seed catalogue. Prices are NGN and editable from the admin surface; these are
+# Seed catalogue. NGN, prepaid: every plan is a one-time purchase that covers a
+# 30-day period, because the provider does not offer naira recurring billing and
+# the market prefers paying month by month. Prices are editable; these are
 # launch defaults, not hardcoded truth.
 DEFAULT_PLANS = [
     # code, name, monthly NGN, included streamers, streamer changes, sort
@@ -89,6 +91,8 @@ async def seed_default_plans(db: AsyncSession) -> int:
                 amount=amount,
                 included_streamers=slots,
                 streamer_changes_per_month=changes,
+                # Prepaid: one payment covers PREPAID_PERIOD_DAYS.
+                interval="one_time",
                 is_launch_price=True,
                 created_by="system",
             ))
@@ -167,8 +171,8 @@ async def activate_subscription(
     plan_version: PlanVersion,
     provider_subscription_id: Optional[str] = None,
     provider_customer_id: Optional[str] = None,
-    manual_renewal: bool = False,
-    period_days: int = 30,
+    manual_renewal: bool = True,
+    period_days: int = 0,
     actor: str = "system",
 ) -> Subscription:
     """
@@ -181,7 +185,9 @@ async def activate_subscription(
     from packages.shared.activity import replace_grant
 
     now = datetime.now(timezone.utc)
-    period_end = now + timedelta(days=max(1, period_days))
+    # Prepaid: a one-time payment buys this many days of access.
+    period_days = period_days or max(1, int(settings.PREPAID_PERIOD_DAYS))
+    period_end = now + timedelta(days=period_days)
     locked_until = now + timedelta(days=30 * max(0, int(settings.PRICE_LOCK_MONTHS)))
 
     existing = (
