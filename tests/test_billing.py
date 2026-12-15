@@ -139,7 +139,7 @@ async def test_seed_plans_is_idempotent_and_never_edits_prices(db_session):
     version = await billing_service.current_plan_version(db_session, "clipper")
     assert version is not None
     assert version.currency == "NGN"
-    assert version.amount == Decimal("19000.00")
+    assert version.amount == Decimal("17000.00")
     assert version.included_streamers == 3
     # No Bachs product id yet, so it is not sellable.
     assert version.provider_product_id is None
@@ -202,10 +202,10 @@ async def test_activation_replaces_plan_entitlement_not_stacks(db_session):
 
 
 def test_money_is_decimal_string_never_minor_units():
-    assert money(Decimal("8000.00")) == {"amount": "8000.00", "currency": "NGN"}
-    assert money("6500.5") == {"amount": "6500.50", "currency": "NGN"}
+    assert money(Decimal("7000.00")) == {"amount": "7000.00", "currency": "NGN"}
+    assert money("5500.5") == {"amount": "5500.50", "currency": "NGN"}
     # Kobo would be 800000; the contract is naira with decimals.
-    assert money(8000)["amount"] == "8000.00"
+    assert money(7000)["amount"] == "7000.00"
 
 
 @pytest.mark.asyncio

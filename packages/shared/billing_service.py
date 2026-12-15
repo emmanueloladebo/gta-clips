@@ -45,11 +45,11 @@ logger = logging.getLogger("billing")
 # launch defaults, not hardcoded truth.
 DEFAULT_PLANS = [
     # code, name, monthly NGN, included streamers, streamer changes, sort
-    ("single", "Single", Decimal("8000.00"), 1, 2, 1),
-    ("clipper", "Clipper", Decimal("19000.00"), 3, 2, 2),
-    ("power", "Power Clipper", Decimal("32000.00"), 5, 2, 3),
+    ("single", "Single", Decimal("7000.00"), 1, 2, 1),
+    ("clipper", "Clipper", Decimal("17000.00"), 3, 2, 2),
+    ("power", "Power Clipper", Decimal("28000.00"), 5, 2, 3),
 ]
-DEFAULT_ADDON_STREAMER = ("extra_streamer", "Additional streamer", Decimal("6500.00"))
+DEFAULT_ADDON_STREAMER = ("extra_streamer", "Additional streamer", Decimal("5500.00"))
 
 
 def _utc(value: Optional[datetime]) -> Optional[datetime]:
