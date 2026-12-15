@@ -112,7 +112,8 @@ async def _seed_streamer_addon(db: AsyncSession) -> None:
         name=DEFAULT_ADDON_STREAMER[1],
         currency=settings.BILLING_CURRENCY,
         amount=DEFAULT_ADDON_STREAMER[2],
-        interval="monthly",
+        # Purchased once for a 30-day period, not an auto-renewing line item.
+        interval="one_time",
         kind="streamer_slot",
         # Not sellable until its Bachs product id is filled in.
         is_active=False,
