@@ -49,11 +49,14 @@ router = APIRouter(prefix="/api/billing", tags=["billing"])
 # Catalogue (customer-facing)
 # --------------------------------------------------------------------------- #
 @router.get("/plans")
-async def list_plans(
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user),
-):
-    """Public price list: the current version of every active plan."""
+async def list_plans(db: AsyncSession = Depends(get_db)):
+    """
+    Public price list: the current version of every active plan.
+
+    Deliberately unauthenticated — the pricing page is the first thing a
+    visitor sees, before they have an account. It exposes only names and
+    prices, never customer data.
+    """
     plans = (
         await db.execute(select(Plan).where(Plan.is_active == True).order_by(Plan.sort_order.asc()))  # noqa: E712
     ).scalars().all()
