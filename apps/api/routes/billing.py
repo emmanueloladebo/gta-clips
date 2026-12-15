@@ -1,0 +1,548 @@
+"""
+Billing API: catalogue, checkout, subscription state, referrals, and the
+provider webhook.
+
+Security posture:
+* Every amount comes from the server-side plan catalogue; the client never sends
+  one.
+* A customer returning from checkout grants nothing. Access is only written from
+  a webhook whose signature verified.
+* Webhook events are recorded under a unique provider id before processing, so
+  duplicates and replays cannot double-apply.
+* Admin-only routes use the existing role dependency.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from apps.api.auth import require_admin_user, require_current_user
+from packages.shared import billing, billing_service
+from packages.shared.bachs import ProviderNotConfigured, ProviderNotSupported, bachs
+from packages.shared.config import settings
+from packages.shared.database import get_db
+from packages.shared.enums import SubscriptionStatus, TransactionStatus
+from packages.shared.models import (
+    BillingAudit,
+    Plan,
+    PlanVersion,
+    Subscription,
+    Transaction,
+    User,
+    WebhookEvent,
+)
+
+logger = logging.getLogger("api.billing")
+router = APIRouter(prefix="/api/billing", tags=["billing"])
+
+
+# --------------------------------------------------------------------------- #
+# Catalogue (customer-facing)
+# --------------------------------------------------------------------------- #
+@router.get("/plans")
+async def list_plans(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+):
+    """Public price list: the current version of every active plan."""
+    plans = (
+        await db.execute(select(Plan).where(Plan.is_active == True).order_by(Plan.sort_order.asc()))  # noqa: E712
+    ).scalars().all()
+
+    out = []
+    for plan in plans:
+        version = (
+            await db.execute(
+                select(PlanVersion)
+                .where(PlanVersion.plan_id == plan.id)
+                .order_by(PlanVersion.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if version is None:
+            continue
+        out.append({
+            "code": plan.code,
+            "name": plan.name,
+            "price": str(version.amount),
+            "currency": version.currency,
+            "included_streamers": version.included_streamers,
+            "streamer_changes_per_month": version.streamer_changes_per_month,
+            "purchasable": bool(version.provider_product_id),
+        })
+    return {"currency": settings.BILLING_CURRENCY, "plans": out}
+
+
+# --------------------------------------------------------------------------- #
+# Current subscription (customer-facing)
+# --------------------------------------------------------------------------- #
+@router.get("/subscription")
+async def my_subscription(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+):
+    """Everything the billing panel shows for the signed-in customer."""
+    subscription = (
+        await db.execute(
+            select(Subscription)
+            .where(Subscription.user_id == user.id)
+            .order_by(Subscription.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    plan_name = None
+    amount = None
+    currency = settings.BILLING_CURRENCY
+    if subscription and subscription.plan_version_id:
+        version = await db.get(PlanVersion, subscription.plan_version_id)
+        if version is not None:
+            amount = str(version.amount)
+            currency = version.currency
+            plan = await db.get(Plan, version.plan_id)
+            plan_name = plan.name if plan else None
+
+    breakdown = await billing.allowance_breakdown(db, user.id)
+    return {
+        "plan": plan_name,
+        "status": subscription.status if subscription else None,
+        "amount": amount,
+        "currency": currency,
+        "next_charge_at": subscription.current_period_end if subscription else None,
+        "price_locked_until": subscription.price_locked_until if subscription else None,
+        "manual_renewal": bool(subscription.manual_renewal) if subscription else False,
+        "cancel_at_period_end": bool(subscription.cancel_at_period_end) if subscription else False,
+        "allowance": breakdown,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Checkout
+# --------------------------------------------------------------------------- #
+class CheckoutRequest(BaseModel):
+    plan_code: str
+
+
+@router.post("/checkout")
+async def start_checkout(
+    payload: CheckoutRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+):
+    """
+    Create a hosted checkout for a plan.
+
+    The price is resolved from the stored plan version, never from the request.
+    """
+    version = await billing_service.current_plan_version(db, payload.plan_code)
+    if version is None:
+        raise HTTPException(status_code=404, detail="That plan does not exist")
+    if not version.provider_product_id:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This plan is not on the payment catalogue yet, so it cannot be sold. "
+                "An administrator needs to link it to a Bachs product."
+            ),
+        )
+    if not bachs.configured:
+        raise HTTPException(status_code=503, detail="Payments are not configured on this server")
+
+    base = settings.PUBLIC_BASE_URL.rstrip("/")
+    transaction = await billing_service.record_transaction(
+        db,
+        user_id=user.id,
+        amount=version.amount,
+        currency=version.currency,
+        description=f"Plan: {payload.plan_code}",
+    )
+    await db.commit()
+
+    # Deterministic per transaction, so a retried request cannot double-charge.
+    idempotency = hashlib.sha256(f"checkout:{transaction.id}".encode()).hexdigest()[:40]
+
+    try:
+        session = await bachs.create_checkout_session(
+            product_ids=[version.provider_product_id],
+            customer={"email": user.email, "name": user.username},
+            success_url=f"{base}/?billing=success",
+            cancel_url=f"{base}/?billing=cancelled",
+            metadata={"user_id": str(user.id), "transaction_id": str(transaction.id)},
+            idempotency_key=idempotency,
+            billing_currency=version.currency,
+        )
+    except ProviderNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:  # provider error
+        transaction.status = TransactionStatus.FAILED.value
+        transaction.failure_reason = str(exc)[:400]
+        await db.commit()
+        raise HTTPException(status_code=502, detail="The payment provider rejected the checkout") from exc
+
+    transaction.provider_checkout_id = session.get("checkout_id")
+    await db.commit()
+
+    return {
+        "checkout_url": session.get("checkout_url"),
+        "transaction_id": transaction.id,
+    }
+
+
+@router.get("/transactions")
+async def my_transactions(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+):
+    """The customer's own payment history."""
+    rows = (
+        await db.execute(
+            select(Transaction)
+            .where(Transaction.user_id == user.id)
+            .order_by(Transaction.id.desc())
+            .limit(100)
+        )
+    ).scalars().all()
+    return [
+        {
+            "id": row.id,
+            "date": row.created_at,
+            "amount": str(row.amount),
+            "currency": row.currency,
+            "status": row.status,
+            "description": row.description,
+            "receipt_url": row.receipt_url,
+        }
+        for row in rows
+    ]
+
+
+# --------------------------------------------------------------------------- #
+# Referrals
+# --------------------------------------------------------------------------- #
+@router.get("/referrals")
+async def my_referrals(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+):
+    from packages.shared.referrals import referral_progress
+
+    return await referral_progress(db, user.id)
+
+
+# --------------------------------------------------------------------------- #
+# Webhook
+# --------------------------------------------------------------------------- #
+def _verify_signature(raw_body: bytes, signature: Optional[str], secret: str) -> bool:
+    """
+    Verify a Bachs webhook signature.
+
+    Bachs documents that each endpoint has a signing secret but does not publish
+    the header or the digest format on the pages inspected. This implements the
+    conventional HMAC-SHA256 over the raw body with a constant-time compare, and
+    rejects everything when no secret is configured. **This must be confirmed
+    against a real sandbox delivery before it is trusted in production.**
+    """
+    if not secret or not signature:
+        return False
+    expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature.strip())
+
+
+async def _record_webhook(
+    db: AsyncSession, event_id: str, event_type: str, payload: Dict[str, Any]
+) -> Optional[WebhookEvent]:
+    """Insert the event once. Returns None when it was already seen."""
+    existing = (
+        await db.execute(select(WebhookEvent).where(WebhookEvent.event_id == event_id))
+    ).scalar_one_or_none()
+    if existing is not None:
+        return None
+    row = WebhookEvent(event_id=event_id, event_type=event_type, payload=payload)
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+async def _handle_collection_succeeded(db: AsyncSession, payload: Dict[str, Any]) -> str:
+    """
+    Fulfil a verified payment: activate the subscription it paid for.
+
+    The user and plan come from our own metadata where present, and every lookup
+    is scoped to a real subscription record; an event we cannot map is recorded
+    and ignored rather than guessing.
+    """
+    data = payload.get("data") or payload
+    metadata = data.get("metadata") or {}
+    user_id = metadata.get("user_id")
+    transaction_id = metadata.get("transaction_id")
+
+    # Amount check: never trust an event whose amount disagrees with our record.
+    amount = data.get("amount")
+    currency = data.get("currency")
+
+    transaction = None
+    if transaction_id:
+        try:
+            transaction = await db.get(Transaction, int(transaction_id))
+        except (TypeError, ValueError):
+            transaction = None
+
+    if transaction is None and user_id:
+        try:
+            transaction = (
+                await db.execute(
+                    select(Transaction)
+                    .where(Transaction.user_id == int(user_id))
+                    .order_by(Transaction.id.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+        except (TypeError, ValueError):
+            transaction = None
+
+    if transaction is None:
+        return "ignored: no matching transaction"
+
+    if amount is not None and str(amount).split(".")[0] != str(transaction.amount).split(".")[0]:
+        logger.error(
+            "Webhook amount mismatch for transaction %s: provider %s vs recorded %s",
+            transaction.id, amount, transaction.amount,
+        )
+        return "rejected: amount mismatch"
+
+    user = await db.get(User, transaction.user_id)
+    if user is None:
+        return "ignored: user missing"
+
+    plan_code = (transaction.description or "").split(":", 1)[-1].strip()
+    version = await billing_service.current_plan_version(db, plan_code)
+    if version is None:
+        return "ignored: plan missing"
+
+    transaction.status = TransactionStatus.SUCCEEDED.value
+    transaction.provider_reference = data.get("id") or data.get("reference")
+    transaction.verified_at = datetime.now(timezone.utc)
+    await db.commit()
+
+    await billing_service.activate_subscription(
+        db,
+        user=user,
+        plan_version=version,
+        provider_subscription_id=data.get("subscription_id"),
+        provider_customer_id=data.get("customer_id"),
+        # A one-time naira payment is a prepaid period, not auto-renewal.
+        manual_renewal=bool(data.get("one_time")) or currency == "NGN",
+    )
+    return f"activated subscription for user {user.id}"
+
+
+@router.post("/webhooks/bachs")
+async def bachs_webhook(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    x_bachs_signature: Optional[str] = Header(default=None),
+):
+    """
+    Receive a Bachs event.
+
+    Returns 2xx for anything already handled so the provider stops retrying, and
+    401 only when the signature is invalid.
+    """
+    raw = await request.body()
+    secret = (settings.BACHS_WEBHOOK_SECRET or bachs.webhook_secret or "").strip()
+
+    if not _verify_signature(raw, x_bachs_signature, secret):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid signature")
+
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Malformed payload") from exc
+
+    event_id = str(payload.get("id") or payload.get("event_id") or "")
+    event_type = str(payload.get("type") or payload.get("event") or "unknown")
+    if not event_id:
+        # Without a stable id we cannot dedupe, so refuse rather than risk a replay.
+        raise HTTPException(status_code=400, detail="Event id is required")
+
+    row = await _record_webhook(db, event_id, event_type, payload)
+    if row is None:
+        return {"status": "duplicate"}
+
+    try:
+        if event_type in ("collection.succeeded", "payment.succeeded"):
+            result = await _handle_collection_succeeded(db, payload)
+        elif event_type in ("collection.failed", "payment.failed"):
+            data = payload.get("data") or {}
+            metadata = data.get("metadata") or {}
+            try:
+                user_id = int(metadata.get("user_id"))
+            except (TypeError, ValueError):
+                user_id = None
+            if user_id:
+                await billing_service.mark_subscription_past_due(db, user_id=user_id)
+                result = f"marked user {user_id} past due"
+            else:
+                result = "ignored: no user"
+        else:
+            result = "ignored: unhandled event type"
+        row.processed_at = datetime.now(timezone.utc)
+    except Exception as exc:  # keep the record for inspection
+        row.error = str(exc)[:1000]
+        logger.exception("Webhook %s failed", event_id)
+        result = "error"
+    await db.commit()
+    return {"status": result}
+
+
+# --------------------------------------------------------------------------- #
+# Admin
+# --------------------------------------------------------------------------- #
+class PlanVersionRequest(BaseModel):
+    plan_code: str
+    amount: str
+    included_streamers: int
+    streamer_changes_per_month: int = 2
+    provider_product_id: Optional[str] = None
+
+
+@router.post("/admin/plan-versions")
+async def create_plan_version(
+    payload: PlanVersionRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    """
+    Publish a new price for a plan.
+
+    A new immutable version is created; existing subscriptions keep the version
+    they are on, which is how a price change cannot rewrite history.
+    """
+    from decimal import Decimal, InvalidOperation
+
+    plan = (await db.execute(select(Plan).where(Plan.code == payload.plan_code))).scalar_one_or_none()
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Plan not found")
+    try:
+        amount = Decimal(payload.amount)
+    except (InvalidOperation, TypeError) as exc:
+        raise HTTPException(status_code=400, detail="Amount must be a decimal string") from exc
+    if amount <= 0:
+        raise HTTPException(status_code=400, detail="Amount must be positive")
+
+    previous = await billing_service.current_plan_version(db, payload.plan_code)
+    version = PlanVersion(
+        plan_id=plan.id,
+        currency=settings.BILLING_CURRENCY,
+        amount=amount,
+        included_streamers=max(1, payload.included_streamers),
+        streamer_changes_per_month=max(0, payload.streamer_changes_per_month),
+        provider_product_id=(payload.provider_product_id or "").strip() or None,
+        created_by=admin.username,
+    )
+    db.add(version)
+    db.add(BillingAudit(
+        actor=admin.username,
+        action="plan_price_changed",
+        target_type="plan",
+        target_id=str(plan.id),
+        before_json={"amount": str(previous.amount) if previous else None},
+        after_json={"amount": str(amount), "currency": settings.BILLING_CURRENCY},
+        reason=f"New version for {plan.code}",
+    ))
+    await db.commit()
+    await db.refresh(version)
+    return {
+        "plan_version_id": version.id,
+        "amount": str(version.amount),
+        "currency": version.currency,
+        "note": "Existing subscriptions stay on their previous version.",
+    }
+
+
+@router.get("/admin/overview")
+async def admin_overview(
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    return await billing_service.billing_overview(db)
+
+
+@router.get("/admin/users/{user_id}/billing")
+async def admin_user_billing(
+    user_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    user = await db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    subscription = (
+        await db.execute(
+            select(Subscription)
+            .where(Subscription.user_id == user_id)
+            .order_by(Subscription.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return {
+        "user_id": user_id,
+        "username": user.username,
+        "allowance": await billing.allowance_breakdown(db, user_id),
+        "assigned_streamers": await billing.assigned_streamer_count(db, user_id),
+        "subscription": {
+            "status": subscription.status if subscription else None,
+            "period_end": subscription.current_period_end if subscription else None,
+            "price_locked_until": subscription.price_locked_until if subscription else None,
+            "manual_renewal": bool(subscription.manual_renewal) if subscription else False,
+            "is_grandfathered": bool(subscription.is_grandfathered) if subscription else False,
+        } if subscription else None,
+    }
+
+
+@router.post("/admin/users/{user_id}/entitlements")
+async def admin_grant_entitlement(
+    user_id: int,
+    quantity: int = 1,
+    days: Optional[int] = None,
+    reason: str = "",
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    """Grant free slots. Requires a reason and is audit-logged."""
+    if not reason.strip():
+        raise HTTPException(status_code=400, detail="A reason is required for a manual grant")
+    user = await db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    expires = datetime.now(timezone.utc) + timedelta(days=days) if days else None
+    await billing.grant_entitlement(
+        db,
+        user_id=user_id,
+        source="admin",
+        quantity=max(1, quantity),
+        expires_at=expires,
+        reason=reason,
+        created_by=admin.username,
+    )
+    db.add(BillingAudit(
+        actor=admin.username,
+        action="grant_entitlement",
+        target_type="user",
+        target_id=str(user_id),
+        after_json={"quantity": quantity, "expires_at": expires.isoformat() if expires else None},
+        reason=reason,
+    ))
+    await db.commit()
+    return {"allowance": await billing.allowance_breakdown(db, user_id)}

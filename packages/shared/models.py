@@ -3,9 +3,10 @@ SQLAlchemy Async database models for the livestream clipping platform.
 """
 from datetime import datetime, timezone
 from typing import List, Optional, Any
+from decimal import Decimal
 from sqlalchemy import (
     String, Integer, BigInteger, Float, Boolean, Text, JSON, DateTime, ForeignKey, Index,
-    Enum as SQLEnum
+    Numeric, Enum as SQLEnum
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -445,3 +446,217 @@ class HeadlineEdit(Base):
     # distiller knows which edits are new.
     distilled_version: Mapped[int] = mapped_column(Integer, default=0, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+# ===========================================================================
+# Billing
+#
+# Money is stored as NUMERIC(12, 2) in NGN. Bachs sends decimal strings and
+# explicitly forbids minor units, so floats are never used. Every table here is
+# additive: nothing in the clipping pipeline reads it except the entitlement
+# ceiling check on streamer assignment.
+# ===========================================================================
+
+
+class Plan(Base):
+    """
+    A purchasable plan. Prices and limits live on immutable PlanVersion rows,
+    so editing a plan can never rewrite an existing customer's agreed price.
+    """
+
+    __tablename__ = "plans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    included_streamers: Mapped[int] = mapped_column(Integer, default=1)
+    streamer_changes_per_month: Mapped[int] = mapped_column(Integer, default=2)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class PlanVersion(Base):
+    """
+    An immutable price/limit snapshot of a plan.
+
+    A subscription points at a version, which is what makes launch-price
+    protection and "never silently change the amount" mechanically true.
+    """
+
+    __tablename__ = "plan_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    plan_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("plans.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    currency: Mapped[str] = mapped_column(String(8), default="NGN", nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    included_streamers: Mapped[int] = mapped_column(Integer, default=1)
+    streamer_changes_per_month: Mapped[int] = mapped_column(Integer, default=2)
+    interval: Mapped[str] = mapped_column(String(16), default="monthly")
+    is_launch_price: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Bachs product id for this exact price point. Null until the catalogue entry
+    # exists; a version without one cannot be sold.
+    provider_product_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+
+class Subscription(Base):
+    """One customer's subscription. Access itself still flows through AccessGrant."""
+
+    __tablename__ = "subscriptions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    plan_version_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("plan_versions.id", ondelete="SET NULL"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    current_period_start: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    current_period_end: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    cancel_at_period_end: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Launch-price protection: the customer keeps the agreed price until this.
+    price_locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    provider_subscription_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
+    provider_customer_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    # True when the customer paid once and must renew manually (e.g. NGN transfer).
+    manual_renewal: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Grandfathered accounts migrated from the old access model.
+    is_grandfathered: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+
+class StreamerEntitlement(Base):
+    """
+    One source of streamer slots.
+
+    The effective allowance is the sum of the active rows; it is never stored as
+    a number on the user or the plan, so a temporary reward cannot outlive its
+    own expiry date.
+    """
+
+    __tablename__ = "streamer_entitlements"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    subscription_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("subscriptions.id", ondelete="SET NULL"), nullable=True
+    )
+    source: Mapped[str] = mapped_column(String(16), default="plan", index=True)
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(16), default="active", index=True)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class Addon(Base):
+    """A priced extra. Only add-ons whose feature actually exists may be active."""
+
+    __tablename__ = "addons"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), default="NGN")
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    interval: Mapped[str] = mapped_column(String(16), default="monthly")
+    # "streamer_slot" is the only kind wired to a real feature today.
+    kind: Mapped[str] = mapped_column(String(32), default="streamer_slot")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    provider_product_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class Transaction(Base):
+    """A payment attempt or receipt mapped to its gateway reference."""
+
+    __tablename__ = "transactions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    subscription_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("subscriptions.id", ondelete="SET NULL"), nullable=True
+    )
+    provider: Mapped[str] = mapped_column(String(32), default="bachs")
+    provider_checkout_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
+    provider_reference: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), default="NGN")
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    description: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    receipt_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+    # Set only by a verified provider callback, never by an admin edit.
+    verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    failure_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+
+class WebhookEvent(Base):
+    """Every provider callback, recorded once. The unique id is the dedupe guard."""
+
+    __tablename__ = "webhook_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    provider: Mapped[str] = mapped_column(String(32), default="bachs")
+    event_id: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    payload: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    processed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+
+class ReferralCode(Base):
+    __tablename__ = "referral_codes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True, index=True
+    )
+    code: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class Referral(Base):
+    __tablename__ = "referrals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    referrer_user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    referred_user_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, unique=True
+    )
+    code: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    # pending -> signed_up -> qualified (paid) -> rejected
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    qualified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class BillingAudit(Base):
+    """Every money-related admin action, with the values before and after."""
+
+    __tablename__ = "billing_audit"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    actor: Mapped[str] = mapped_column(String(128), default="system")
+    action: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    target_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    before_json: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    after_json: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)

@@ -157,6 +157,24 @@ class Settings(BaseSettings):
     # Max characters kept for the transcript excerpt stored per edit / shown as context.
     HEADLINE_EXAMPLE_TRANSCRIPT_CHARS: int = 240
 
+    # Billing (Bachs.io). Naira is the primary currency; money is always a
+    # decimal string, never minor units, because Bachs forbids that.
+    BACHS_API_KEY: str = ""
+    BACHS_SECRET_KEY: str = ""
+    BACHS_WEBHOOK_SECRET: str = ""
+    BACHS_BASE_URL: str = ""          # blank = pick sandbox/live from BACHS_SANDBOX
+    BACHS_SANDBOX: bool = True        # flip to false only when going live
+    BILLING_CURRENCY: str = "NGN"
+    # Launch-price protection window applied at first successful payment.
+    PRICE_LOCK_MONTHS: int = 3
+    # Referral programme
+    REFERRALS_ENABLED: bool = True
+    REFERRAL_QUALIFYING_COUNT: int = 2
+    REFERRAL_REWARD_SLOTS: int = 1
+    REFERRAL_REWARD_DAYS: int = 30
+    # Paid access continues this long after a failed renewal before suspension.
+    BILLING_GRACE_DAYS: int = 3
+
     # Social Publishing (Zernio)
     ZERNIO_API_KEY: str = ""
     ZERNIO_BASE_URL: str = "https://api.zernio.com/v1"

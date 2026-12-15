@@ -26,7 +26,7 @@ from workers.render_worker import render_worker
 from workers.storage_worker import storage_worker
 from workers.cleanup_worker import cleanup_worker
 from workers.publish_worker import publish_worker
-from workers.access_worker import expire_due_grants
+from workers.access_worker import expire_due_grants, expire_due_billing
 from workers.battle_worker import battle_supervisor
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -219,6 +219,7 @@ async def access_loop():
         try:
             async with AsyncSessionLocal() as db:
                 await expire_due_grants(db)
+                await expire_due_billing(db)
         except Exception as e:
             logger.error(f"Error in access expiry loop: {e}")
         await asyncio.sleep(300)  # Every 5 minutes

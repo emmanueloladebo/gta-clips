@@ -13,7 +13,7 @@ from apps.api.auth import seed_initial_admin
 from apps.api.routes import (
     auth, streamers, permissions, sessions, segments,
     candidates, clips, publishing, storage,
-    metrics, audit, health, settings_router
+    metrics, audit, health, settings_router, billing
 )
 
 
@@ -23,6 +23,25 @@ async def lifespan(app: FastAPI):
     await init_db()
     async with AsyncSessionLocal() as db:
         await seed_initial_admin(db)
+        # Billing catalogue and grandfathering run every boot; both are idempotent
+        # and never modify an existing plan price or a live customer's terms.
+        # A failure here must never take the clip pipeline down with it: billing
+        # is additive, so the API keeps serving and the error is logged loudly.
+        try:
+            from packages.shared.billing_service import (
+                seed_default_plans,
+                grandfather_existing_users,
+            )
+
+            await seed_default_plans(db)
+            await grandfather_existing_users(db)
+        except Exception:
+            import logging
+
+            logging.getLogger("startup").exception(
+                "Billing initialisation failed; the app is still serving. "
+                "Billing routes will return errors until this is fixed."
+            )
     yield
     # Shutdown logic if any
 
@@ -64,6 +83,7 @@ app.include_router(metrics.router)
 app.include_router(audit.router)
 app.include_router(health.router)
 app.include_router(settings_router.router)
+app.include_router(billing.router)
 
 # Serve web dashboard build if it exists
 web_dist = Path(__file__).parent.parent / "web" / "dist"

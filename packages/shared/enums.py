@@ -102,3 +102,46 @@ class MetricType(str, Enum):
     R2_STORAGE_BYTES = "r2_storage_bytes"
     R2_EGRESS_BYTES = "r2_egress_bytes"
     RENDER_SECONDS = "render_seconds"
+
+
+class BillingInterval(str, Enum):
+    """How often a plan or add-on bills."""
+
+    MONTHLY = "monthly"
+    ONE_TIME = "one_time"
+
+
+class SubscriptionStatus(str, Enum):
+    ACTIVE = "active"
+    PAST_DUE = "past_due"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+    # Paid access never granted because the gateway has not confirmed payment.
+    PENDING = "pending"
+
+
+class EntitlementSource(str, Enum):
+    """Where one streamer slot came from.
+
+    The effective allowance is the sum of active entitlements, so a temporary
+    reward can never be confused with the paid plan itself.
+    """
+
+    PLAN = "plan"
+    PAID_ADDON = "paid_addon"
+    REFERRAL = "referral"
+    ADMIN = "admin"
+
+
+class EntitlementStatus(str, Enum):
+    ACTIVE = "active"
+    EXPIRED = "expired"
+    REVOKED = "revoked"
+    PENDING = "pending"
+
+
+class TransactionStatus(str, Enum):
+    PENDING = "pending"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    REFUNDED = "refunded"

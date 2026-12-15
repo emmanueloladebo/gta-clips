@@ -493,6 +493,16 @@ async def create_clipper_user(
     db.add(user)
     await db.flush()
 
+    # Billing ceiling: a paid plan limits how many streamers may be assigned.
+    # Trials and admin-created accounts without billing rows are unaffected
+    # because their allowance comes from an entitlement row too.
+    from packages.shared.billing import allowance_guard_reason
+
+    ceiling = await allowance_guard_reason(db, user.id, sorted(valid_ids))
+    if ceiling:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail=ceiling)
+
     for sid in sorted(valid_ids):
         db.add(UserStreamerAccess(user_id=user.id, streamer_id=sid))
 
@@ -558,13 +568,24 @@ async def update_clipper_user(
         user.hashed_password = get_password_hash(payload.password)
         user.token_generation = (user.token_generation or 0) + 1
     if payload.streamer_ids is not None:
-        await db.execute(delete(UserStreamerAccess).where(UserStreamerAccess.user_id == user.id))
+        valid_ids = []
         if payload.streamer_ids:
-            valid_ids = (
-                await db.execute(select(Streamer.id).where(Streamer.id.in_(payload.streamer_ids)))
-            ).scalars().all()
-            for sid in sorted(set(valid_ids)):
-                db.add(UserStreamerAccess(user_id=user.id, streamer_id=sid))
+            valid_ids = list(
+                (
+                    await db.execute(select(Streamer.id).where(Streamer.id.in_(payload.streamer_ids)))
+                ).scalars().all()
+            )
+        # Reject before deleting anything, so a refused change leaves the
+        # customer's current assignment untouched.
+        from packages.shared.billing import allowance_guard_reason
+
+        ceiling = await allowance_guard_reason(db, user.id, sorted(set(valid_ids)))
+        if ceiling:
+            raise HTTPException(status_code=409, detail=ceiling)
+
+        await db.execute(delete(UserStreamerAccess).where(UserStreamerAccess.user_id == user.id))
+        for sid in sorted(set(valid_ids)):
+            db.add(UserStreamerAccess(user_id=user.id, streamer_id=sid))
 
     grant_changed = False
     if payload.access_type is not None or payload.trial_hours is not None:
