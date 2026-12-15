@@ -13,11 +13,13 @@ Security posture:
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
 import logging
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
@@ -359,20 +361,69 @@ async def start_addon_checkout(
 # --------------------------------------------------------------------------- #
 # Webhook
 # --------------------------------------------------------------------------- #
-def _verify_signature(raw_body: bytes, signature: Optional[str], secret: str) -> bool:
-    """
-    Verify a Bachs webhook signature.
+# How far apart the signed timestamp and our clock may be. A wider window is
+# a replay hole; a narrower one rejects deliveries from a slow provider clock.
+WEBHOOK_TOLERANCE_SECONDS = 5 * 60
 
-    Bachs documents that each endpoint has a signing secret but does not publish
-    the header or the digest format on the pages inspected. This implements the
-    conventional HMAC-SHA256 over the raw body with a constant-time compare, and
-    rejects everything when no secret is configured. **This must be confirmed
-    against a real sandbox delivery before it is trusted in production.**
+
+def _standard_webhook_key(secret: str) -> bytes:
+    """
+    Derive the HMAC key from a Bachs signing secret.
+
+    Bachs follows the Standard Webhooks convention: the secret is
+    ``whsec_<base64>``, and the key is the base64-decoded remainder. A secret
+    that is not in that shape is used as raw bytes so an operator-supplied value
+    still works.
+    """
+    clean = (secret or "").strip()
+    if clean.startswith("whsec_"):
+        clean = clean[len("whsec_"):]
+    try:
+        return base64.b64decode(clean, validate=True)
+    except Exception:
+        return secret.encode("utf-8")
+
+
+def _verify_signature(
+    raw_body: bytes,
+    signature: Optional[str],
+    secret: str,
+    webhook_id: Optional[str] = None,
+    timestamp: Optional[str] = None,
+) -> bool:
+    """
+    Verify a Bachs webhook using the Standard Webhooks scheme.
+
+    The signature covers ``{id}.{timestamp}.{raw body}``, is HMAC-SHA256 over
+    that with the decoded secret, and arrives as one or more space-separated
+    ``v1,<base64>`` tokens (several during key rotation; any match passes).
+
+    Verified against a real delivery: signing only the body, as an earlier
+    version did, rejected every event with 401.
     """
     if not secret or not signature:
         return False
-    expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, signature.strip())
+    if not webhook_id or not timestamp:
+        return False
+
+    # Reject stale deliveries so a captured request cannot be replayed later.
+    try:
+        skew = abs(int(datetime.now(timezone.utc).timestamp()) - int(timestamp))
+    except (TypeError, ValueError):
+        return False
+    if skew > WEBHOOK_TOLERANCE_SECONDS:
+        return False
+
+    signed = f"{webhook_id}.{timestamp}.".encode("utf-8") + raw_body
+    expected = base64.b64encode(
+        hmac.new(_standard_webhook_key(secret), signed, hashlib.sha256).digest()
+    ).decode("ascii")
+
+    for token in signature.split():
+        _version, _, candidate = token.partition(",")
+        if candidate and hmac.compare_digest(expected, candidate.strip()):
+            return True
+    return False
 
 
 async def _record_webhook(
@@ -405,8 +456,14 @@ async def _handle_collection_succeeded(db: AsyncSession, payload: Dict[str, Any]
     transaction_id = metadata.get("transaction_id")
 
     # Amount check: never trust an event whose amount disagrees with our record.
-    amount = data.get("amount")
-    currency = data.get("currency")
+    #
+    # Bachs may add a processing fee that the customer pays on top (a real
+    # sandbox charge was 7,105.00 against a 7,000.00 product, with
+    # settlement_amount 7,000.00). The merchant receives the settlement figure,
+    # so that is what must match our recorded price; comparing the gross charge
+    # would reject every fee-bearing payment.
+    amount = data.get("settlement_amount") or data.get("amount")
+    currency = data.get("settlement_currency") or data.get("currency")
 
     transaction = None
     if transaction_id:
@@ -431,12 +488,18 @@ async def _handle_collection_succeeded(db: AsyncSession, payload: Dict[str, Any]
     if transaction is None:
         return "ignored: no matching transaction"
 
-    if amount is not None and str(amount).split(".")[0] != str(transaction.amount).split(".")[0]:
-        logger.error(
-            "Webhook amount mismatch for transaction %s: provider %s vs recorded %s",
-            transaction.id, amount, transaction.amount,
-        )
-        return "rejected: amount mismatch"
+    if amount is not None:
+        try:
+            paid = Decimal(str(amount))
+        except Exception:
+            paid = None
+        recorded = Decimal(str(transaction.amount))
+        if paid is None or abs(paid - recorded) > Decimal("0.01"):
+            logger.error(
+                "Webhook amount mismatch for transaction %s: provider %s vs recorded %s",
+                transaction.id, amount, transaction.amount,
+            )
+            return "rejected: amount mismatch"
 
     user = await db.get(User, transaction.user_id)
     if user is None:
@@ -556,7 +619,13 @@ async def _handle_subscription_event(
 async def bachs_webhook(
     request: Request,
     db: AsyncSession = Depends(get_db),
+    webhook_id: Optional[str] = Header(default=None, alias="webhook-id"),
+    webhook_timestamp: Optional[str] = Header(default=None, alias="webhook-timestamp"),
+    webhook_signature: Optional[str] = Header(default=None, alias="webhook-signature"),
+    # Older/alternate header names, kept so a provider change does not break us.
     x_bachs_signature: Optional[str] = Header(default=None),
+    x_bachs_timestamp: Optional[str] = Header(default=None),
+    x_bachs_id: Optional[str] = Header(default=None),
 ):
     """
     Receive a Bachs event.
@@ -567,7 +636,15 @@ async def bachs_webhook(
     raw = await request.body()
     secret = (settings.BACHS_WEBHOOK_SECRET or bachs.webhook_secret or "").strip()
 
-    if not _verify_signature(raw, x_bachs_signature, secret):
+    signature = webhook_signature or x_bachs_signature
+    timestamp = webhook_timestamp or x_bachs_timestamp
+    event_header_id = webhook_id or x_bachs_id
+
+    if not _verify_signature(raw, signature, secret, webhook_id=event_header_id, timestamp=timestamp):
+        logger.warning(
+            "Rejected webhook: signature=%s id=%s ts=%s body_bytes=%s",
+            bool(signature), bool(event_header_id), timestamp, len(raw),
+        )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid signature")
 
     try:

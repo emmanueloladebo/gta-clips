@@ -208,43 +208,107 @@ def test_money_is_decimal_string_never_minor_units():
     assert money(7000)["amount"] == "7000.00"
 
 
+def _sign(secret: str, webhook_id: str, timestamp: str, body: bytes) -> str:
+    """Standard Webhooks signature: v1,<base64 hmac of id.ts.body>."""
+    import base64
+    import hashlib
+    import hmac
+
+    raw_secret = secret[len("whsec_"):] if secret.startswith("whsec_") else secret
+    key = base64.b64decode(raw_secret, validate=True)
+    signed = f"{webhook_id}.{timestamp}.".encode() + body
+    digest = hmac.new(key, signed, hashlib.sha256).digest()
+    return "v1," + base64.b64encode(digest).decode()
+
+
 @pytest.mark.asyncio
-async def test_webhook_rejects_bad_signature_and_dedupes(client, monkeypatch):
+async def test_webhook_signature_and_dedupe(client, monkeypatch):
+    import base64
+    import json as _json
+    import time
+
     from packages.shared.config import settings
 
-    monkeypatch.setattr(settings, "BACHS_WEBHOOK_SECRET", "whsec_test")
-    payload = {"id": "evt_1", "type": "collection.succeeded", "data": {"amount": "8000.00"}}
+    # A realistic whsec_ secret: base64 payload, not raw text.
+    secret = "whsec_" + base64.b64encode(b"super-secret-key-for-tests").decode()
+    monkeypatch.setattr(settings, "BACHS_WEBHOOK_SECRET", secret)
 
+    payload = {"id": "evt_sig_1", "type": "collection.succeeded", "data": {"amount": "7000.00"}}
+    raw = _json.dumps(payload).encode()
+    ts = str(int(time.time()))
+    good = _sign(secret, "evt_sig_1", ts, raw)
+
+    # Wrong signature is rejected.
     bad = await client.post(
-        "/api/billing/webhooks/bachs",
-        json=payload,
-        headers={"x-bachs-signature": "deadbeef"},
+        "/api/billing/webhooks/bachs", content=raw,
+        headers={"webhook-id": "evt_sig_1", "webhook-timestamp": ts,
+                 "webhook-signature": "v1,deadbeef", "content-type": "application/json"},
     )
     assert bad.status_code == 401
 
-    import hashlib
-    import hmac
-    import json as _json
-
-    raw = _json.dumps(payload).encode()
-    sig = hmac.new(b"whsec_test", raw, hashlib.sha256).hexdigest()
-
-    first = await client.post(
-        "/api/billing/webhooks/bachs",
-        content=raw,
-        headers={"x-bachs-signature": sig, "content-type": "application/json"},
+    # A correct signature over the raw body passes.
+    ok = await client.post(
+        "/api/billing/webhooks/bachs", content=raw,
+        headers={"webhook-id": "evt_sig_1", "webhook-timestamp": ts,
+                 "webhook-signature": good, "content-type": "application/json"},
     )
-    assert first.status_code == 200
-    assert first.json()["status"] != "duplicate"
+    assert ok.status_code == 200
+    assert ok.json()["status"] != "duplicate"
 
-    # The same event id must be ignored the second time.
-    second = await client.post(
-        "/api/billing/webhooks/bachs",
-        content=raw,
-        headers={"x-bachs-signature": sig, "content-type": "application/json"},
+    # Same event id again is deduplicated.
+    again = await client.post(
+        "/api/billing/webhooks/bachs", content=raw,
+        headers={"webhook-id": "evt_sig_1", "webhook-timestamp": ts,
+                 "webhook-signature": good, "content-type": "application/json"},
     )
-    assert second.status_code == 200
-    assert second.json()["status"] == "duplicate"
+    assert again.status_code == 200
+    assert again.json()["status"] == "duplicate"
+
+    # A stale timestamp is rejected (replay protection).
+    old_ts = str(int(time.time()) - 3600)
+    stale_sig = _sign(secret, "evt_sig_2", old_ts, raw)
+    stale = await client.post(
+        "/api/billing/webhooks/bachs", content=raw,
+        headers={"webhook-id": "evt_sig_2", "webhook-timestamp": old_ts,
+                 "webhook-signature": stale_sig, "content-type": "application/json"},
+    )
+    assert stale.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_webhook_accepts_processing_fee_on_top(db_session, monkeypatch):
+    """A fee borne by the customer must not block fulfilment."""
+    from apps.api.routes import billing as billing_routes
+
+    user = _user(db_session, "feepayer")
+    db_session.add(user)
+    await db_session.flush()
+    txn = Transaction(
+        user_id=user.id, provider="bachs", amount=Decimal("7000.00"),
+        currency="NGN", status="pending", description="Plan: single",
+    )
+    db_session.add(txn)
+    await db_session.commit()
+
+    await billing_routes._handle_collection_succeeded(
+        db_session,
+        {
+            "id": "evt_fee",
+            "type": "collection.succeeded",
+            "data": {
+                # Real shape from a sandbox charge: 7,105 gross, 7,000 settled.
+                "amount": "7105.00",
+                "settlement_amount": "7000.00",
+                "currency": "NGN",
+                "settlement_currency": "NGN",
+                "processing_fee": "105.00",
+                "metadata": {"user_id": str(user.id), "transaction_id": str(txn.id)},
+            },
+        },
+    )
+    refreshed = await db_session.get(Transaction, txn.id)
+    assert refreshed.status == "succeeded"
+    assert await billing.allowance_for_user(db_session, user.id) == 1
 
 
 @pytest.mark.asyncio
