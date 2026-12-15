@@ -77,7 +77,11 @@ async def list_plans(
             "currency": version.currency,
             "included_streamers": version.included_streamers,
             "streamer_changes_per_month": version.streamer_changes_per_month,
-            "purchasable": bool(version.provider_product_id),
+            "purchasable": bool(version.provider_product_id)
+            and (version.interval == "one_time" or billing.recurring_plans_sellable()),
+            "recurring_ngn_available": (
+                version.interval == "one_time" or billing.recurring_plans_sellable()
+            ),
         })
     return {"currency": settings.BILLING_CURRENCY, "plans": out}
 
@@ -152,6 +156,17 @@ async def start_checkout(
             detail=(
                 "This plan is not on the payment catalogue yet, so it cannot be sold. "
                 "An administrator needs to link it to a Bachs product."
+            ),
+        )
+    # Verified against the live provider: recurring NGN checkouts are refused
+    # with NGN_SUBSCRIPTIONS_NOT_AVAILABLE. Refuse here instead of sending the
+    # customer to a checkout that will fail.
+    if version.interval != "one_time" and not billing.recurring_plans_sellable():
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Naira recurring billing is not available from the payment provider yet, "
+                "so monthly plans cannot be purchased online. Contact us to arrange access."
             ),
         )
     if not bachs.configured:
@@ -346,6 +361,58 @@ async def _handle_collection_succeeded(db: AsyncSession, payload: Dict[str, Any]
     return f"activated subscription for user {user.id}"
 
 
+async def _handle_subscription_event(
+    db: AsyncSession, event_type: str, payload: Dict[str, Any]
+) -> str:
+    """
+    Keep our subscription row in step with Bachs' own subscription record.
+
+    Bachs owns the billing clock, so its dates win. We only mirror status and
+    period, and we never create a subscription from this event alone — access is
+    still granted by the verified payment that produced it.
+    """
+    data = payload.get("data") or payload
+    subscription_id = str(
+        data.get("subscription_id")
+        or data.get("id")
+        or (data.get("subscription") or {}).get("id")
+        or ""
+    )
+    if not subscription_id:
+        return "ignored: no subscription id"
+
+    row = (
+        await db.execute(
+            select(Subscription).where(Subscription.provider_subscription_id == subscription_id)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        # We have not recorded that provider subscription yet. Nothing to mirror.
+        return "ignored: unknown provider subscription"
+
+    if event_type == "customer.subscription.deleted":
+        row.status = SubscriptionStatus.CANCELLED.value
+    else:
+        remote_status = str(data.get("status") or "").lower()
+        if remote_status in ("active", "trialing"):
+            row.status = SubscriptionStatus.ACTIVE.value
+        elif remote_status in ("past_due", "unpaid"):
+            row.status = SubscriptionStatus.PAST_DUE.value
+        elif remote_status in ("canceled", "cancelled"):
+            row.status = SubscriptionStatus.CANCELLED.value
+        for src, attr in (("current_period_end", "current_period_end"), ("expires_at", "current_period_end")):
+            value = data.get(src)
+            if isinstance(value, str) and value:
+                try:
+                    setattr(row, attr, datetime.fromisoformat(value.replace("Z", "+00:00")))
+                except ValueError:
+                    pass
+                break
+
+    await db.commit()
+    return f"mirrored {event_type} for subscription {row.id}"
+
+
 @router.post("/webhooks/bachs")
 async def bachs_webhook(
     request: Request,
@@ -380,9 +447,16 @@ async def bachs_webhook(
         return {"status": "duplicate"}
 
     try:
-        if event_type in ("collection.succeeded", "payment.succeeded"):
+        # Event names verified against the live webhook endpoint catalogue:
+        # checkout.completed, collection.succeeded, collection.failed,
+        # collection.underpaid, customer.subscription.*, invoice.paid,
+        # invoice.payment_failed, refund.*, dispute.*, payout.*.
+        if event_type in ("collection.succeeded", "payment.succeeded", "checkout.completed"):
             result = await _handle_collection_succeeded(db, payload)
-        elif event_type in ("collection.failed", "payment.failed"):
+        elif event_type in (
+            "collection.failed", "payment.failed",
+            "collection.underpaid", "invoice.payment_failed",
+        ):
             data = payload.get("data") or {}
             metadata = data.get("metadata") or {}
             try:
@@ -394,6 +468,12 @@ async def bachs_webhook(
                 result = f"marked user {user_id} past due"
             else:
                 result = "ignored: no user"
+        elif event_type in (
+            "customer.subscription.created",
+            "customer.subscription.updated",
+            "customer.subscription.deleted",
+        ):
+            result = await _handle_subscription_event(db, event_type, payload)
         else:
             result = "ignored: unhandled event type"
         row.processed_at = datetime.now(timezone.utc)

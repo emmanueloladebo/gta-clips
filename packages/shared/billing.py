@@ -222,3 +222,18 @@ async def allowance_guard_reason(
             f"{projected} assigned. Add a streamer slot or remove another streamer first."
         )
     return None
+
+def recurring_plans_sellable() -> bool:
+    """
+    Whether naira recurring billing is available from the provider.
+
+    Verified against the live sandbox on 2026-12-15: creating a checkout for a
+    recurring NGN product returns
+    ``403 NGN_SUBSCRIPTIONS_NOT_AVAILABLE ("NGN subscriptions are not available
+    right now")``, while a one-time NGN checkout succeeds. Until Bachs enables
+    naira recurrence, a monthly plan cannot be sold and the UI must not imply
+    that it can.
+    """
+    from packages.shared.config import settings
+
+    return bool(settings.BILLING_NGN_RECURRING_ENABLED)

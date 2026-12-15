@@ -165,6 +165,10 @@ class Settings(BaseSettings):
     BACHS_BASE_URL: str = ""          # blank = pick sandbox/live from BACHS_SANDBOX
     BACHS_SANDBOX: bool = True        # flip to false only when going live
     BILLING_CURRENCY: str = "NGN"
+    # Verified 2026-12-15: Bachs rejects recurring NGN checkouts with
+    # NGN_SUBSCRIPTIONS_NOT_AVAILABLE. Keep this False until they enable it;
+    # monthly plans are then shown as unavailable rather than failing at checkout.
+    BILLING_NGN_RECURRING_ENABLED: bool = False
     # Launch-price protection window applied at first successful payment.
     PRICE_LOCK_MONTHS: int = 3
     # Referral programme
