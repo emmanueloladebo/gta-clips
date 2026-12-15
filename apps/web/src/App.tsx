@@ -5,6 +5,8 @@ import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { BillingView } from './components/BillingView';
 import { PricingPage } from './components/PricingPage';
+import { CheckoutResult } from './components/CheckoutResult';
+import { AdminBillingView } from './components/AdminBillingView';
 import { OverviewView } from './components/OverviewView';
 import { StreamersView } from './components/StreamersView';
 import { CollectionsView } from './components/CollectionsView';
@@ -39,6 +41,13 @@ export const App: React.FC = () => {
   const [showLogin, setShowLogin] = useState<boolean>(false);
   const [referralCode, setReferralCode] = useState<string>(
     () => new URLSearchParams(window.location.search).get('ref') || ''
+  );
+  // Set when the payment provider sends the customer back from checkout.
+  const [checkoutOutcome, setCheckoutOutcome] = useState<'success' | 'cancelled' | null>(
+    () => {
+      const value = new URLSearchParams(window.location.search).get('billing');
+      return value === 'success' || value === 'cancelled' ? value : null;
+    }
   );
   const [currentTab, setCurrentTab] = useState<string>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
@@ -173,6 +182,15 @@ export const App: React.FC = () => {
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [isAuthenticated]);
+
+  // Drop ?billing= from the address bar once the outcome is captured.
+  useEffect(() => {
+    if (checkoutOutcome) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('billing');
+      window.history.replaceState({}, '', url.toString());
+    }
+  }, [checkoutOutcome]);
 
   const handleLogin = async (user: string, pass: string) => {
     await api.login(user, pass);
@@ -332,6 +350,23 @@ export const App: React.FC = () => {
     );
   }
 
+  if (checkoutOutcome) {
+    return (
+      <CheckoutResult
+        outcome={checkoutOutcome}
+        onDone={() => {
+          setCheckoutOutcome(null);
+          setCurrentTab('billing');
+          fetchData();
+        }}
+        onBuyPlan={() => {
+          setCheckoutOutcome(null);
+          setCurrentTab('billing');
+        }}
+      />
+    );
+  }
+
   const pendingClipsCount = clips.filter((c) => c.approval_status === 'pending_review').length;
   const liveStreamersCount = streamers.filter((s) => s.live_status === 'live').length;
   const isAdmin = currentUser?.is_admin ?? false;
@@ -467,7 +502,7 @@ export const App: React.FC = () => {
 
             {currentTab === 'guide' && <GuideView />}
 
-            {currentTab === 'billing' && <BillingView />}
+            {currentTab === 'billing' && (isAdmin ? <AdminBillingView /> : <BillingView />)}
 
             {isAdmin && currentTab === 'publishing' && (
               <PublishingView

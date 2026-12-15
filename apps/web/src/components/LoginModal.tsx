@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { LogIn, Scissors, Radio, Sparkles, Wand2, ShieldCheck, Loader2 } from 'lucide-react';
 import { inputCls, labelCls, btnPrimary } from '../ui';
 import { ThemeToggle, Theme } from './ThemeToggle';
+import { api } from '../api';
 
 interface LoginModalProps {
   onLogin: (user: string, pass: string) => Promise<void>;
@@ -9,6 +10,10 @@ interface LoginModalProps {
   onToggleTheme: () => void;
   /** Optional link back to the public pricing page. */
   onBackToPricing?: () => void;
+  /** Referral code captured from a pricing link, applied at signup. */
+  initialReferral?: string;
+  /** Called after a successful signup so the app can refresh its auth state. */
+  onSignedUp?: () => void;
 }
 
 const FEATURES = [
@@ -17,9 +22,19 @@ const FEATURES = [
   { icon: Wand2, title: 'Frame & caption', desc: 'Eight broadcast layouts with burned-in, on-brand headlines.' },
 ];
 
-export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, theme, onToggleTheme, onBackToPricing }) => {
+export const LoginModal: React.FC<LoginModalProps> = ({
+  onLogin,
+  theme,
+  onToggleTheme,
+  onBackToPricing,
+  initialReferral = '',
+  onSignedUp,
+}) => {
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [email, setEmail] = useState('');
+  const [referral, setReferral] = useState(initialReferral);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,6 +43,36 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, theme, onToggle
     if (!username.trim() || !password) return;
     setIsLoading(true);
     setError(null);
+
+    if (mode === 'signup') {
+      if (!email.trim() || !email.includes('@')) {
+        setError('Enter a valid email address.');
+        setIsLoading(false);
+        return;
+      }
+      if (password.length < 6) {
+        setError('Password must be at least 6 characters.');
+        setIsLoading(false);
+        return;
+      }
+      try {
+        await api.register({
+          username: username.trim(),
+          email: email.trim(),
+          password,
+          referral_code: referral.trim() || undefined,
+        });
+        // Sign straight in; a new account has no plan until it buys one.
+        await onLogin(username.trim(), password);
+        onSignedUp?.();
+      } catch (err: any) {
+        setError(err.message || 'Could not create your account');
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
     try {
       await onLogin(username.trim(), password);
     } catch (err: any) {
@@ -35,6 +80,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, theme, onToggle
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const switchMode = (next: 'signin' | 'signup') => {
+    setMode(next);
+    setError(null);
+    setPassword('');
   };
 
   return (
@@ -113,8 +164,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, theme, onToggle
             </div>
           </div>
 
-          <h2 className="font-display text-2xl font-bold tracking-tight text-white">Welcome back</h2>
-          <p className="mt-1.5 text-sm text-dim">Sign in to the highlight studio.</p>
+          <h2 className="font-display text-2xl font-bold tracking-tight text-white">
+            {mode === 'signup' ? 'Create your account' : 'Welcome back'}
+          </h2>
+          <p className="mt-1.5 text-sm text-dim">
+            {mode === 'signup'
+              ? 'Sign up, then choose a plan to start clipping.'
+              : 'Sign in to the highlight studio.'}
+          </p>
 
           {error && (
             <div className="mt-5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs font-medium text-rose-300">
@@ -129,19 +186,35 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, theme, onToggle
                 type="text"
                 required
                 autoComplete="username"
-                placeholder="you@studio"
+                placeholder="yourname"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 className={inputCls}
               />
             </div>
 
+            {mode === 'signup' && (
+              <div>
+                <label className={labelCls}>Email</label>
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  inputMode="email"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+            )}
+
             <div>
               <label className={labelCls}>Password</label>
               <input
                 type="password"
                 required
-                autoComplete="current-password"
+                autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                 placeholder="••••••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -149,18 +222,48 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, theme, onToggle
               />
             </div>
 
+            {mode === 'signup' && (
+              <div>
+                <label className={labelCls}>
+                  Referral code <span className="font-normal normal-case text-faint">— optional</span>
+                </label>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  placeholder="e.g. K3M9QXAB"
+                  value={referral}
+                  onChange={(e) => setReferral(e.target.value.toUpperCase())}
+                  className={inputCls}
+                />
+              </div>
+            )}
+
             <button
               type="submit"
               disabled={isLoading || !username || !password}
               className={`${btnPrimary} mt-2 w-full py-3`}
             >
               {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
-              {isLoading ? 'Signing in…' : 'Sign in'}
+              {isLoading
+                ? mode === 'signup' ? 'Creating account…' : 'Signing in…'
+                : mode === 'signup' ? 'Create account' : 'Sign in'}
             </button>
           </form>
 
-          <p className="mt-8 text-center text-[11px] leading-relaxed text-faint">
-            Access is provisioned by an administrator.
+          <button
+            type="button"
+            onClick={() => switchMode(mode === 'signup' ? 'signin' : 'signup')}
+            className="mt-4 w-full text-center text-xs font-semibold text-tally hover:underline"
+          >
+            {mode === 'signup'
+              ? 'Already have an account? Sign in'
+              : 'New here? Create an account'}
+          </button>
+
+          <p className="mt-6 text-center text-[11px] leading-relaxed text-faint">
+            {mode === 'signup'
+              ? 'Creating an account is free. You only pay when you choose a plan.'
+              : 'Having trouble signing in? Ask your administrator.'}
           </p>
           {onBackToPricing && (
             <button

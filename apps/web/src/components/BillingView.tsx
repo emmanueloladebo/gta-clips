@@ -45,16 +45,21 @@ export const BillingView: React.FC = () => {
   const [plans, setPlans] = useState<BillingPlan[]>([]);
   const [transactions, setTransactions] = useState<BillingTransaction[]>([]);
   const [referrals, setReferrals] = useState<ReferralProgress | null>(null);
+  const [addons, setAddons] = useState<
+    { code: string; name: string; price: string; currency: string; interval: string; period_days: number | null; purchasable: boolean }[]
+  >([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = async () => {
-    const [sub, planData, txns, refs] = await Promise.allSettled([
+    const [sub, planData, txns, refs, addonData] = await Promise.allSettled([
       api.getMySubscription(),
       api.getBillingPlans(),
       api.getMyTransactions(),
       api.getMyReferrals(),
+      api.getAddons(),
     ]);
+    if (addonData.status === 'fulfilled') setAddons(addonData.value);
     if (sub.status === 'fulfilled') setSubscription(sub.value);
     if (planData.status === 'fulfilled') setPlans(planData.value.plans);
     if (txns.status === 'fulfilled') setTransactions(txns.value);
@@ -65,6 +70,18 @@ export const BillingView: React.FC = () => {
   useEffect(() => {
     load();
   }, []);
+
+  const buyAddon = async (addonCode: string) => {
+    setBusy(`addon:${addonCode}`);
+    try {
+      const { checkout_url } = await api.startAddonCheckout(addonCode);
+      if (checkout_url) window.location.href = checkout_url;
+    } catch (err: any) {
+      feedback.error(err?.message || 'Could not start checkout');
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const buy = async (plan: BillingPlan) => {
     setBusy(plan.code);
@@ -189,6 +206,38 @@ export const BillingView: React.FC = () => {
           );
         })}
       </div>
+
+      {/* Extra streamers */}
+      {addons.length > 0 && (
+        <>
+          <SectionTitle>Extra streamers</SectionTitle>
+          <div className={`${cardCls} p-5`}>
+            {addons.map((addon) => (
+              <div key={addon.code} className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-white">{addon.name}</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-dim">
+                    One more creator for {addon.period_days ?? 30} days. Bought once — never renews by itself.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => buyAddon(addon.code)}
+                  disabled={!addon.purchasable || busy === `addon:${addon.code}`}
+                  className={`${btnPrimary} shrink-0 !py-2.5 !text-xs`}
+                >
+                  {busy === `addon:${addon.code}` ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  )}
+                  Add for {naira(addon.price)}
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
 
       {/* Referrals */}
       {referrals && (

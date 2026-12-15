@@ -256,6 +256,106 @@ async def my_referrals(
     return await referral_progress(db, user.id)
 
 
+@router.get("/addons")
+async def list_addons(db: AsyncSession = Depends(get_db)):
+    """Purchasable extras. Only add-ons linked to a provider product are sold."""
+    from packages.shared.models import Addon
+
+    rows = (
+        await db.execute(select(Addon).where(Addon.is_active == True))  # noqa: E712
+    ).scalars().all()
+    return [
+        {
+            "code": row.code,
+            "name": row.name,
+            "price": str(row.amount),
+            "currency": row.currency,
+            "interval": row.interval,
+            "period_days": settings.PREPAID_PERIOD_DAYS if row.interval == "one_time" else None,
+            "purchasable": bool(row.provider_product_id),
+        }
+        for row in rows
+    ]
+
+
+class AddonCheckoutRequest(BaseModel):
+    addon_code: str
+
+
+@router.post("/checkout/addon")
+async def start_addon_checkout(
+    payload: AddonCheckoutRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+):
+    """
+    Buy an extra streamer slot as a one-time purchase.
+
+    The extra slot is granted by the verified webhook, exactly like a plan, and
+    it expires with the same period, so it never becomes a permanent change.
+    """
+    from packages.shared.models import Addon
+
+    addon = (
+        await db.execute(select(Addon).where(Addon.code == payload.addon_code))
+    ).scalar_one_or_none()
+    if addon is None:
+        raise HTTPException(status_code=404, detail="That add-on does not exist")
+    if not addon.is_active or not addon.provider_product_id:
+        raise HTTPException(status_code=409, detail="This add-on is not available for purchase yet")
+    if not bachs.configured:
+        raise HTTPException(status_code=503, detail="Payments are not configured on this server")
+
+    # An add-on on top of no plan would grant a slot with nothing to clip.
+    subscription = (
+        await db.execute(
+            select(Subscription)
+            .where(Subscription.user_id == user.id)
+            .order_by(Subscription.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if subscription is None or subscription.status not in (
+        SubscriptionStatus.ACTIVE.value,
+        SubscriptionStatus.PAST_DUE.value,
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Choose a plan first, then add extra streamers to it.",
+        )
+
+    base = settings.PUBLIC_BASE_URL.rstrip("/")
+    transaction = await billing_service.record_transaction(
+        db,
+        user_id=user.id,
+        amount=addon.amount,
+        currency=addon.currency,
+        description=f"Addon: {addon.code}",
+    )
+    await db.commit()
+
+    idempotency = hashlib.sha256(f"addon:{transaction.id}".encode()).hexdigest()[:40]
+    try:
+        session = await bachs.create_checkout_session(
+            product_ids=[addon.provider_product_id],
+            customer={"email": user.email, "name": user.username},
+            success_url=f"{base}/?billing=success",
+            cancel_url=f"{base}/?billing=cancelled",
+            metadata={"user_id": str(user.id), "transaction_id": str(transaction.id)},
+            idempotency_key=idempotency,
+            billing_currency=addon.currency,
+        )
+    except Exception as exc:
+        transaction.status = TransactionStatus.FAILED.value
+        transaction.failure_reason = str(exc)[:400]
+        await db.commit()
+        raise HTTPException(status_code=502, detail="The payment provider rejected the checkout") from exc
+
+    transaction.provider_checkout_id = session.get("checkout_id")
+    await db.commit()
+    return {"checkout_url": session.get("checkout_url"), "transaction_id": transaction.id}
+
+
 # --------------------------------------------------------------------------- #
 # Webhook
 # --------------------------------------------------------------------------- #
@@ -342,15 +442,51 @@ async def _handle_collection_succeeded(db: AsyncSession, payload: Dict[str, Any]
     if user is None:
         return "ignored: user missing"
 
-    plan_code = (transaction.description or "").split(":", 1)[-1].strip()
-    version = await billing_service.current_plan_version(db, plan_code)
-    if version is None:
-        return "ignored: plan missing"
+    kind, _, code = (transaction.description or "").partition(":")
+    kind = kind.strip()
+    code = code.strip()
 
     transaction.status = TransactionStatus.SUCCEEDED.value
     transaction.provider_reference = data.get("id") or data.get("reference")
     transaction.verified_at = datetime.now(timezone.utc)
     await db.commit()
+
+    # An add-on purchase extends the allowance for the same prepaid period
+    # instead of changing the plan.
+    if kind == "Addon":
+        from packages.shared.models import Addon
+
+        addon = (
+            await db.execute(select(Addon).where(Addon.code == code))
+        ).scalar_one_or_none()
+        if addon is None:
+            return "ignored: add-on missing"
+
+        subscription = (
+            await db.execute(
+                select(Subscription)
+                .where(Subscription.user_id == user.id)
+                .order_by(Subscription.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        expires = subscription.current_period_end if subscription else None
+        await billing.grant_entitlement(
+            db,
+            user_id=user.id,
+            source="paid_addon",
+            quantity=1,
+            subscription_id=subscription.id if subscription else None,
+            expires_at=expires,
+            reason=f"Paid add-on: {addon.name}",
+            created_by="payment",
+        )
+        await db.commit()
+        return f"granted {addon.name} to user {user.id}"
+
+    version = await billing_service.current_plan_version(db, code)
+    if version is None:
+        return "ignored: plan missing"
 
     await billing_service.activate_subscription(
         db,

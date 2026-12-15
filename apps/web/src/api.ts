@@ -64,6 +64,8 @@ export const api = {
     return data;
   },
 
+  register: (data: { username: string; email: string; password: string; referral_code?: string }) =>
+    request<UserProfile>('/auth/register', { method: 'POST', body: JSON.stringify(data) }),
   getMe: () => request<UserProfile>('/auth/me'),
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
   getUsers: () => request<UserProfile[]>('/auth/users'),
@@ -200,7 +202,23 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ plan_code: planCode }),
     }),
+  getAddons: () =>
+    request<{ code: string; name: string; price: string; currency: string; interval: string; period_days: number | null; purchasable: boolean }[]>('/billing/addons'),
+  startAddonCheckout: (addonCode: string) =>
+    request<{ checkout_url: string; transaction_id: number }>('/billing/checkout/addon', {
+      method: 'POST',
+      body: JSON.stringify({ addon_code: addonCode }),
+    }),
   getMyTransactions: () => request<BillingTransaction[]>('/billing/transactions'),
+  adminBillingOverview: () =>
+    request<{ active_subscriptions: number; past_due_subscriptions: number; collected_this_month_ngn: number; estimated_mrr_ngn: number; currency: string }>('/billing/admin/overview'),
+  adminUserBilling: (userId: number) => request<any>(`/billing/admin/users/${userId}/billing`),
+  adminGrantEntitlement: (userId: number, data: { quantity: number; days: number; reason: string }) => {
+    const params = new URLSearchParams({ quantity: String(data.quantity), days: String(data.days), reason: data.reason });
+    return request<{ allowance: any }>(`/billing/admin/users/${userId}/entitlements?${params.toString()}`, { method: 'POST' });
+  },
+  adminCreatePlanVersion: (data: { plan_code: string; amount: string; included_streamers: number; streamer_changes_per_month?: number }) =>
+    request<any>('/billing/admin/plan-versions', { method: 'POST', body: JSON.stringify(data) }),
   getMyReferrals: () => request<ReferralProgress>('/billing/referrals'),
 
   // Publishing
