@@ -12,6 +12,7 @@ import {
   Search,
   BookOpen,
   CreditCard,
+  ShieldCheck,
 } from 'lucide-react';
 import { StorageUsage, UserProfile } from '../types';
 import { Badge } from '../ui';
@@ -83,10 +84,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'billing', label: 'Billing', icon: CreditCard },
     { id: 'publishing', label: 'Publishing', icon: Send, adminOnly: true },
     { id: 'storage', label: 'Storage', icon: HardDrive, adminOnly: true },
-    { id: 'settings', label: 'Settings', icon: Sliders, adminOnly: true },
+  ];
+
+  // Admin work is grouped into focused pages reached from one entry point, so
+  // the sidebar does not grow a row for every management screen.
+  const adminItems: NavItem[] = [
+    { id: 'admin', label: 'Admin', icon: ShieldCheck, adminOnly: true },
   ];
 
   const visibleOperations = operationsItems.filter((i) => isAdmin || !i.adminOnly);
+  const visibleAdmin = adminItems.filter((i) => isAdmin || !i.adminOnly);
+  // "More" on mobile must open whichever management group exists.
+  const moreMenu = [...visibleOperations, ...visibleAdmin];
   const quickTabs = workspaceItems.slice(0, 4);
 
   const r2Pct = storage
@@ -254,6 +263,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           )}
 
+          {visibleAdmin.length > 0 && (
+            <div className="space-y-1">
+              <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.2em] text-faint">
+                Administration
+              </p>
+              {visibleAdmin.map((item) => (
+                <NavButton key={item.id} item={item} />
+              ))}
+            </div>
+          )}
+
           {isAdmin && <CapturePanel />}
         </div>
 
@@ -284,10 +304,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           );
         })}
-        {visibleOperations.length > 0 && (
+        {moreMenu.length > 0 && (
           <button
             type="button"
-            onClick={() => handleSelect(visibleOperations[visibleOperations.length - 1].id)}
+            onClick={() => handleSelect(moreMenu[moreMenu.length - 1].id)}
             className="relative flex flex-1 flex-col items-center gap-1 rounded-xl px-1 py-1.5 text-[10px] font-semibold text-faint transition-colors hover:text-dim"
           >
             <Sliders className="h-[18px] w-[18px]" />

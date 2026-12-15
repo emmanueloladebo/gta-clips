@@ -126,8 +126,8 @@ export const AdminBillingView: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         icon={CreditCard}
-        eyebrow="Admin"
-        title="Billing"
+        eyebrow="Admin · Revenue"
+        title="Revenue & billing"
         subtitle="Revenue, customer access and prices. Every manual change is audit-logged."
       />
 

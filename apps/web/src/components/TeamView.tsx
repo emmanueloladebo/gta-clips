@@ -1,0 +1,568 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Users, UserPlus, Trash2, History, Clock, Download, Eye, LogIn,
+  Loader2, MonitorSmartphone, Key, BarChart3,
+} from 'lucide-react';
+import {
+  ActivityEvent, AccessType, ClipperUsageResponse, Streamer, UserProfile,
+} from '../types';
+import { api } from '../api';
+import { useFeedback } from '../feedback';
+import {
+  PageHeader, SectionTitle, Badge, Modal, cardCls, insetCls, inputCls,
+  selectCls, btnPrimary, btnGhost,
+} from '../ui';
+import { relativeTime, timeLeft, actionLabel } from '../format';
+
+/* ─────────────────────────────────────────────────────────────
+   Team & access.
+
+   Moved out of the old Settings page unchanged, so every action that existed
+   there still works: create, assign streamers, trial/extend/convert, reset
+   devices, reset password, pause, delete and activity history.
+   ───────────────────────────────────────────────────────────── */
+
+interface TeamViewProps {
+  streamers: Streamer[];
+}
+
+const accessBadge = (u: UserProfile) => {
+  if (u.access_type === 'trial') {
+    if (u.access_expired || (u.access_seconds_remaining ?? 0) <= 0) {
+      return { label: 'Trial ended', tone: 'danger' as const };
+    }
+    return { label: `Trial · ${timeLeft(u.access_seconds_remaining)}`, tone: 'gold' as const };
+  }
+  return { label: 'Standard', tone: 'neutral' as const };
+};
+
+export const TeamView: React.FC<TeamViewProps> = ({ streamers }) => {
+  const feedback = useFeedback();
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const [newUsername, setNewUsername] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newStreamerIds, setNewStreamerIds] = useState<number[]>([]);
+  const [newAccessType, setNewAccessType] = useState<AccessType>('standard');
+  const [newTrialHours, setNewTrialHours] = useState(24);
+  const [creatingUser, setCreatingUser] = useState(false);
+  const [savingUserId, setSavingUserId] = useState<number | null>(null);
+  const [passwordFor, setPasswordFor] = useState<UserProfile | null>(null);
+  const [passwordDraft, setPasswordDraft] = useState('');
+
+  const [activityFor, setActivityFor] = useState<UserProfile | null>(null);
+  const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
+  const [activityLoading, setActivityLoading] = useState(false);
+
+  const [usage, setUsage] = useState<ClipperUsageResponse | null>(null);
+
+  const displayLabel = useMemo(() => {
+    const counts: Record<string, number> = {};
+    streamers.forEach((s) => {
+      counts[s.display_name] = (counts[s.display_name] || 0) + 1;
+    });
+    return (s: Streamer) =>
+      counts[s.display_name] > 1 ? `${s.display_name} (${s.platform})` : s.display_name;
+  }, [streamers]);
+
+  const loadUsers = async () => {
+    try {
+      setUsers(await api.getUsers());
+    } catch {
+      /* non-admin or transient */
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadUsage = async (days = 30) => {
+    try {
+      setUsage(await api.getClipperUsage(days));
+    } catch {
+      /* ignore */
+    }
+  };
+
+  useEffect(() => {
+    loadUsers();
+    loadUsage(30);
+    const interval = setInterval(loadUsers, 60_000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const toggleNewStreamer = (id: number) => {
+    setNewStreamerIds((prev) =>
+      prev.includes(id) ? prev.filter((sid) => sid !== id) : [...prev, id]
+    );
+  };
+
+  const handleCreateClipper = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newUsername.trim() || !newEmail.trim() || newPassword.length < 6) return;
+    setCreatingUser(true);
+    try {
+      await api.createClipperUser({
+        username: newUsername.trim(),
+        email: newEmail.trim(),
+        password: newPassword,
+        streamer_ids: newStreamerIds,
+        access_type: newAccessType,
+        trial_hours: newAccessType === 'trial' ? newTrialHours : undefined,
+      });
+      setNewUsername('');
+      setNewEmail('');
+      setNewPassword('');
+      setNewStreamerIds([]);
+      setNewAccessType('standard');
+      setNewTrialHours(24);
+      await loadUsers();
+      feedback.success('Clipper account created.');
+    } catch (err: any) {
+      feedback.error(err.message || 'Failed to create clipper account');
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
+  const handleToggleUserStreamer = async (u: UserProfile, streamerId: number) => {
+    const nextIds = u.streamer_ids.includes(streamerId)
+      ? u.streamer_ids.filter((id) => id !== streamerId)
+      : [...u.streamer_ids, streamerId];
+    setSavingUserId(u.id);
+    try {
+      await api.updateClipperUser(u.id, { streamer_ids: nextIds });
+      await loadUsers();
+    } catch (err: any) {
+      feedback.error(err.message || 'Failed to update access');
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const handleToggleUserActive = async (u: UserProfile) => {
+    setSavingUserId(u.id);
+    try {
+      await api.updateClipperUser(u.id, { is_active: !u.is_active });
+      await loadUsers();
+    } catch (err: any) {
+      feedback.error(err.message || 'Failed to update user');
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const handleDeleteUser = async (u: UserProfile) => {
+    const ok = await feedback.confirm({
+      title: `Remove ${u.username}?`,
+      message: 'Their account and streamer access are deleted. Downloaded clips stay with whoever saved them.',
+      confirmLabel: 'Remove',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.deleteClipperUser(u.id);
+      await loadUsers();
+    } catch (err: any) {
+      feedback.error(err.message || 'Failed to delete user');
+    }
+  };
+
+  const handleExtendTrial = async (u: UserProfile, hours: number) => {
+    setSavingUserId(u.id);
+    try {
+      await api.updateClipperUser(u.id, { access_type: 'trial', trial_hours: hours });
+      await loadUsers();
+    } catch (err: any) {
+      feedback.error(err.message || 'Failed to extend trial');
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const handleConvertToStandard = async (u: UserProfile) => {
+    setSavingUserId(u.id);
+    try {
+      await api.updateClipperUser(u.id, { access_type: 'standard' });
+      await loadUsers();
+    } catch (err: any) {
+      feedback.error(err.message || 'Failed to convert to standard');
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const submitPassword = async () => {
+    if (!passwordFor) return;
+    if (passwordDraft.length < 6) {
+      feedback.info('Password must be at least 6 characters.');
+      return;
+    }
+    setSavingUserId(passwordFor.id);
+    try {
+      await api.updateClipperUser(passwordFor.id, { password: passwordDraft });
+      feedback.success(`Password updated for ${passwordFor.username}.`);
+      setPasswordFor(null);
+      setPasswordDraft('');
+      await loadUsers();
+    } catch (err: any) {
+      feedback.error(err.message || 'Failed to reset password');
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const handleResetDevices = async (u: UserProfile) => {
+    const ok = await feedback.confirm({
+      title: `Sign out all devices for ${u.username}?`,
+      message: 'They will need to sign in again, and both device slots become free.',
+      confirmLabel: 'Sign out all',
+      danger: true,
+    });
+    if (!ok) return;
+    setSavingUserId(u.id);
+    try {
+      const result = await api.resetUserDevices(u.id);
+      feedback.success(
+        result.revoked > 0
+          ? `Signed out ${result.revoked} device${result.revoked === 1 ? '' : 's'} for ${u.username}.`
+          : `${u.username} had no active devices.`
+      );
+      await loadUsers();
+    } catch (err: any) {
+      feedback.error(err.message || 'Failed to reset devices');
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const openActivity = async (u: UserProfile) => {
+    setActivityFor(u);
+    setActivityEvents([]);
+    setActivityLoading(true);
+    try {
+      setActivityEvents(await api.getUserActivity(u.id, 50));
+    } catch (err: any) {
+      feedback.error(err.message || 'Failed to load activity');
+    } finally {
+      setActivityLoading(false);
+    }
+  };
+
+  const clippers = users.filter((u) => !u.is_admin);
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        icon={Users}
+        eyebrow="Admin · Team"
+        title="Team & access"
+        subtitle="Create clipper accounts, choose what they can see, and set how long access lasts."
+      />
+
+      {/* Create */}
+      <div className={`${cardCls} space-y-4 p-5`}>
+        <SectionTitle>New clipper account</SectionTitle>
+        <form onSubmit={handleCreateClipper} className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <input
+              type="text" required minLength={3} value={newUsername}
+              onChange={(e) => setNewUsername(e.target.value)}
+              placeholder="Username (e.g. john)" className={inputCls}
+            />
+            <input
+              type="email" required value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+              placeholder="Email" className={inputCls}
+            />
+            <input
+              type="password" required minLength={6} value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Password (min 6 chars)" className={inputCls}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-faint">Access type</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {(['standard', 'trial'] as AccessType[]).map((type) => (
+                <button
+                  key={type} type="button" onClick={() => setNewAccessType(type)}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    newAccessType === type
+                      ? 'border-tally bg-tally/20 text-white'
+                      : 'border-line bg-panel2 text-dim hover:text-white'
+                  }`}
+                >
+                  {type === 'standard' ? 'Standard (no expiry)' : 'Trial (auto-expires)'}
+                </button>
+              ))}
+              {newAccessType === 'trial' && (
+                <select
+                  value={newTrialHours} onChange={(e) => setNewTrialHours(Number(e.target.value))}
+                  className={selectCls} aria-label="Trial length"
+                >
+                  <option value={24}>24 hours</option>
+                  <option value={72}>72 hours</option>
+                  <option value={168}>7 days</option>
+                  <option value={336}>14 days</option>
+                </select>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-faint">Streamers</p>
+            <div className="flex flex-wrap gap-2">
+              {streamers.map((s) => {
+                const checked = newStreamerIds.includes(s.id);
+                return (
+                  <button
+                    key={s.id} type="button" onClick={() => toggleNewStreamer(s.id)}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      checked
+                        ? 'border-tally bg-tally/20 text-white'
+                        : 'border-line bg-panel2 text-dim hover:text-white'
+                    }`}
+                  >
+                    {displayLabel(s)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <button type="submit" disabled={creatingUser} className={btnPrimary}>
+            <UserPlus className="h-4 w-4" />
+            {creatingUser ? 'Creating…' : 'Create account'}
+          </button>
+        </form>
+      </div>
+
+      {/* Clipper value */}
+      {usage && (
+        <div className={`${cardCls} p-5`}>
+          <SectionTitle
+            right={
+              <div className="flex items-center gap-1.5">
+                {([7, 30, 90] as const).map((d) => (
+                  <button
+                    key={d} type="button" onClick={() => loadUsage(d)}
+                    className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                      (usage.window_days ?? 30) === d
+                        ? 'border-tally bg-tally/15 text-tally'
+                        : 'border-line bg-ink text-dim'
+                    }`}
+                  >
+                    {d}d
+                  </button>
+                ))}
+              </div>
+            }
+          >
+            <span className="inline-flex items-center gap-2">
+              <BarChart3 className="h-3.5 w-3.5 text-tally" />
+              Usage
+            </span>
+          </SectionTitle>
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {[
+              ['Downloads', usage.total_clips_downloaded],
+              ['Active clippers', usage.active_clippers],
+              ['Accounts', usage.rows.length],
+            ].map(([label, value]) => (
+              <div key={String(label)} className={`${insetCls} px-3 py-2`}>
+                <div className="text-[9px] uppercase tracking-wide text-faint">{label}</div>
+                <div className="text-base font-bold text-white">{value}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* List */}
+      <SectionTitle right={<span className="text-[11px] text-faint">{clippers.length} account(s)</span>}>
+        Clipper accounts
+      </SectionTitle>
+
+      {loading ? (
+        <div className="flex items-center gap-2 py-10 text-xs text-dim">
+          <Loader2 className="h-4 w-4 animate-spin" /> Loading…
+        </div>
+      ) : clippers.length === 0 ? (
+        <div className={`${cardCls} px-5 py-10 text-center text-xs text-dim`}>
+          No clipper accounts yet.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {clippers.map((u) => {
+            const badge = accessBadge(u);
+            const t = u.access_type || 'standard';
+            const busy = savingUserId === u.id;
+            return (
+              <div key={u.id} className={`${cardCls} p-4`}>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-white">{u.username}</span>
+                      <Badge tone={badge.tone}>{badge.label}</Badge>
+                      {u.is_active ? <Badge tone="ok">Active</Badge> : <Badge tone="danger">Paused</Badge>}
+                    </div>
+                    <p className="mt-0.5 truncate text-xs text-dim">{u.email}</p>
+                  </div>
+                  <button type="button" onClick={() => openActivity(u)} className={btnGhost}>
+                    <History className="h-3.5 w-3.5" /> Activity
+                  </button>
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                  {[
+                    [<LogIn key="i" className="h-3 w-3" />, 'Last visit', relativeTime(u.last_seen_at ?? u.last_login_at)],
+                    [<Download key="d" className="h-3 w-3" />, 'Downloads', String(u.clips_downloaded ?? 0)],
+                    [<Eye key="e" className="h-3 w-3" />, 'Viewed', String(u.clips_viewed ?? 0)],
+                    [<Clock key="c" className="h-3 w-3" />, 'Added', relativeTime(u.created_at)],
+                    [<MonitorSmartphone key="m" className="h-3 w-3" />, 'Devices', `${u.active_devices ?? 0} / 2`],
+                  ].map(([icon, label, value], i) => (
+                    <div key={i} className={`${insetCls} px-3 py-2`}>
+                      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-faint">
+                        {icon} {label}
+                      </div>
+                      <div className="mt-0.5 truncate text-xs font-semibold text-white">{value}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <span className="mr-1 text-[11px] text-faint">Streamers:</span>
+                  {streamers.map((s) => {
+                    const hasAccess = u.streamer_ids.includes(s.id);
+                    return (
+                      <button
+                        key={s.id} type="button" disabled={busy}
+                        onClick={() => handleToggleUserStreamer(u, s.id)}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-40 ${
+                          hasAccess
+                            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                            : 'border-line bg-panel2 text-faint hover:text-dim'
+                        }`}
+                      >
+                        {hasAccess ? '✓ ' : '+ '}{displayLabel(s)}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                  {t === 'trial' ? (
+                    <>
+                      <button type="button" disabled={busy} onClick={() => handleExtendTrial(u, 24)} className={`${btnGhost} !px-2.5 !py-1.5 !text-[11px]`}>
+                        Extend 24h
+                      </button>
+                      <button type="button" disabled={busy} onClick={() => handleExtendTrial(u, 168)} className={`${btnGhost} !px-2.5 !py-1.5 !text-[11px]`}>
+                        Extend 7 days
+                      </button>
+                      <button
+                        type="button" disabled={busy} onClick={() => handleConvertToStandard(u)}
+                        className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40"
+                      >
+                        Convert to standard
+                      </button>
+                    </>
+                  ) : (
+                    <button type="button" disabled={busy} onClick={() => handleExtendTrial(u, 24)} className={`${btnGhost} !px-2.5 !py-1.5 !text-[11px]`}>
+                      Start 24h trial
+                    </button>
+                  )}
+
+                  <span className="flex-1" />
+
+                  {(u.active_devices ?? 0) > 0 && (
+                    <button type="button" disabled={busy} onClick={() => handleResetDevices(u)} className={`${btnGhost} !px-2.5 !py-1.5 !text-[11px]`}>
+                      <MonitorSmartphone className="mr-1 h-3 w-3" /> Reset devices
+                    </button>
+                  )}
+                  <button type="button" disabled={busy} onClick={() => { setPasswordFor(u); setPasswordDraft(''); }} className={`${btnGhost} !px-2.5 !py-1.5 !text-[11px]`}>
+                    <Key className="mr-1 h-3 w-3" /> Password
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => handleToggleUserActive(u)} className={`${btnGhost} !px-2.5 !py-1.5 !text-[11px]`}>
+                    {u.is_active ? 'Pause' : 'Activate'}
+                  </button>
+                  <button
+                    type="button" onClick={() => handleDeleteUser(u)}
+                    className="rounded-lg border border-rose-500/25 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                    title="Remove clipper"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Password modal — replaces the browser prompt so it works on mobile */}
+      <Modal
+        open={!!passwordFor}
+        onClose={() => setPasswordFor(null)}
+        title={passwordFor ? `Reset password for ${passwordFor.username}` : 'Reset password'}
+        description="At least 6 characters. They will sign in with this immediately."
+      >
+        <div className="space-y-3">
+          <input
+            type="password"
+            value={passwordDraft}
+            onChange={(e) => setPasswordDraft(e.target.value)}
+            placeholder="New password"
+            className={inputCls}
+            autoFocus
+          />
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setPasswordFor(null)} className={btnGhost}>Cancel</button>
+            <button type="button" onClick={submitPassword} disabled={savingUserId !== null} className={btnPrimary}>
+              {savingUserId !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Key className="h-4 w-4" />}
+              Save password
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Activity drawer */}
+      <Modal
+        open={!!activityFor}
+        onClose={() => setActivityFor(null)}
+        title={activityFor ? `${activityFor.username} · activity` : 'Activity'}
+        description="The last 50 recorded actions, newest first."
+        width="max-w-2xl"
+      >
+        {activityLoading ? (
+          <div className="flex items-center justify-center gap-2 py-10 text-xs text-dim">
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading activity…
+          </div>
+        ) : activityEvents.length === 0 ? (
+          <p className="py-8 text-center text-xs text-faint">
+            Nothing recorded yet. Logins and clip downloads will appear here.
+          </p>
+        ) : (
+          <ol className="space-y-2">
+            {activityEvents.map((ev) => (
+              <li key={ev.id} className="flex items-start justify-between gap-4 rounded-xl border border-line bg-ink px-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-white">{actionLabel(ev.action)}</p>
+                  <p className="mt-0.5 truncate font-mono text-[10px] text-faint">
+                    {ev.target_type ? `${ev.target_type} #${ev.target_id}` : ev.action}
+                    {ev.ip_address ? ` · ${ev.ip_address}` : ''}
+                  </p>
+                </div>
+                <span className="shrink-0 text-[11px] text-dim" title={new Date(ev.created_at).toLocaleString()}>
+                  {relativeTime(ev.created_at)}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </Modal>
+    </div>
+  );
+};

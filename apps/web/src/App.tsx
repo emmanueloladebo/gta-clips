@@ -7,6 +7,9 @@ import { BillingView } from './components/BillingView';
 import { PricingPage } from './components/PricingPage';
 import { CheckoutResult } from './components/CheckoutResult';
 import { AdminBillingView } from './components/AdminBillingView';
+import { AdminHub } from './components/AdminHub';
+import { TeamView } from './components/TeamView';
+import { SystemView } from './components/SystemView';
 import { OverviewView } from './components/OverviewView';
 import { StreamersView } from './components/StreamersView';
 import { CollectionsView } from './components/CollectionsView';
@@ -377,6 +380,10 @@ export const App: React.FC = () => {
     review: 'Review Station',
     segments: 'Segments',
     guide: 'Platform Guide',
+    admin: 'Admin',
+    team: 'Team & access',
+    system: 'System health',
+    revenue: 'Revenue & billing',
     billing: 'Billing',
     publishing: 'Publishing',
     storage: 'Storage',
@@ -502,7 +509,8 @@ export const App: React.FC = () => {
 
             {currentTab === 'guide' && <GuideView />}
 
-            {currentTab === 'billing' && (isAdmin ? <AdminBillingView /> : <BillingView />)}
+            {isAdmin && currentTab === 'revenue' && <AdminBillingView />}
+            {currentTab === 'billing' && (isAdmin ? <BillingView /> : <BillingView />)}
 
             {isAdmin && currentTab === 'publishing' && (
               <PublishingView
@@ -523,11 +531,24 @@ export const App: React.FC = () => {
               <StorageView storage={storage} onTriggerCleanup={handleTriggerCleanup} />
             )}
 
+            {isAdmin && currentTab === 'admin' && (
+              <AdminHub
+                user={currentUser}
+                health={health}
+                streamerCount={streamers.length}
+                onOpen={setCurrentTab}
+              />
+            )}
+
+            {isAdmin && currentTab === 'team' && <TeamView streamers={streamers} />}
+
+            {isAdmin && currentTab === 'system' && (
+              <SystemView health={health} aiSettings={aiSettings} onRefresh={fetchData} />
+            )}
+
             {isAdmin && currentTab === 'settings' && (
               <SettingsView
-                health={health}
                 aiSettings={aiSettings}
-                streamers={streamers}
                 onToggleRouter={handleToggleRouter}
                 onUpdateAiSettings={handleUpdateAiSettings}
               />
