@@ -374,6 +374,14 @@ def _key_candidates(secret: str) -> list:
     if clean.startswith("whsec_"):
         clean = clean[len("whsec_"):]
     keys = []
+    # A 64-character all-hex secret is a 32-byte key written in hex, which is
+    # what this account actually has. Try it before base64: hex strings are also
+    # valid base64, so the wrong decode silently produces a different key.
+    if len(clean) % 2 == 0 and all(c in "0123456789abcdefABCDEF" for c in clean):
+        try:
+            keys.append(("hex", bytes.fromhex(clean)))
+        except ValueError:
+            pass
     try:
         keys.append(("b64", base64.b64decode(clean, validate=True)))
     except Exception:
@@ -663,9 +671,22 @@ async def bachs_webhook(
     raw = await request.body()
     secret = (settings.BACHS_WEBHOOK_SECRET or bachs.webhook_secret or "").strip()
 
-    signature = webhook_signature or x_bachs_signature
-    timestamp = webhook_timestamp or x_bachs_timestamp
-    event_header_id = webhook_id or x_bachs_id
+    # Header names are not guaranteed across versions or keys; scan for them so
+    # a name change does not silently break every delivery.
+    hdrs = {k.lower(): v for k, v in request.headers.items()}
+    signature = (
+        webhook_signature or x_bachs_signature or hdrs.get("webhook-signature")
+        or hdrs.get("x-bachs-signature") or hdrs.get("bachs-signature")
+    )
+    timestamp = (
+        webhook_timestamp or x_bachs_timestamp or hdrs.get("webhook-timestamp")
+        or hdrs.get("x-bachs-timestamp") or hdrs.get("bachs-timestamp")
+    )
+    event_header_id = (
+        webhook_id or x_bachs_id or hdrs.get("webhook-id") or hdrs.get("x-webhook-id")
+        or hdrs.get("svix-id") or hdrs.get("x-bachs-id") or hdrs.get("bachs-id")
+        or hdrs.get("webhook_id")
+    )
 
     # Parse before verifying: the event id inside the body is one of the strings
     # Bachs may sign, and it is absent from the headers.
@@ -687,6 +708,12 @@ async def bachs_webhook(
     if not _VERIFIED_SCHEME_LOGGED:
         logger.info("Bachs webhook signature verified with scheme %s", scheme)
         globals()["_VERIFIED_SCHEME_LOGGED"] = True
+        # Record the exact headers once, so the format is documented from a real
+        # delivery rather than from documentation that does not pin it.
+        logger.info(
+            "Bachs webhook headers: %s",
+            {k: (v[:24] + "…" if len(v) > 24 else v) for k, v in hdrs.items() if "sign" in k or "webhook" in k or "bachs" in k or "svix" in k},
+        )
 
     payload = _peek
 
