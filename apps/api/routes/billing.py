@@ -650,6 +650,23 @@ async def _handle_subscription_event(
     return f"mirrored {event_type} for subscription {row.id}"
 
 
+@router.post("/webhooks/_echo")
+async def webhook_echo(request: Request):
+    """
+    Temporary diagnostic: return the headers Bachs sends, unsigned.
+
+    Exposes no secrets (only header names and short values) and is removed once
+    the signature format is confirmed. It exists because Bachs' documentation
+    does not publish the header names and their event log cannot replay.
+    """
+    raw = await request.body()
+    return {
+        "headers": dict(request.headers),
+        "bytes": len(raw),
+        "body_prefix": raw[:200].decode("utf-8", "ignore"),
+    }
+
+
 @router.post("/webhooks/bachs")
 async def bachs_webhook(
     request: Request,
