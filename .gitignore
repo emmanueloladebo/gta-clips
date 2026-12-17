@@ -39,3 +39,6 @@ brag-output-*/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Local backups (database dumps, secrets) — never commit
+backups/
