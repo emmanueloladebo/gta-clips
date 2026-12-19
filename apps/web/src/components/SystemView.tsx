@@ -155,7 +155,7 @@ export const SystemView: React.FC<SystemViewProps> = ({ health, aiSettings, onRe
         {[
           ['Review before posting', 'Clips must be approved in the dashboard before publishing. Auto-post is off.'],
           ['Creator permission check', 'A clip cannot be approved unless the streamer is marked Granted.'],
-          ['12-hour raw cleanup', 'Raw footage clears from scratch after 12 hours; finished clips stay 24 hours.'],
+          ['24-hour raw cleanup', 'Raw footage clears from scratch after 24 hours; finished clips stay 24 hours.'],
           ['Prepaid billing', 'No automatic charges. Access ends when the paid period ends, with an email reminder first.'],
           ['Runs in the cloud', 'Capture, scoring, editing and storage all run on the server.'],
         ].map(([title, body]) => (

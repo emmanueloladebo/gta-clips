@@ -101,19 +101,17 @@ class Settings(BaseSettings):
 
     # Scratch Media Storage (VPS local storage)
     SCRATCH_DIR: str = str(Path(__file__).parent.parent.parent / "scratch")
-    SCRATCH_LIMIT_BYTES: int = 55 * 1024 * 1024 * 1024  # 55 GiB (matching ~60 GiB EBS volume)
+    # Azure production mounts a 128 GiB data disk at /data for scratch. 110 GiB
+    # leaves the 8 GiB disk-pressure reserve plus filesystem overhead.
+    SCRATCH_LIMIT_BYTES: int = 110 * 1024 * 1024 * 1024  # 110 GiB workspace
 
     # Retention & Capture Rules
     # MEDIA_TTL_HOURS keeps finished clips and their R2 objects for 24h.
     MEDIA_TTL_HOURS: int = 24  # Hard 24h retention policy (clips + R2 objects)
-    # Raw capture segments on scratch disk are swept on a much shorter clock.
-    # Measured over 14 days: raw capture runs 275-704 MB per live hour, the
-    # busiest 12h window held 9.2 GB, and clips keep about 3 GB for their own
-    # 24h expiry. So 12h of raw segments peaks near 12 GB against the 20 GiB
-    # scratch cap, leaving room for render temp files. Clips already leave
-    # scratch for R2 within minutes; this only widens the window for
-    # re-rendering from the source capture.
-    RAW_SEGMENT_TTL_HOURS: int = 12  # Raw scratch segment/temp-audio retention
+    # Raw capture segments share the 24h window now that scratch lives on the
+    # 128 GiB data disk: measured raw capture runs 275-704 MB per live hour, so
+    # a full day of raw segments stays far below the 110 GiB workspace cap.
+    RAW_SEGMENT_TTL_HOURS: int = 24  # Raw scratch segment/temp-audio retention
     SEGMENT_SECONDS: int = 600  # 10 minutes per segment
     TIKTOK_SEGMENT_SECONDS: int = 300  # 5 minutes per TikTok segment
     MAX_CONCURRENT_STREAMS: int = 10

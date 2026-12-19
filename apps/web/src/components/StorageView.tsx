@@ -14,6 +14,9 @@ export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerClea
   const [cleaning, setCleaning] = useState(false);
   const [cleanupResult, setCleanupResult] = useState<string | null>(null);
 
+  const mediaTtlHours = storage?.media_ttl_hours ?? 24;
+  const rawTtlHours = storage?.raw_ttl_hours ?? 24;
+
   const r2UsedGb = storage ? (storage.r2_used_bytes / (1024 ** 3)).toFixed(2) : '0.00';
   const r2SoftGb = storage ? (storage.r2_soft_limit_bytes / (1024 ** 3)).toFixed(1) : '8.0';
   const r2HardGb = storage ? (storage.r2_hard_limit_bytes / (1024 ** 3)).toFixed(1) : '10.0';
@@ -22,7 +25,9 @@ export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerClea
     : 0;
 
   const scratchUsedGb = storage ? (storage.scratch_used_bytes / (1024 ** 3)).toFixed(2) : '0.00';
-  const scratchLimitGb = storage ? (storage.scratch_limit_bytes / (1024 ** 3)).toFixed(0) : '20';
+  const scratchLimitGb = storage ? (storage.scratch_limit_bytes / (1024 ** 3)).toFixed(0) : '—';
+  const scratchDiskTotalGb = storage ? (storage.scratch_disk_total_bytes / (1024 ** 3)).toFixed(1) : '—';
+  const scratchDiskFreeGb = storage ? (storage.scratch_disk_free_bytes / (1024 ** 3)).toFixed(1) : '—';
   const scratchPercent = storage
     ? Math.min(100, Math.round((storage.scratch_used_bytes / storage.scratch_limit_bytes) * 100))
     : 0;
@@ -31,7 +36,7 @@ export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerClea
     setCleaning(true);
     try {
       const res = await onTriggerCleanup();
-      setCleanupResult(res.message || '24h cleanup completed.');
+      setCleanupResult(res.message || `${mediaTtlHours}h cleanup completed.`);
     } catch (err: any) {
       feedback.error(err.message || 'Cleanup failed');
     } finally {
@@ -45,11 +50,11 @@ export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerClea
         icon={HardDrive}
         eyebrow="Retention"
         title="Storage & Retention Limits"
-        subtitle="Monitors Cloudflare R2 bucket limits and enforces the strict 24-hour media retention rule."
+        subtitle={`Monitors Cloudflare R2, the scratch data disk, and the ${mediaTtlHours}-hour media retention rule.`}
         actions={
           <button onClick={handleCleanup} disabled={cleaning} className={btnGhost}>
             <Trash2 className={`h-4 w-4 text-rose-400 ${cleaning ? 'animate-spin' : ''}`} />
-            Run 24h Purge Now
+            Run {mediaTtlHours}h Purge Now
           </button>
         }
       />
@@ -76,9 +81,9 @@ export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerClea
           }
         />
         <StatCard
-          label="VPS scratch disk"
+          label="Scratch data disk"
           value={`${scratchUsedGb} GiB`}
-          hint={`${scratchPercent}% of ${scratchLimitGb} GiB workspace`}
+          hint={`${scratchPercent}% of ${scratchLimitGb} GiB workspace · ${scratchDiskFreeGb} GiB free`}
           icon={HardDrive}
           tone={storage?.scratch_limit_exceeded ? 'danger' : 'ok'}
         />
@@ -151,13 +156,14 @@ export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerClea
         >
           <span className="inline-flex items-center gap-2">
             <HardDrive className="h-3.5 w-3.5 text-tally" />
-            VPS Scratch Disk (Captures & Temp Files)
+            Scratch Data Disk (Captures & Temp Files)
           </span>
         </SectionTitle>
 
         <div className={`${cardCls} space-y-4 p-6`}>
           <p className="text-xs leading-relaxed text-dim">
-            Temporary workspace for 10-minute stream segments and FFmpeg renders.
+            Temporary workspace for stream segments, FFmpeg renders and audio files. The data disk holds{' '}
+            {scratchDiskTotalGb} GiB, with {scratchDiskFreeGb} GiB free right now.
           </p>
           <div className="h-3 w-full overflow-hidden rounded-full border border-line bg-ink p-0.5">
             <div
@@ -179,7 +185,10 @@ export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerClea
 
         <div className={`${cardCls} p-6`}>
           <p className="text-xs leading-relaxed text-dim">
-            Raw capture segments stay on the scratch disk for 12 hours, which leaves you room to re-render from the source. Finished clips, their cloud copies, and temporary audio follow a 24-hour clock. The background cleanup worker runs an hourly sweep and permanently deletes whatever has passed its window.
+            {rawTtlHours === mediaTtlHours
+              ? `Raw capture segments, finished clips, their cloud copies, and temporary audio all follow a ${mediaTtlHours}-hour window.`
+              : `Raw capture segments stay on the scratch disk for ${rawTtlHours} hours, which leaves you room to re-render from the source. Finished clips, their cloud copies, and temporary audio follow a ${mediaTtlHours}-hour clock.`}{' '}
+            The background cleanup worker runs an hourly sweep and permanently deletes whatever has passed its window.
           </p>
         </div>
       </section>

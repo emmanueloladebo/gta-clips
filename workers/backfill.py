@@ -8,7 +8,7 @@ Two jobs, both oldest-first:
 
 1. Re-queue recent segments that were wrongly marked ``scored`` while the AI
    providers were down. Only segments whose raw file is still on disk are
-   touched, so the 12-hour retention window is respected.
+   touched, so the raw retention window is respected.
 2. Score the remaining ``transcribed`` queue.
 
 Each segment is claimed by setting ``status = 'scoring'``. The normal candidate

@@ -170,7 +170,11 @@ async def publish_loop():
 async def cleanup_loop():
     while not _shutdown_event.is_set():
         try:
-            logger.info("Executing retention sweep (raw segments 12h, clips/R2 24h)...")
+            logger.info(
+                "Executing retention sweep (raw segments %sh, clips/R2 %sh)...",
+                settings.RAW_SEGMENT_TTL_HOURS,
+                settings.MEDIA_TTL_HOURS,
+            )
             await cleanup_worker.execute_retention_sweep()
             await cleanup_worker.orphan_reconciliation()
         except Exception as e:
@@ -179,7 +183,7 @@ async def cleanup_loop():
 
 
 async def scratch_pressure_loop():
-    """Keep scratch below the safe line without shortening the 12h raw window."""
+    """Keep scratch below the safe line without shortening the raw retention window."""
     while not _shutdown_event.is_set():
         try:
             removed = await cleanup_worker.evict_on_scratch_pressure()

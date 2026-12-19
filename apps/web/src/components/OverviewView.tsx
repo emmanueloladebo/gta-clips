@@ -49,10 +49,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const publishedClips = clips.filter((c) => c.approval_status === 'approved' || c.approval_status === 'published');
 
   const scratchUsedGb = storage ? (storage.scratch_used_bytes / 1024 ** 3).toFixed(1) : '0.0';
-  const scratchLimitGb = storage ? (storage.scratch_limit_bytes / 1024 ** 3).toFixed(0) : '60';
+  const scratchLimitGb = storage ? (storage.scratch_limit_bytes / 1024 ** 3).toFixed(0) : '—';
   const scratchPct = storage && storage.scratch_limit_bytes
     ? Math.min(100, Math.round((storage.scratch_used_bytes / storage.scratch_limit_bytes) * 100))
     : 0;
+  const rawTtlHours = storage?.raw_ttl_hours ?? 24;
 
   return (
     <div className="space-y-7">
@@ -118,7 +119,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <StatCard
               label="Scratch storage"
               value={`${scratchUsedGb} GB`}
-              hint={`${scratchPct}% of ${scratchLimitGb} GB · 12h auto-clean`}
+              hint={`${scratchPct}% of ${scratchLimitGb} GB · ${rawTtlHours}h auto-clean`}
               icon={HardDrive}
               tone={scratchPct >= 85 ? 'danger' : scratchPct >= 65 ? 'warn' : 'ok'}
               onClick={() => onSelectTab('storage')}

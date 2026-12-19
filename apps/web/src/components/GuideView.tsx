@@ -67,7 +67,7 @@ const SECTIONS: GuideSection[] = [
     notes: [
       {
         label: 'Important',
-        text: 'Raw recordings are kept for 12 hours before automatic deletion. That is separate from the 24-hour clip window.',
+        text: 'Raw recordings are kept for 24 hours before automatic deletion. That is separate from the 24-hour clip window.',
         tone: 'important',
       },
     ],
@@ -153,7 +153,7 @@ export const GuideView: React.FC = () => (
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-faint">
               Raw segments
             </p>
-            <p className="text-[13px] font-semibold text-white sm:text-sm">Kept for 12 hours</p>
+            <p className="text-[13px] font-semibold text-white sm:text-sm">Kept for 24 hours</p>
           </div>
         </div>
         <p className="text-xs leading-relaxed text-dim min-[360px]:col-span-2 sm:col-span-1 sm:ml-auto sm:max-w-[14rem] sm:text-right">

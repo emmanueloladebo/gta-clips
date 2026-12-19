@@ -148,6 +148,9 @@ export interface StorageUsage {
   scratch_limit_bytes: number;
   scratch_limit_exceeded: boolean;
   media_ttl_hours: number;
+  raw_ttl_hours: number;
+  scratch_disk_total_bytes: number;
+  scratch_disk_free_bytes: number;
 }
 
 export interface SystemMetrics {

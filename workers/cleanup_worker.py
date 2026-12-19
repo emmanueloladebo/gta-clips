@@ -1,9 +1,9 @@
 """
 Cleanup Worker: Retention Enforcer & Orphan Reconciler.
 Purges R2 objects and finished clips after MEDIA_TTL_HOURS (24h), and sweeps raw
-scratch capture segments / temp audio after the shorter RAW_SEGMENT_TTL_HOURS so
-the small capture volume does not fill up. Rendered clips on scratch follow the
-24h clip-expiry policy so they can still be re-rendered locally.
+scratch capture segments / temp audio after RAW_SEGMENT_TTL_HOURS (24h). Rendered
+clips on scratch follow the same 24h clip-expiry policy so they can still be
+re-rendered locally.
 """
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -135,7 +135,7 @@ class MediaRetentionWorker:
         target_ratio: float = 0.70,
     ) -> int:
         """
-        Safety valve for the 12h raw-retention window.
+        Safety valve for the raw-retention window.
 
         Raw capture is normally removed only by the retention sweep. If scratch
         crosses ``trigger_ratio`` meanwhile, the oldest *already processed*

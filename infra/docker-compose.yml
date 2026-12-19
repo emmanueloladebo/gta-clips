@@ -39,7 +39,7 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - SCRATCH_DIR=/scratch
     volumes:
-      - scratch_data:/scratch
+      - ${SCRATCH_HOST_PATH:-/data/gta-clips/scratch}:/scratch
     depends_on:
       postgres:
         condition: service_healthy
@@ -61,7 +61,7 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - SCRATCH_DIR=/scratch
     volumes:
-      - scratch_data:/scratch
+      - ${SCRATCH_HOST_PATH:-/data/gta-clips/scratch}:/scratch
     depends_on:
       postgres:
         condition: service_healthy
@@ -97,6 +97,5 @@ services:
 volumes:
   pg_data:
   redis_data:
-  scratch_data:
   caddy_data:
   caddy_config:

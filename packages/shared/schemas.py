@@ -440,6 +440,9 @@ class StorageUsageResponse(BaseModel):
     scratch_limit_bytes: int
     scratch_limit_exceeded: bool
     media_ttl_hours: int
+    raw_ttl_hours: int
+    scratch_disk_total_bytes: int
+    scratch_disk_free_bytes: int
 
 
 class MetricSummaryResponse(BaseModel):

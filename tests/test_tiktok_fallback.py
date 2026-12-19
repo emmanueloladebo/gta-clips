@@ -111,7 +111,7 @@ async def test_tiktok_segment_without_highlights_produces_no_clip(
     candidates = await worker.process_segment_candidates(segment.id)
 
     assert candidates == []
-    # No clip, but the raw capture stays on scratch until the 12h sweep so the
+    # No clip, but the raw capture stays on scratch until the raw-TTL sweep so the
     # segment is still searchable and downloadable.
     assert source_path.exists()
 

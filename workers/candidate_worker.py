@@ -58,9 +58,9 @@ def openrouter_model_chain(configured: str) -> List[str]:
 def has_source_video(segment: Segment) -> bool:
     """Whether this segment's raw capture is still on disk to cut a clip from.
 
-    The retention sweep deletes raw segments after 12 hours. Anything older
-    that never got scored cannot be rescued, so callers skip it rather than
-    paying for a scoring call and then failing to render.
+    The retention sweep deletes raw segments after RAW_SEGMENT_TTL_HOURS (24h).
+    Anything older that never got scored cannot be rescued, so callers skip it
+    rather than paying for a scoring call and then failing to render.
     """
     path = getattr(segment, "file_path", None)
     return bool(path) and os.path.exists(path)
@@ -1053,7 +1053,7 @@ Respond with valid JSON only."""
                 # No speech to score (music, dancing, a silent stretch). Mark it
                 # done so the candidate loop stops re-reading it, but keep the
                 # raw media on scratch: it stays searchable and downloadable
-                # until the 12h retention sweep.
+                # until the raw-retention sweep.
                 segment.status = SegmentStatus.SCORED.value
                 await db.commit()
                 return []

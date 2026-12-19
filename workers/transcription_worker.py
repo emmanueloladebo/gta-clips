@@ -397,7 +397,7 @@ class DeepgramTranscriptionWorker:
                 segment.status = SegmentStatus.FAILED.value
                 segment.error_message = "Audio extraction failed or audio stream absent"
                 # Keep the raw file for the retention window so it can still be
-                # inspected or replaced; the 12h sweep removes it if it was never
+                # inspected or replaced; the raw-TTL sweep removes it if it was never
                 # clip-able.
                 await db.commit()
                 return None
