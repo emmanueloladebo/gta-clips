@@ -1192,20 +1192,21 @@ class FFmpegRenderWorker:
 
     def generate_thumbnail(self, video_file: str, output_thumb: str, at_second: float = 1.0) -> bool:
         """Extract a thumbnail JPEG at the clip's native frame size."""
-        cmd = [
-            "ffmpeg", "-y",
-            "-ss", str(at_second),
-            "-i", video_file,
-            "-vframes", "1",
-            "-q:v", "2",
-            output_thumb
-        ]
-        try:
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
-            if res.returncode == 0 and Path(output_thumb).exists() and Path(output_thumb).stat().st_size > 1000:
-                return True
-        except Exception:
-            pass
+        for seek in (at_second, 0.0):
+            cmd = [
+                "ffmpeg", "-y",
+                "-ss", str(seek),
+                "-i", video_file,
+                "-vframes", "1",
+                "-q:v", "2",
+                output_thumb
+            ]
+            try:
+                res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+                if res.returncode == 0 and Path(output_thumb).exists() and Path(output_thumb).stat().st_size > 1000:
+                    return True
+            except Exception:
+                pass
         return False
 
     async def render_candidate_to_clip(self, candidate_id: int) -> Optional[Clip]:
@@ -1764,6 +1765,108 @@ class FFmpegRenderWorker:
             if cache.exists() and cache.stat().st_size > 20000:
                 return cache
             return await asyncio.to_thread(self._render_playback_proxy_sync, source, cache, width, height)
+
+    def _thumbnail_cache_dir(self) -> Path:
+        d = Path(settings.SCRATCH_DIR) / "thumbs"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _thumbnail_cache_path(self, clip_id: int, source_path: str) -> Path:
+        try:
+            sig = int(Path(source_path).stat().st_mtime)
+        except Exception:
+            sig = 0
+        return self._thumbnail_cache_dir() / f"derived_thumb_{clip_id}_{sig}.jpg"
+
+    def _find_local_clip_master(self, clip: Clip) -> Optional[Path]:
+        if clip.portrait_video_path:
+            p = Path(clip.portrait_video_path)
+            if p.exists() and p.stat().st_size > 0:
+                return p
+        if clip.candidate_id:
+            clips_dir = Path(settings.SCRATCH_DIR) / "clips"
+            matches = sorted(clips_dir.glob(f"clip_cand_{clip.candidate_id}_*.mp4"), reverse=True)
+            for match in matches:
+                if match.exists() and match.stat().st_size > 0:
+                    return match
+        return None
+
+    async def ensure_thumbnail(self, clip_id: int) -> Optional[Path]:
+        """
+        Return an existing local thumbnail, or derive one from the local clip
+        master and cache it under scratch/thumbs when the stored file is gone.
+        """
+        async with AsyncSessionLocal() as db:
+            clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
+        if not clip:
+            return None
+        if clip.thumbnail_path:
+            existing = Path(clip.thumbnail_path)
+            if existing.exists() and existing.stat().st_size > 1000:
+                return existing
+
+        source = self._find_local_clip_master(clip)
+        if source is None:
+            return None
+
+        cache = self._thumbnail_cache_path(clip_id, str(source))
+        if cache.exists() and cache.stat().st_size > 1000:
+            return cache
+
+        async with _preview_semaphore():
+            if cache.exists() and cache.stat().st_size > 1000:
+                return cache
+            ok = await asyncio.to_thread(self.generate_thumbnail, str(source), str(cache), 1.0)
+            return cache if ok and cache.exists() else None
+
+    async def prewarm_recent_clips(self, limit: int = 2) -> int:
+        """
+        Backfill thumbnails and playback proxies for recent local clips that
+        are missing them. New clips are pre-generated at render time; this
+        heals older clips and any generation that was interrupted.
+        """
+        now = datetime.now(timezone.utc)
+        async with AsyncSessionLocal() as db:
+            clips = (
+                await db.execute(
+                    select(Clip)
+                    .where(Clip.expires_at > now)
+                    .order_by(Clip.created_at.desc())
+                    .limit(300)
+                )
+            ).scalars().all()
+
+        warmed = 0
+        for clip in clips:
+            if warmed >= limit:
+                break
+            source = self._find_local_clip_master(clip)
+            if source is None:
+                continue
+
+            needs_thumb = not (
+                clip.thumbnail_path
+                and Path(clip.thumbnail_path).exists()
+                and Path(clip.thumbnail_path).stat().st_size > 1000
+            ) and not clip.r2_thumbnail_key
+            needs_proxy = not self._playback_proxy_path(clip.id, str(source)).exists()
+
+            if not needs_thumb and not needs_proxy:
+                continue
+
+            if needs_thumb:
+                try:
+                    await self.ensure_thumbnail(clip.id)
+                except Exception:
+                    pass
+            if needs_proxy:
+                try:
+                    await self.ensure_playback_proxy(clip.id)
+                except Exception:
+                    pass
+            warmed += 1
+
+        return warmed
 
     def _download_variant_bucket(self, user_id: int, clip_id: int) -> int:
         """

@@ -44,7 +44,5 @@
 	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
 }
 
-# Old links that still point at the raw IP are sent to the HTTPS host.
-http://16.192.80.171 {
-	redir https://{$PUBLIC_DOMAIN}{uri} permanent
-}
+# The server has moved to its current PUBLIC_DOMAIN; no legacy host redirect
+# is kept here because the old raw IP no longer points at this deployment.

@@ -928,6 +928,22 @@ async def stream_clip_thumbnail(
         except Exception:
             pass
 
+    # The stored thumbnail file can be missing (older clips or interrupted
+    # cleanup). Derive one from the local clip master instead of returning 404.
+    from workers.render_worker import render_worker
+    try:
+        derived = await render_worker.ensure_thumbnail(clip_id)
+    except Exception:
+        derived = None
+    if derived and Path(derived).exists():
+        served = _downscaled_thumbnail(Path(derived), w) if w else None
+        return FileResponse(
+            path=str(served or derived),
+            media_type="image/jpeg",
+            content_disposition_type="inline",
+            headers=_MEDIA_CACHE_HEADERS,
+        )
+
     raise HTTPException(status_code=404, detail="Thumbnail not found")
 
 

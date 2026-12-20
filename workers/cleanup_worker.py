@@ -74,6 +74,12 @@ class MediaRetentionWorker:
                         variant.unlink(missing_ok=True)
                 except OSError:
                     pass
+                # Playback proxies belong to this clip too.
+                try:
+                    for proxy in (self.storage.scratch_dir / "proxies").glob(f"proxy_*_{clip.id}_*.mp4"):
+                        proxy.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
             # 3. Purge raw scratch segments / temp audio older than the short TTL.
             #    Rendered clips (scratch/clips) and their download variants are
@@ -196,29 +202,30 @@ class MediaRetentionWorker:
 
     async def orphan_reconciliation(self) -> int:
         """
-        Scan scratch directory and delete unindexed / orphaned files.
+        Delete unindexed raw capture files under scratch/captures.
+
+        Rendered clips, thumbnails, playback proxies, download variants and
+        segment previews are managed caches with their own lifecycle, so this
+        sweep must only touch raw captures that no Segment row references.
         """
         async with AsyncSessionLocal() as db:
             active_segs = await db.scalars(select(Segment.file_path))
-            active_clips = await db.scalars(select(Clip.portrait_video_path))
-            known_paths = set(active_segs.all()) | set(active_clips.all())
+            known_paths = {path for path in active_segs.all() if path}
 
         orphans_removed = 0
-        scratch_path = Path(settings.SCRATCH_DIR)
-        mock_r2_path = str(scratch_path / "mock_r2")
+        captures_dir = Path(settings.SCRATCH_DIR) / "captures"
 
-        if scratch_path.exists():
-            for p in scratch_path.rglob("*"):
-                if p.is_file() and not str(p).startswith(mock_r2_path):
-                    if str(p) not in known_paths:
-                        # Orphan candidate: check if older than 1 hour to prevent race with active writes
-                        mtime = datetime.fromtimestamp(p.stat().st_mtime, timezone.utc)
-                        if (datetime.now(timezone.utc) - mtime).total_seconds() > 3600:
-                            try:
-                                p.unlink()
-                                orphans_removed += 1
-                            except OSError:
-                                pass
+        if captures_dir.exists():
+            for p in captures_dir.rglob("*"):
+                if p.is_file() and str(p) not in known_paths:
+                    # Wait an hour so a segment still being written is never swept.
+                    mtime = datetime.fromtimestamp(p.stat().st_mtime, timezone.utc)
+                    if (datetime.now(timezone.utc) - mtime).total_seconds() > 3600:
+                        try:
+                            p.unlink()
+                            orphans_removed += 1
+                        except OSError:
+                            pass
 
         return orphans_removed
 

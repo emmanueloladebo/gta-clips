@@ -28,6 +28,7 @@ from workers.cleanup_worker import cleanup_worker
 from workers.publish_worker import publish_worker
 from workers.access_worker import expire_due_grants, expire_due_billing
 from workers.battle_worker import battle_supervisor
+from packages.shared.storage import QuotaExceededError
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("worker_runner")
@@ -149,11 +150,36 @@ async def render_loop():
             for cand in candidates:
                 clip = await render_worker.render_candidate_to_clip(cand.id)
                 if clip:
-                    # Immediately upload to R2
-                    await storage_worker.upload_clip_to_r2(clip.id)
+                    # Build the data-light playback proxy right away so the
+                    # Review player starts instantly instead of waiting on an
+                    # on-demand ffmpeg job during the first click.
+                    try:
+                        await render_worker.ensure_playback_proxy(clip.id)
+                    except Exception as e:
+                        logger.warning(f"Playback proxy failed for clip {clip.id}: {e}")
+                    # Immediately upload to R2; a quota miss should not abort
+                    # the rest of the render batch or hide local playback.
+                    try:
+                        await storage_worker.upload_clip_to_r2(clip.id)
+                    except QuotaExceededError as e:
+                        logger.warning(f"Skipping R2 upload for clip {clip.id}: {e}")
+                    except Exception as e:
+                        logger.error(f"R2 upload failed for clip {clip.id}: {e}")
         except Exception as e:
             logger.error(f"Error in render loop: {e}")
         await asyncio.sleep(10)
+
+
+async def media_prewarm_loop():
+    """Gradually fill missing thumbnails/proxies for recent local clips."""
+    while not _shutdown_event.is_set():
+        try:
+            warmed = await render_worker.prewarm_recent_clips(limit=2)
+            if warmed:
+                logger.info(f"Media prewarm prepared {warmed} recent clip(s).")
+        except Exception as e:
+            logger.error(f"Error in media prewarm loop: {e}")
+        await asyncio.sleep(120)
 
 
 async def publish_loop():
@@ -253,6 +279,7 @@ async def main():
         asyncio.create_task(transcription_loop()),
         asyncio.create_task(candidate_loop()),
         asyncio.create_task(render_loop()),
+        asyncio.create_task(media_prewarm_loop()),
         asyncio.create_task(publish_loop()),
         asyncio.create_task(cleanup_loop()),
         asyncio.create_task(scratch_pressure_loop()),
