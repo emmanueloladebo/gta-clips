@@ -232,11 +232,17 @@ async def _fetch_tiktok_room(username: str, live_url: str) -> Optional[Dict[str,
 async def check_streamlink_live(channel_url: str, cookie: Optional[str] = None) -> Dict[str, Any]:
     """
     Probe liveness using the streamlink CLI. Returns live metadata when a
-    playable stream resolves, otherwise an offline result.
+    playable stream resolves. When streamlink cannot reach the platform (timeout,
+    rate limit, network error) the result is marked ``uncertain`` so callers do
+    not mistake a failed probe for an offline stream.
     """
     if not channel_url:
-        return {"is_live": False, "title": None, "game": None, "viewers": 0, "session_id": None}
+        return {
+            "is_live": False, "title": None, "game": None, "viewers": 0,
+            "session_id": None, "uncertain": True,
+        }
 
+    conclusive_offline = False
     try:
         cmd = ["streamlink", "--json"]
         session_cookie = (cookie if cookie is not None else settings.TIKTOK_COOKIE).strip()
@@ -250,16 +256,27 @@ async def check_streamlink_live(channel_url: str, cookie: Optional[str] = None) 
             stderr=asyncio.subprocess.DEVNULL
         )
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=15.0)
-        if proc.returncode == 0 and stdout:
-            data = json.loads(stdout.decode())
-            meta = data.get("metadata", {})
+        data = {}
+        if stdout:
+            try:
+                parsed = json.loads(stdout.decode())
+                if isinstance(parsed, dict):
+                    data = parsed
+            except (ValueError, UnicodeDecodeError):
+                data = {}
+        if proc.returncode == 0 and data and not data.get("error"):
+            meta = data.get("metadata", {}) or {}
             return {
                 "is_live": True,
                 "title": meta.get("title") or "Live Stream",
                 "game": meta.get("category") or "",
                 "viewers": 0,
-                "session_id": str(meta.get("id") or f"sl_{int(datetime.now(timezone.utc).timestamp())}")
+                "session_id": str(meta.get("id") or f"sl_{int(datetime.now(timezone.utc).timestamp())}"),
+                "uncertain": False,
             }
+        error_text = str(data.get("error") or "").lower()
+        if "no playable streams" in error_text:
+            conclusive_offline = True
     except Exception:
         pass
 
@@ -268,7 +285,8 @@ async def check_streamlink_live(channel_url: str, cookie: Optional[str] = None) 
         "title": None,
         "game": None,
         "viewers": 0,
-        "session_id": None
+        "session_id": None,
+        "uncertain": not conclusive_offline,
     }
 
 

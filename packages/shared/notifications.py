@@ -260,49 +260,70 @@ async def _check_capture_stalls(db: AsyncSession) -> List[str]:
         threshold = timedelta(seconds=max(2 * _segment_seconds_for(s.platform),
                                           settings.CAPTURE_STALL_MINUTES * 60))
 
-        latest = (await db.execute(
-            select(func.max(Segment.created_at))
-            .select_from(Segment)
-            .join(StreamSession, Segment.session_id == StreamSession.id)
-            .where(StreamSession.streamer_id == s.id)
+        # Measure the quiet window against the capture session that is running
+        # now. A new session restarts the clock: the silence before it belongs
+        # to the previous stream, and counting it made "Capture stalled" mail
+        # land in the same minute a stream went live.
+        active_start = (await db.execute(
+            select(func.max(StreamSession.started_at)).where(
+                StreamSession.streamer_id == s.id,
+                StreamSession.status == SessionStatus.ACTIVE.value,
+            )
         )).scalar()
 
-        if latest is None:
-            # No segment yet: measure from when the active capture session began.
-            latest = (await db.execute(
-                select(func.max(StreamSession.started_at)).where(
+        if active_start is not None:
+            active_start = _as_utc(active_start)
+            latest_segment = (await db.execute(
+                select(func.max(Segment.created_at))
+                .select_from(Segment)
+                .join(StreamSession, Segment.session_id == StreamSession.id)
+                .where(
                     StreamSession.streamer_id == s.id,
                     StreamSession.status == SessionStatus.ACTIVE.value,
                 )
             )).scalar()
+            latest = active_start if latest_segment is None else max(_as_utc(latest_segment), active_start)
+        else:
+            # Live with no capture session means capture never started, so fall
+            # back to the last segment from any session to catch that fault.
+            last_segment = (await db.execute(
+                select(func.max(Segment.created_at))
+                .select_from(Segment)
+                .join(StreamSession, Segment.session_id == StreamSession.id)
+                .where(StreamSession.streamer_id == s.id)
+            )).scalar()
+            if last_segment is None:
+                continue  # nothing has ever been captured for this streamer
+            latest = _as_utc(last_segment)
 
-        if latest is None:
-            continue  # capture has not started for this streamer yet
-
-        latest = _as_utc(latest)
         if (now - latest) <= threshold:
             continue
 
         quiet_minutes = int((now - latest).total_seconds() // 60)
         is_tiktok = (s.platform or "").lower() == PlatformType.TIKTOK.value
         hint = (
-            "The TikTok session cookie may have expired, or TikTok is rate-limiting "
-            "this server's IP. Refresh TIKTOK_COOKIE_* on the server."
+            "TikTok is refusing the capture request (expired cookie or rate-limited "
+            "server IP) or every capture slot is busy. Check TIKTOK_COOKIE_* and "
+            "MAX_CONCURRENT_STREAMS, then the worker log."
             if is_tiktok
-            else "The stream may have ended, or the capture URL is failing."
+            else "The stream may have ended, the capture URL is failing, or every "
+            "capture slot is busy. Check the worker log."
         )
         subject = f"Capture stalled: {s.display_name} ({s.platform})"
+        details = [
+            ("Streamer", s.display_name),
+            ("Platform", s.platform),
+            ("Channel", s.channel_url),
+            ("Quiet for", f"{quiet_minutes} min"),
+        ]
+        if active_start is not None:
+            details.append(("Capturing since", active_start.strftime("%Y-%m-%d %H:%M UTC")))
+        details.append(("Likely cause", hint))
         html = render_email(
             subject,
             f"<strong>{s.display_name}</strong> is marked live but has not produced a "
             f"new capture segment for {quiet_minutes} minutes, so nothing is being clipped.",
-            [
-                ("Streamer", s.display_name),
-                ("Platform", s.platform),
-                ("Channel", s.channel_url),
-                ("Quiet for", f"{quiet_minutes} min"),
-                ("Likely cause", hint),
-            ],
+            details,
         )
         if await notify(db, f"capture_stall:{s.id}", subject, html):
             fired.append(subject)

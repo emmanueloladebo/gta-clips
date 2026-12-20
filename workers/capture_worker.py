@@ -197,6 +197,21 @@ class CaptureWorker:
                     was_live = streamer.live_status == StreamerStatus.LIVE.value
                     is_now_live = live_info["is_live"]
 
+                    if live_info.get("uncertain"):
+                        # The probe failed (TikTok 403, timeout, network error).
+                        # Keep the last known status and never kill a running
+                        # capture on an inconclusive answer.
+                        streamer.last_checked_at = datetime.now(timezone.utc)
+                        if streamer.id not in self.active_processes and was_live:
+                            if len(self.active_processes) < settings.MAX_CONCURRENT_STREAMS:
+                                cookie = self._next_cookie(streamer.platform)
+                                await self.start_capture_session(db, streamer, cookie=cookie)
+                        logger.info(
+                            f"Live check uncertain for streamer {streamer.id} "
+                            f"({streamer.channel_id}); keeping capture state"
+                        )
+                        continue
+
                     streamer.live_status = StreamerStatus.LIVE.value if is_now_live else StreamerStatus.OFFLINE.value
                     streamer.stream_title = live_info.get("title")
                     streamer.game_name = live_info.get("game")

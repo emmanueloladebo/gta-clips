@@ -287,13 +287,17 @@ async def toggle_streamer_recording(
             channel_id=streamer.channel_id,
             channel_url=streamer.channel_url
         )
-        streamer.live_status = StreamerStatus.LIVE.value if live_info["is_live"] else StreamerStatus.OFFLINE.value
-        streamer.stream_title = live_info.get("title")
-        streamer.game_name = live_info.get("game")
-        streamer.viewer_count = live_info.get("viewers", 0)
         streamer.last_checked_at = datetime.now(timezone.utc)
-        if live_info["is_live"]:
-            await capture_worker.start_capture_session(db, streamer)
+        if live_info.get("uncertain"):
+            # Probe could not reach the platform; keep the last known status.
+            pass
+        else:
+            streamer.live_status = StreamerStatus.LIVE.value if live_info["is_live"] else StreamerStatus.OFFLINE.value
+            streamer.stream_title = live_info.get("title")
+            streamer.game_name = live_info.get("game")
+            streamer.viewer_count = live_info.get("viewers", 0)
+            if live_info["is_live"]:
+                await capture_worker.start_capture_session(db, streamer)
 
     db.add(AuditEvent(
         actor=user.username,
@@ -325,17 +329,19 @@ async def trigger_live_check(
         channel_url=streamer.channel_url
     )
 
-    streamer.live_status = StreamerStatus.LIVE.value if live_info["is_live"] else StreamerStatus.OFFLINE.value
-    streamer.stream_title = live_info.get("title")
-    streamer.game_name = live_info.get("game")
-    streamer.viewer_count = live_info.get("viewers", 0)
     streamer.last_checked_at = datetime.now(timezone.utc)
 
-    # If stream is live, ensure capture session is started
-    if live_info["is_live"]:
-        from workers.capture_worker import capture_worker
-        if streamer.id not in capture_worker.active_processes:
-            await capture_worker.start_capture_session(db, streamer)
+    if not live_info.get("uncertain"):
+        streamer.live_status = StreamerStatus.LIVE.value if live_info["is_live"] else StreamerStatus.OFFLINE.value
+        streamer.stream_title = live_info.get("title")
+        streamer.game_name = live_info.get("game")
+        streamer.viewer_count = live_info.get("viewers", 0)
+
+        # If stream is live, ensure capture session is started
+        if live_info["is_live"]:
+            from workers.capture_worker import capture_worker
+            if streamer.id not in capture_worker.active_processes:
+                await capture_worker.start_capture_session(db, streamer)
 
     await db.commit()
     await db.refresh(streamer)

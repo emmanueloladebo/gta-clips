@@ -169,6 +169,51 @@ async def test_no_alert_when_streamer_recently_active(db_session, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_no_capture_stall_alert_for_fresh_session(db_session, monkeypatch):
+    """A new capture session restarts the clock; the old stream's gap is not a stall."""
+    monkeypatch.setattr(settings, "ALERTS_ENABLED", True)
+    send = AsyncMock(return_value=True)
+    monkeypatch.setattr(notifications, "send_email", send)
+
+    now = datetime.now(timezone.utc)
+    streamer = Streamer(
+        platform=PlatformType.TIKTOK.value,
+        channel_id="jaysongsicon55",
+        channel_url="https://www.tiktok.com/@jaysongsicon55/live",
+        display_name="Jay",
+        is_monitored=True,
+        live_status=StreamerStatus.LIVE.value,
+        last_checked_at=now,
+    )
+    db_session.add(streamer)
+    await db_session.flush()
+
+    old_session = StreamSession(
+        streamer_id=streamer.id,
+        status=SessionStatus.ENDED.value,
+        started_at=now - timedelta(hours=10),
+        ended_at=now - timedelta(hours=9),
+    )
+    db_session.add(old_session)
+    await db_session.flush()
+    db_session.add(Segment(
+        session_id=old_session.id, sequence_num=1, file_path="/tmp/old_seg.ts",
+        status=SegmentStatus.SCORED.value,
+        created_at=now - timedelta(hours=9),
+    ))
+    db_session.add(StreamSession(
+        streamer_id=streamer.id,
+        status=SessionStatus.ACTIVE.value,
+        started_at=now - timedelta(minutes=3),
+    ))
+    await db_session.commit()
+
+    fired = await notifications.evaluate_alerts(db_session)
+
+    assert all("Jay" not in s for s in fired)
+
+
+@pytest.mark.asyncio
 async def test_pipeline_stall_alert_fires_for_stuck_segment(db_session, monkeypatch):
     monkeypatch.setattr(settings, "ALERTS_ENABLED", True)
     send = AsyncMock(return_value=True)
