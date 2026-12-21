@@ -394,7 +394,7 @@ Respond with valid JSON ONLY:
         router_model: Optional[str] = None,
     ) -> str:
         """
-        Sample 2 frames from the segment and ask a multimodal model to identify
+        Sample 3 frames from the segment and ask a multimodal model to identify
         the apparent gender (he/him vs she/her) of the host and any guests visible
         on screen so headlines never use the wrong pronouns.
         """
@@ -413,19 +413,21 @@ Respond with valid JSON ONLY:
             return ""
 
         dur = max(10.0, float(segment_duration or 60.0))
-        frames = _extract_frames_b64(video_path, dur * 0.25, dur * 0.68, count=2)
+        frames = _extract_frames_b64(video_path, dur * 0.20, dur * 0.80, count=3)
         if not frames:
             return ""
 
         clean_name = (streamer_name or "Host").strip()
         cohosts_txt = f" Known co-host(s): {', '.join(cohost_names)}." if cohost_names else ""
         prompt = (
-            f"Look at these 2 frames from a livestream hosted by \"{clean_name}\".{cohosts_txt} "
-            "Identify the people visible on camera so our caption writer uses accurate pronouns (he/him vs she/her).\n"
-            "Reply in ONE short sentence, e.g.: "
+            f"Look at these 3 frames from a livestream hosted by \"{clean_name}\".{cohosts_txt} "
+            "Identify EVERY person visible on camera (host and any guests/co-hosts in split-screen or grid layout) "
+            "so our caption writer uses accurate pronouns (he/him vs she/her) for each person.\n"
+            "Reply concisely with position and apparent gender for each visible person, e.g.: "
             "\"Solo host on screen appears female (she/her).\" OR "
-            "\"2 people on screen: left appears male (he/him), right appears female (she/her).\" "
-            "If no face is clearly visible, reply \"UNCLEAR\"."
+            "\"2 people on screen: top/left appears male (he/him), bottom/right guest appears female (she/her).\" "
+            "If a guest's gender is unclear, write \"unclear (avoid guessing he/she)\". "
+            "If no face is clearly visible at all, reply \"UNCLEAR\"."
         )
         content_parts: List[Dict[str, Any]] = [{"type": "text", "text": prompt}]
         for b64 in frames:
@@ -445,7 +447,7 @@ Respond with valid JSON ONLY:
                     json={
                         "model": model,
                         "messages": [{"role": "user", "content": content_parts}],
-                        "max_tokens": 120,
+                        "max_tokens": 200,
                         "temperature": 0.1,
                     },
                 )

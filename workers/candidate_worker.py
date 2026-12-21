@@ -557,6 +557,8 @@ CONTENT FOCUS (this creator's usual subject matter):
 - ATTRIBUTE EVERY STATEMENT TO THE PERSON WHO ACTUALLY SAID IT. If a co-host or guest speaks, do NOT credit their words to "{clean_name}". Misattributing a guest's words to the host is the worst possible error.
 - NEVER assume the loudest or only speaker is "{clean_name}" during a co-host/battle live: "{clean_name}" may be quiet or muted while a guest talks.
 - Context check: if a speaker addresses "{clean_name}" by name (e.g. "{clean_name}, look..." or "{clean_name}, dance"), that speaker is a guest/co-host talking TO "{clean_name}", NOT "{clean_name}".
+- Turn-by-turn check before writing: find the exact "(Speaker N):" tag attached to your "evidence_quote" in the transcript. Confirm whether that Speaker N is "{clean_name}" or a guest/co-host BEFORE writing the headline, caption, context_summary, or "spoken_by". Never swap two speakers' lines or reactions.
+- When 2+ people are speaking back and forth, keep each person's claim, question, roast, and reaction strictly attached to their own name/role (e.g. if the guest asks the question and "{clean_name}" laughs/replies, do NOT write that "{clean_name}" asked it).
 - Resolve guest names from the conversation itself: when someone is addressed by name, or introduces themselves, use that name for that speaker.
 - If a guest's name is never stated, refer to them as "a guest" or "the co-host" — NEVER as "{clean_name}".
 - Only state that "{clean_name}" said or did something when {clean_name}'s speaker is the one who said it.
@@ -571,6 +573,8 @@ CONTENT FOCUS (this creator's usual subject matter):
             pronoun_rule = f"""
 PRONOUN & GENDER ACCURACY (MANDATORY):
 - {gender_note.strip()}
+- Track pronouns per person: NEVER carry over "{clean_name}"'s pronouns (he/she) to a guest or co-host, and never swap pronouns between two people in the same clip.
+- If a guest's gender is unclear from the visual check and the transcript, use their name or natural neutral phrasing ("the guest", "the co-host", "they/them") instead of guessing he/she.
 - NEVER use he/him/his for a female person or she/her/hers for a male person in any headline, caption, or context summary!
 """
 
@@ -602,7 +606,8 @@ HEADLINE ON-SCREEN RULES (PROVEN VIRAL STYLE — READ CAREFULLY):
 - Write in the raw, natural everyday social voice (Nigerian/Gen-Z social tone or light Pidgin when it fits the moment, e.g. "her babe", "coz", "Which kind combo be this?", "Omo them don show...", "you'll be shocked...", "reply will shock you").
 - Length: 85 to 190 characters in natural sentence case (capitalise only the first word, names, and proper nouns — NEVER all caps).
 - Curiosity Gap / Cliffhanger: Tease the twist or reaction so people MUST watch to find out (e.g. ending with "...then", "you'll be shocked who she used", "Ngozi's reply will shock you"). Never spoil the final punchline in the headline.
-- Correct Person & Real Names: ALWAYS use the real names of who actually spoke and who they are talking to/about ("{clean_name}", co-hosts, or people mentioned). Never swap speakers, and never write "streamer".
+- Correct Person & Real Names: ALWAYS use the real names of who actually spoke and who they are talking to/about ("{clean_name}", co-hosts, or people mentioned). Never swap speakers, never guess a guest's gender, and never write "streamer".
+- Strong Momentum: Lead with the action or tension right away (who did/said what), build the reaction or twist, and end with the curiosity hook so viewers stay to watch it play out.
 - Emojis (REQUIRED): Always end with 1-3 expressive emojis matching the vibe — especially laughter (😂, 😭), love/softness (❤️, 🥹, 🥺), or shock/heartbreak (💔, 😳, 😢).
 - Proven 50k+ view headline examples to learn the exact vibe from
   (these are for TONE ONLY — never reuse the people, names or events in them):
