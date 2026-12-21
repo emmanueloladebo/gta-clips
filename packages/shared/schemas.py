@@ -276,6 +276,13 @@ class HighlightCandidateScoring(BaseModel):
         description="Name of the person who actually said the highlight line (host or named guest), when identifiable",
     )
     safety_flags: List[str] = Field(default=[], description="Any safety warnings, e.g. 'dmca_music', 'extreme_profanity'")
+    headline_options: Optional[List[Dict[str, str]]] = Field(
+        default_factory=list,
+        description="Up to 3 alternative headline angles (curiosity, funny, debate)",
+    )
+    hook_score: Optional[float] = Field(default=None, ge=0, le=100, description="How strong the opening hook is (0-100)")
+    audio_clarity_score: Optional[float] = Field(default=None, ge=0, le=100, description="How clear and clean the speech/audio is (0-100)")
+    pacing_score: Optional[float] = Field(default=None, ge=0, le=100, description="How tight the pacing and payoff are (0-100)")
     visual_score: Optional[float] = Field(default=None, description="Visual action score if vision verified; null if text-only")
     visual_description: Optional[str] = Field(default=None, description="Visual description if vision verified; null if text-only")
 
@@ -371,6 +378,11 @@ class ClipResponse(BaseModel):
     score: Optional[float] = None
     excitement_score: Optional[float] = None
     clarity_score: Optional[float] = None
+    headline_options: Optional[List[Dict[str, str]]] = None
+    hook_score: Optional[float] = None
+    audio_clarity_score: Optional[float] = None
+    pacing_score: Optional[float] = None
+    ready_to_post_score: Optional[float] = None
     approval_status: str
     auto_post_eligible: bool
     created_at: datetime

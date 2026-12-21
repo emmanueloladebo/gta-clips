@@ -86,6 +86,11 @@ export interface Clip {
   score?: number;
   excitement_score?: number;
   clarity_score?: number;
+  headline_options?: { angle: string; text: string }[];
+  hook_score?: number;
+  audio_clarity_score?: number;
+  pacing_score?: number;
+  ready_to_post_score?: number;
   approval_status: 'pending_review' | 'approved' | 'rejected' | 'published';
   auto_post_eligible: boolean;
   created_at: string;

@@ -228,7 +228,40 @@ async def list_clips(
 
     result = await db.execute(stmt)
     clips = result.scalars().all()
-    return [enrich_clip_urls(c) for c in clips]
+    cand_ids = [c.candidate_id for c in clips if c.candidate_id]
+    cand_meta: Dict[int, Dict[str, Any]] = {}
+    if cand_ids:
+        cand_rows = (
+            await db.execute(select(Candidate.id, Candidate.safety_flags).where(Candidate.id.in_(cand_ids)))
+        ).all()
+        for cid, sf in cand_rows:
+            if isinstance(sf, dict):
+                cand_meta[cid] = sf
+
+    enriched = []
+    for c in clips:
+        clip_obj = enrich_clip_urls(c)
+        sf = cand_meta.get(c.candidate_id or -1, {})
+        hook_s = sf.get("hook_score")
+        audio_s = sf.get("audio_clarity_score")
+        pacing_s = sf.get("pacing_score")
+        ready_s = sf.get("ready_to_post_score")
+        if hook_s is None:
+            hook_s = float(c.excitement_score or c.score or 80.0)
+        if audio_s is None:
+            audio_s = float(c.clarity_score or c.score or 80.0)
+        if pacing_s is None:
+            dur = float(c.duration_seconds or 0.0)
+            pacing_s = 92.0 if 35.0 <= dur <= 90.0 else (80.0 if 25.0 <= dur <= 110.0 else 68.0)
+        if ready_s is None:
+            ready_s = round((0.40 * float(hook_s)) + (0.30 * float(audio_s)) + (0.30 * float(pacing_s)), 1)
+        setattr(clip_obj, "headline_options", sf.get("headline_options") or [])
+        setattr(clip_obj, "hook_score", round(float(hook_s), 1))
+        setattr(clip_obj, "audio_clarity_score", round(float(audio_s), 1))
+        setattr(clip_obj, "pacing_score", round(float(pacing_s), 1))
+        setattr(clip_obj, "ready_to_post_score", round(float(ready_s), 1))
+        enriched.append(clip_obj)
+    return enriched
 
 
 @router.delete("/bulk")

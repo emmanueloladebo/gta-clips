@@ -857,6 +857,41 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                       <div className="h-px flex-1 bg-line" />
                     </div>
 
+                    {typeof activeClip.ready_to_post_score === 'number' && (
+                      <div className="rounded-xl border border-line bg-panel2/80 p-3 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-faint">
+                            Ready to Post score
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
+                              activeClip.ready_to_post_score >= 88
+                                ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                                : activeClip.ready_to_post_score >= 78
+                                ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                                : 'bg-panel text-dim border border-line'
+                            }`}
+                          >
+                            {Math.round(activeClip.ready_to_post_score)} / 100
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-[11px]">
+                          <div className="rounded-lg bg-panel px-2.5 py-1.5 border border-line">
+                            <span className="block text-[9px] uppercase tracking-wider text-faint">Hook</span>
+                            <span className="font-bold text-white tabular-nums">{Math.round(activeClip.hook_score ?? activeClip.excitement_score ?? 80)}</span>
+                          </div>
+                          <div className="rounded-lg bg-panel px-2.5 py-1.5 border border-line">
+                            <span className="block text-[9px] uppercase tracking-wider text-faint">Audio</span>
+                            <span className="font-bold text-white tabular-nums">{Math.round(activeClip.audio_clarity_score ?? activeClip.clarity_score ?? 80)}</span>
+                          </div>
+                          <div className="rounded-lg bg-panel px-2.5 py-1.5 border border-line">
+                            <span className="block text-[9px] uppercase tracking-wider text-faint">Pacing</span>
+                            <span className="font-bold text-white tabular-nums">{Math.round(activeClip.pacing_score ?? 80)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
                     {activeClip.context_summary && (
                       <div className="rounded-xl border border-line bg-panel2/80 p-3 space-y-1">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-faint">
@@ -881,6 +916,28 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                         placeholder="e.g. HE TOLD HER WHY HE WOULD NEVER FORGIVE HER FOR HIDING THE TRUTH…"
                         className={`${textareaCls} mt-1.5 font-semibold`}
                       />
+                      {activeClip.headline_options && activeClip.headline_options.length > 0 && (
+                        <div className="mt-2 space-y-1.5">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-faint">
+                            Alternative angles (click to use)
+                          </span>
+                          <div className="space-y-1.5">
+                            {activeClip.headline_options.map((opt, idx) => (
+                              <button
+                                key={`${opt.angle}-${idx}`}
+                                type="button"
+                                onClick={() => setEditTitle(opt.text)}
+                                className="w-full rounded-lg border border-line bg-panel2/70 px-2.5 py-2 text-left text-[11px] leading-snug text-dim hover:border-tally/50 hover:text-white transition"
+                              >
+                                <span className="mr-2 inline-block rounded bg-panel px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-tally border border-line">
+                                  {opt.angle}
+                                </span>
+                                {opt.text}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div>

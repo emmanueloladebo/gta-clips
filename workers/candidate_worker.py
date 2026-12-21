@@ -657,6 +657,14 @@ JSON SCHEMA:
       "clarity_score": 93.0,
       "why_highlight": "Short explanation of why this moment stands out.",
       "evidence_quote": "Exact spoken words from the transcript",
+      "headline_options": [
+        {{"angle": "curiosity", "text": "Curiosity-gap headline (85-160 chars) ending with 1-2 emojis 😳"}},
+        {{"angle": "funny", "text": "Funny/playful headline (85-160 chars) ending with 1-2 emojis 😂😭"}},
+        {{"angle": "debate", "text": "Opinion/debate-starter headline (85-160 chars) ending with 1-2 emojis 💔🤔"}}
+      ],
+      "hook_score": 91.0,
+      "audio_clarity_score": 88.0,
+      "pacing_score": 90.0,
       "safety_flags": []
     }}
   ],
@@ -1232,6 +1240,34 @@ Respond with valid JSON only."""
                 time_key = f"{segment.id}_{int(precise_start)}_{int(precise_end)}"
                 dedupe_hash = hashlib.sha256(time_key.encode()).hexdigest()[:16]
 
+                # Build 3 alternative headline angles (curiosity, funny, debate)
+                cleaned_options: List[Dict[str, str]] = []
+                raw_opts = h.headline_options if isinstance(h.headline_options, list) else []
+                for opt in raw_opts[:3]:
+                    if not isinstance(opt, dict):
+                        continue
+                    angle = str(opt.get("angle") or "alt").strip().lower()
+                    text = str(opt.get("text") or "").strip()
+                    if not text:
+                        continue
+                    text = re.sub(r'\bSTREAMER\b', clean_name, text, flags=re.IGNORECASE)
+                    text = re.sub(r'\bStreamer\b', clean_name, text)
+                    text = re.sub(r'\bstreamer\b', clean_name, text)
+                    cleaned_options.append({"angle": angle, "text": text})
+
+                # Ready to Post score (0-100): weighted blend of hook strength, audio clarity, pacing
+                hook_s = float(h.hook_score) if h.hook_score is not None else float(h.excitement_score or h.score or 80.0)
+                audio_s = float(h.audio_clarity_score) if h.audio_clarity_score is not None else float(h.clarity_score or h.score or 80.0)
+                if h.pacing_score is not None:
+                    pacing_s = float(h.pacing_score)
+                else:
+                    # Prefer 35-90s clips with a natural payoff
+                    pacing_s = 92.0 if 35.0 <= precise_duration <= 90.0 else (80.0 if 25.0 <= precise_duration <= 110.0 else 68.0)
+                hook_s = max(0.0, min(100.0, round(hook_s, 1)))
+                audio_s = max(0.0, min(100.0, round(audio_s, 1)))
+                pacing_s = max(0.0, min(100.0, round(pacing_s, 1)))
+                ready_to_post_score = round((0.40 * hook_s) + (0.30 * audio_s) + (0.30 * pacing_s), 1)
+
                 cand = Candidate(
                     segment_id=segment.id,
                     start_second=precise_start,
@@ -1246,9 +1282,14 @@ Respond with valid JSON only."""
                     safety_flags={
                         "flags": h.safety_flags if isinstance(h.safety_flags, list) else [],
                         "headline": hl,
+                        "headline_options": cleaned_options,
                         "context_summary": ctx_sum,
                         "caption": cap,
                         "spoken_by": (h.spoken_by or "").strip() or None,
+                        "hook_score": hook_s,
+                        "audio_clarity_score": audio_s,
+                        "pacing_score": pacing_s,
+                        "ready_to_post_score": ready_to_post_score,
                         "automatic_fallback": automatic_fallback,
                     },
                     visual_score=h.visual_score if self.vision_enabled else None,
