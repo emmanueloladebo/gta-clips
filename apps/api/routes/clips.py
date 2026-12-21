@@ -20,7 +20,7 @@ from sqlalchemy.orm import selectinload
 
 from packages.shared.config import settings
 from packages.shared.database import get_db
-from packages.shared.models import Clip, Streamer, CreatorPermission, AuditEvent, User
+from packages.shared.models import Clip, Candidate, Streamer, CreatorPermission, AuditEvent, User
 from packages.shared.enums import ApprovalStatus, PermissionStatus, ClipLayout
 from packages.shared.schemas import ClipResponse, ClipUpdate, ClipApprovalRequest, ClipReRenderRequest, BulkClipApproveRequest
 from packages.shared.storage import storage_manager
