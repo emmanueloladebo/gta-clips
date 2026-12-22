@@ -1,3 +1,27 @@
+export type HeadlineStyle =
+  | 'white_card'
+  | 'dark_pill'
+  | 'bold_stroke'
+  | 'yellow_pop'
+  | 'breaking_red'
+  | 'hug_white';
+
+export interface HeadlineStyleOption {
+  value: HeadlineStyle;
+  label: string;
+  hint: string;
+  swatchClass: string;
+}
+
+export const HEADLINE_STYLE_OPTIONS: HeadlineStyleOption[] = [
+  { value: 'white_card', label: 'Classic White', hint: 'Rounded card', swatchClass: 'bg-white text-black' },
+  { value: 'dark_pill', label: 'Dark Glass', hint: 'Sleek translucent', swatchClass: 'bg-slate-900 text-white border border-white/25' },
+  { value: 'bold_stroke', label: 'Creator Stroke', hint: 'No box · outline', swatchClass: 'bg-zinc-800 text-white font-black' },
+  { value: 'yellow_pop', label: 'Highlight Yellow', hint: 'High contrast', swatchClass: 'bg-yellow-400 text-black' },
+  { value: 'breaking_red', label: 'Hot Red', hint: 'Drama & alerts', swatchClass: 'bg-rose-600 text-white' },
+  { value: 'hug_white', label: 'TikTok Hug', hint: 'Per-line pills', swatchClass: 'bg-white text-black ring-2 ring-white/40' },
+];
+
 export type ClipLayout =
   | 'switch_default'
   | 'square'

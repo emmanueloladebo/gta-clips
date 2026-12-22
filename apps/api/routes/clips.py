@@ -935,7 +935,12 @@ async def re_render_clip_endpoint(
 
     from workers.render_worker import render_worker
     layout_value = payload.layout.value if payload.layout else None
-    re_rendered = await render_worker.re_render_clip(clip_id, payload.headline, layout_value)
+    re_rendered = await render_worker.re_render_clip(
+        clip_id,
+        payload.headline,
+        layout_value,
+        headline_style=payload.headline_style,
+    )
     if not re_rendered:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

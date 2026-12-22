@@ -1,12 +1,14 @@
 """
-Viral Headline Badge Generator:
-Creates high-contrast, bold headline cards for 9:16 vertical short videos.
+Viral Headline Badge Generator (CapCut-standard templates):
+Creates crisp, high-contrast headline overlays for 9:16 vertical short videos.
+
 Features:
-- A single clean rounded background card behind the whole headline (no gaps between lines).
-- Bold font (default 46px) tuned for mobile readability.
+- 6 selectable headline templates (`white_card`, `dark_pill`, `bold_stroke`,
+  `yellow_pop`, `breaking_red`, `hug_white`).
+- True font ascent/descent baseline alignment so letters never jump up and down.
+- Pixel-width word wrapping so lines stay balanced and never clip at edges.
+- 2x supersampled rendering downscaled with LANCZOS for razor-sharp edges.
 - Real full-color emoji support (Twemoji) with local scratch caching.
-- Soft drop-shadow for separation against busy gameplay.
-- Hard 180-character cap on the headline so it never overruns the badge.
 """
 import os
 import re
@@ -18,18 +20,81 @@ from PIL import Image, ImageDraw, ImageFont
 
 logger = logging.getLogger("badge_generator")
 
-# Headlines are burned on screen; allow rich 150-200 char contextual headlines.
 MAX_HEADLINE_CHARS = 220
 
-# Common emoji regex and Unicode ranges
+HEADLINE_STYLES: Dict[str, Dict[str, Any]] = {
+    "white_card": {
+        "label": "Classic White",
+        "mode": "card",
+        "bg": (255, 255, 255, 255),
+        "fg": (12, 12, 14, 255),
+        "shadow": (0, 0, 0, 120),
+        "border": None,
+        "radius": 20,
+    },
+    "dark_pill": {
+        "label": "Dark Glass",
+        "mode": "card",
+        "bg": (15, 19, 29, 232),
+        "fg": (255, 255, 255, 255),
+        "shadow": (0, 0, 0, 145),
+        "border": (255, 255, 255, 42),
+        "radius": 22,
+    },
+    "bold_stroke": {
+        "label": "Creator Stroke",
+        "mode": "stroke",
+        "bg": None,
+        "fg": (255, 255, 255, 255),
+        "stroke": (0, 0, 0, 255),
+        "shadow": (0, 0, 0, 160),
+        "border": None,
+        "radius": 0,
+    },
+    "yellow_pop": {
+        "label": "Highlight Yellow",
+        "mode": "card",
+        "bg": (250, 204, 21, 255),
+        "fg": (15, 15, 18, 255),
+        "shadow": (0, 0, 0, 125),
+        "border": None,
+        "radius": 18,
+    },
+    "breaking_red": {
+        "label": "Hot Red",
+        "mode": "card",
+        "bg": (225, 29, 72, 255),
+        "fg": (255, 255, 255, 255),
+        "shadow": (0, 0, 0, 135),
+        "border": None,
+        "radius": 18,
+    },
+    "hug_white": {
+        "label": "TikTok Hug",
+        "mode": "hug",
+        "bg": (255, 255, 255, 255),
+        "fg": (12, 12, 14, 255),
+        "shadow": (0, 0, 0, 95),
+        "border": None,
+        "radius": 14,
+    },
+}
+
+DEFAULT_HEADLINE_STYLE = "white_card"
+
 EMOJI_PATTERN = re.compile(
-    r"[\U0001F300-\U0001FAFF]|"  # Misc Symbols, Emoticons, Transport, Supplemental
-    r"[\U00002600-\U000027BF]|"  # Misc Symbols, Dingbats
-    r"[\U0001F600-\U0001F64F]|"  # Emoticons
-    r"[\U0001F680-\U0001F6FF]|"  # Transport and Map Symbols
-    r"[\U00002300-\U000023FF]|"  # Misc Technical
-    r"[\U00002B50-\U00002B55]"   # Stars
+    r"[\U0001F300-\U0001FAFF]|"
+    r"[\U00002600-\U000027BF]|"
+    r"[\U0001F600-\U0001F64F]|"
+    r"[\U0001F680-\U0001F6FF]|"
+    r"[\U00002300-\U000023FF]|"
+    r"[\U00002B50-\U00002B55]"
 )
+
+
+def normalize_headline_style(style: str | None) -> str:
+    key = (style or DEFAULT_HEADLINE_STYLE).strip().lower()
+    return key if key in HEADLINE_STYLES else DEFAULT_HEADLINE_STYLE
 
 
 def emoji_to_hex(char: str) -> str:
@@ -72,12 +137,62 @@ def clamp_headline(headline: str, max_chars: int = MAX_HEADLINE_CHARS) -> str:
     return trimmed or text[:max_chars]
 
 
-def format_balanced_headline_lines(
+def _load_bold_font(sz: int) -> ImageFont.FreeTypeFont:
+    font_candidates = [
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "C:/Windows/Fonts/calibrib.ttf",
+    ]
+    for fc in font_candidates:
+        if os.path.exists(fc):
+            try:
+                return ImageFont.truetype(fc, sz)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def _tokenize(text: str) -> List[Dict[str, Any]]:
+    tokens: List[Dict[str, Any]] = []
+    words = text.split(" ")
+    for w_idx, word in enumerate(words):
+        if w_idx > 0:
+            tokens.append({"type": "space", "val": " "})
+        curr_str = ""
+        for ch in word:
+            if EMOJI_PATTERN.match(ch):
+                if curr_str:
+                    tokens.append({"type": "text", "val": curr_str})
+                    curr_str = ""
+                tokens.append({"type": "emoji", "val": ch})
+            else:
+                curr_str += ch
+        if curr_str:
+            tokens.append({"type": "text", "val": curr_str})
+    return tokens
+
+
+def _measure_tokens(tokens: List[Dict[str, Any]], font: ImageFont.FreeTypeFont, emoji_size: int) -> float:
+    total = 0.0
+    for t in tokens:
+        if t["type"] in ("text", "space"):
+            t["w"] = float(font.getlength(t["val"]))
+        elif t["type"] == "emoji":
+            t["w"] = float(emoji_size)
+        total += t["w"]
+    return total
+
+
+def _wrap_by_pixel_width(
     headline: str,
-    max_chars_per_line: int = 38,
+    font: ImageFont.FreeTypeFont,
+    emoji_size: int,
+    max_width_px: float,
     max_lines: int = 6,
 ) -> List[str]:
-    """Break headlines into balanced lines hugging words naturally without dropping text."""
+    """Wrap headline into balanced lines using real pixel width so edges stay crisp."""
     clean = headline.strip()
     if "\n" in clean:
         lines = [l.strip() for l in clean.split("\n") if l.strip()]
@@ -87,8 +202,54 @@ def format_balanced_headline_lines(
     if not words:
         return ["HIGHLIGHT"]
 
-    lines = []
-    curr = []
+    def _word_w(w: str) -> float:
+        toks = _tokenize(w)
+        return _measure_tokens(toks, font, emoji_size)
+
+    space_w = float(font.getlength(" "))
+    lines: List[str] = []
+    curr: List[str] = []
+    curr_w = 0.0
+    for w in words:
+        ww = _word_w(w)
+        added = ww if not curr else (space_w + ww)
+        if curr and (curr_w + added) > max_width_px:
+            lines.append(" ".join(curr))
+            curr = [w]
+            curr_w = ww
+        else:
+            curr.append(w)
+            curr_w += added
+    if curr:
+        lines.append(" ".join(curr))
+    return lines[:max_lines]
+
+
+def _pick_font_size(headline: str, requested_font_size: int) -> Tuple[int, int]:
+    length = len(headline)
+    if length <= 70:
+        return min(requested_font_size, 46), 4
+    if length <= 125:
+        return min(requested_font_size, 40), 5
+    if length <= 175:
+        return min(requested_font_size, 36), 6
+    return min(requested_font_size, 32), 6
+
+
+def format_balanced_headline_lines(
+    headline: str,
+    max_chars_per_line: int = 38,
+    max_lines: int = 6,
+) -> List[str]:
+    """Backward-compatible helper for callers that only need line strings."""
+    clean = headline.strip()
+    if "\n" in clean:
+        return [l.strip() for l in clean.split("\n") if l.strip()][:max_lines]
+    words = clean.split()
+    if not words:
+        return ["HIGHLIGHT"]
+    lines: List[str] = []
+    curr: List[str] = []
     curr_len = 0
     for w in words:
         w_len = len(w)
@@ -102,18 +263,7 @@ def format_balanced_headline_lines(
             curr_len = w_len
     if curr:
         lines.append(" ".join(curr))
-
     return lines[:max_lines]
-
-
-def _pick_badge_typography(headline: str, requested_font_size: int) -> Tuple[int, int, int]:
-    """Choose (font_size, max_chars_per_line, max_lines) so 150-200+ char headlines fit cleanly."""
-    length = len(headline)
-    if length <= 80:
-        return min(requested_font_size, 44), 28, 4
-    if length <= 145:
-        return min(requested_font_size, 38), 36, 5
-    return min(requested_font_size, 33), 44, 6
 
 
 def generate_headline_badge_png(
@@ -121,137 +271,147 @@ def generate_headline_badge_png(
     output_png_path: str,
     canvas_w: int = 1080,
     font_size: int = 46,
-    padding_x: int = 26,
-    padding_y: int = 14,
-    corner_radius: int = 16,
-    line_gap: int = 10
+    padding_x: int = 30,
+    padding_y: int = 16,
+    corner_radius: int = 20,
+    line_gap: int = 10,
+    style: str | None = None,
 ) -> Tuple[bool, int]:
     """
-    Render a transparent PNG badge with one clean rounded card behind the whole
-    headline, bold text, and vibrant real-color emojis.
-    Returns: (success: bool, total_height: int)
+    Render a 2x-supersampled transparent PNG headline overlay in the chosen template.
+    Returns: (success: bool, total_height: int) at target 1x resolution.
     """
-    # 0. Keep the burned headline within the hard character cap
+    scale = 2
+    style_key = normalize_headline_style(style)
+    cfg = HEADLINE_STYLES[style_key]
+    mode = cfg["mode"]
+
     headline = clamp_headline(headline)
+    base_font_size, max_lines = _pick_font_size(headline, font_size)
 
-    # 1. Pick typography & wrapping suited to the headline length
-    active_font_size, max_chars_per_line, max_lines = _pick_badge_typography(headline, font_size)
+    fs = base_font_size * scale
+    cw = canvas_w * scale
+    px = padding_x * scale
+    py = padding_y * scale
+    gap = (6 if mode == "hug" else line_gap) * scale
+    radius = (cfg.get("radius") or corner_radius) * scale
+    emoji_sz = int(fs * 1.06)
 
-    def _load_font(sz: int) -> ImageFont.FreeTypeFont:
-        font_candidates = [
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-            "C:/Windows/Fonts/arialbd.ttf",
-            "C:/Windows/Fonts/seguiemj.ttf",
-        ]
-        for fc in font_candidates:
-            if os.path.exists(fc):
-                try:
-                    return ImageFont.truetype(fc, sz)
-                except Exception:
-                    pass
-        return ImageFont.load_default()
+    font = _load_bold_font(fs)
+    ascent, descent = font.getmetrics()
+    text_box_h = ascent + descent
+    line_h = max(text_box_h, emoji_sz)
 
-    font = _load_font(active_font_size)
+    max_text_w = cw - (140 * scale)
+    lines = _wrap_by_pixel_width(headline, font, emoji_sz, max_text_w, max_lines=max_lines)
 
-    # 2. Split into balanced lines
-    lines = format_balanced_headline_lines(
-        headline,
-        max_chars_per_line=max_chars_per_line,
-        max_lines=max_lines,
-    )
-    emoji_size = int(active_font_size * 1.08)
-
-    # 3. Parse tokens and measure metrics per line
     line_metrics: List[Dict[str, Any]] = []
     for line in lines:
-        tokens = []
-        words = line.split(" ")
-        for w_idx, word in enumerate(words):
-            if w_idx > 0:
-                tokens.append({"type": "space", "val": " "})
+        toks = _tokenize(line)
+        lw = _measure_tokens(toks, font, emoji_sz)
+        line_metrics.append({"line_w": lw, "tokens": toks})
 
-            curr_str = ""
-            for ch in word:
-                if EMOJI_PATTERN.match(ch):
-                    if curr_str:
-                        tokens.append({"type": "text", "val": curr_str})
-                        curr_str = ""
-                    tokens.append({"type": "emoji", "val": ch})
-                else:
-                    curr_str += ch
-            if curr_str:
-                tokens.append({"type": "text", "val": curr_str})
-
-        # Calculate line width and height
-        line_w = 0
-        max_h = active_font_size
-        for t in tokens:
-            if t["type"] == "text":
-                bbox = font.getbbox(t["val"])
-                t["w"] = bbox[2] - bbox[0]
-                t["h"] = bbox[3] - bbox[1]
-                line_w += t["w"]
-            elif t["type"] == "space":
-                bbox = font.getbbox(" ")
-                t["w"] = bbox[2] - bbox[0]
-                t["h"] = bbox[3] - bbox[1]
-                line_w += t["w"]
-            elif t["type"] == "emoji":
-                t["w"] = emoji_size
-                t["h"] = emoji_size
-                line_w += t["w"]
-                max_h = max(max_h, emoji_size)
-
-        line_metrics.append({
-            "line_w": line_w,
-            "max_h": max_h,
-            "tokens": tokens,
-        })
-
-    # 4. Size one clean background card that wraps the whole headline
-    line_h = max(m["max_h"] for m in line_metrics)
     content_w = max(m["line_w"] for m in line_metrics)
-    content_h = line_h * len(line_metrics) + line_gap * (len(line_metrics) - 1)
+    hug_py = int(py * 0.48) if mode == "hug" else py
+    hug_px = int(px * 0.78) if mode == "hug" else px
 
-    block_w = content_w + padding_x * 2
-    block_h = content_h + padding_y * 2
-    block_x = (canvas_w - block_w) / 2
-    block_y = 12.0
+    if mode == "hug":
+        content_h = (line_h + hug_py * 2) * len(line_metrics) + gap * (len(line_metrics) - 1)
+        block_h = content_h
+    else:
+        content_h = line_h * len(line_metrics) + gap * (len(line_metrics) - 1)
+        block_h = content_h + py * 2
 
-    total_h = int(block_h + 24)
-    img = Image.new("RGBA", (canvas_w, total_h), (0, 0, 0, 0))
+    top_margin = 14 * scale
+    total_h = int(block_h + top_margin * 2)
+    img = Image.new("RGBA", (cw, total_h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    # Soft drop shadow behind the card
-    draw.rounded_rectangle(
-        [block_x, block_y + 4, block_x + block_w, block_y + block_h + 4],
-        radius=corner_radius,
-        fill=(0, 0, 0, 110),
-    )
-    # Solid white background card — one continuous block, no breaks between lines
-    draw.rounded_rectangle(
-        [block_x, block_y, block_x + block_w, block_y + block_h],
-        radius=corner_radius,
-        fill=(255, 255, 255, 255),
-    )
+    block_w = content_w + px * 2
+    block_x = (cw - block_w) / 2
+    block_y = float(top_margin)
 
-    # 5. Draw each line centered inside the card
-    curr_y = block_y + padding_y
+    # Background shape (card mode)
+    if mode == "card":
+        shadow_offset = 5 * scale
+        draw.rounded_rectangle(
+            [block_x, block_y + shadow_offset, block_x + block_w, block_y + block_h + shadow_offset],
+            radius=radius,
+            fill=cfg["shadow"],
+        )
+        draw.rounded_rectangle(
+            [block_x, block_y, block_x + block_w, block_y + block_h],
+            radius=radius,
+            fill=cfg["bg"],
+            outline=cfg["border"],
+            width=(2 * scale) if cfg["border"] else 0,
+        )
+
+    # Render each line with locked font baseline
+    curr_y = block_y + (0 if mode == "hug" else py)
+    stroke_w = (4 * scale) if mode == "stroke" else 0
+    fg = cfg["fg"]
+
     for m in line_metrics:
-        tx = block_x + padding_x + (content_w - m["line_w"]) / 2
+        lw = m["line_w"]
+        line_center_x = cw / 2.0
+
+        if mode == "hug":
+            pill_w = lw + hug_px * 2
+            pill_h = line_h + hug_py * 2
+            pill_x = line_center_x - pill_w / 2.0
+            draw.rounded_rectangle(
+                [pill_x, curr_y + 3 * scale, pill_x + pill_w, curr_y + pill_h + 3 * scale],
+                radius=radius,
+                fill=cfg["shadow"],
+            )
+            draw.rounded_rectangle(
+                [pill_x, curr_y, pill_x + pill_w, curr_y + pill_h],
+                radius=radius,
+                fill=cfg["bg"],
+            )
+            text_y_top = curr_y + hug_py
+        else:
+            text_y_top = curr_y
+
+        tx = line_center_x - lw / 2.0
+        # Lock baseline vertically inside line_h so descenders never shift words
+        ty = text_y_top + (line_h - text_box_h) / 2.0
+
         for t in m["tokens"]:
             if t["type"] in ("text", "space"):
-                ty = curr_y + (line_h - t["h"]) / 2 - 2
-                draw.text((tx, ty), t["val"], font=font, fill=(12, 12, 12, 255))
+                if mode == "stroke":
+                    # Soft shadow pass
+                    draw.text(
+                        (tx, ty + 3 * scale),
+                        t["val"],
+                        font=font,
+                        fill=cfg["shadow"],
+                        stroke_width=stroke_w,
+                        stroke_fill=cfg["shadow"],
+                    )
+                    draw.text(
+                        (tx, ty),
+                        t["val"],
+                        font=font,
+                        fill=fg,
+                        stroke_width=stroke_w,
+                        stroke_fill=cfg["stroke"],
+                    )
+                else:
+                    draw.text((tx, ty), t["val"], font=font, fill=fg)
                 tx += t["w"]
             elif t["type"] == "emoji":
-                emoji_img = get_emoji_image(t["val"], size=emoji_size)
-                ey = int(curr_y + (line_h - emoji_size) / 2)
+                emoji_img = get_emoji_image(t["val"], size=emoji_sz)
+                ey = int(text_y_top + (line_h - emoji_sz) / 2.0)
                 img.alpha_composite(emoji_img, dest=(int(tx), ey))
                 tx += t["w"]
-        curr_y += line_h + line_gap
 
+        curr_y += (line_h + hug_py * 2 + gap) if mode == "hug" else (line_h + gap)
+
+    # Downsample 2x -> 1x for razor-sharp anti-aliased edges
+    out_h = max(1, total_h // scale)
+    final_img = img.resize((canvas_w, out_h), Image.Resampling.LANCZOS)
     Path(output_png_path).parent.mkdir(parents=True, exist_ok=True)
-    img.save(output_png_path, "PNG")
-    return True, total_h
+    final_img.save(output_png_path, "PNG")
+    return True, out_h

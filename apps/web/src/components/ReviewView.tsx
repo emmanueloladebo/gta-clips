@@ -19,7 +19,15 @@ import {
   FileText,
   Type,
 } from 'lucide-react';
-import { Clip, ClipLayout, CLIP_LAYOUT_OPTIONS, clipLayoutLabel, clipLayoutAspect } from '../types';
+import {
+  Clip,
+  ClipLayout,
+  CLIP_LAYOUT_OPTIONS,
+  HeadlineStyle,
+  HEADLINE_STYLE_OPTIONS,
+  clipLayoutLabel,
+  clipLayoutAspect,
+} from '../types';
 import { api } from '../api';
 import { useFeedback } from '../feedback';
 import { scoreTone, ScoreFilterKey, SCORE_FILTERS, matchesScoreFilter } from '../score';
@@ -31,7 +39,7 @@ interface ReviewViewProps {
   initialClipId?: number | null;
   isAdmin?: boolean;
   onReviewClip: (id: number, action: 'approve' | 'reject', meta?: any) => Promise<void>;
-  onReRenderClip?: (id: number, headline: string, caption?: string, tags?: string, layout?: string) => Promise<any>;
+  onReRenderClip?: (id: number, headline: string, caption?: string, tags?: string, layout?: string, headlineStyle?: string) => Promise<any>;
   onBulkReRenderClips?: (ids: number[], layout: string) => Promise<{ queued_count: number; message: string }>;
   onDeleteClips: (ids: number[]) => Promise<{ deleted_count: number; deleted_ids: number[]; not_found_ids: number[] }>;
   onBulkApproveClips?: (ids: number[]) => Promise<{
@@ -134,6 +142,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   const [editDescription, setEditDescription] = useState('');
   const [editTags, setEditTags] = useState('');
   const [editLayout, setEditLayout] = useState<ClipLayout>('square');
+  const [editHeadlineStyle, setEditHeadlineStyle] = useState<HeadlineStyle>('white_card');
   const [bulkLayout, setBulkLayout] = useState<ClipLayout>('square');
   const [isBulkRendering, setIsBulkRendering] = useState(false);
   const [bulkStatusMsg, setBulkStatusMsg] = useState<string | null>(null);
@@ -237,7 +246,8 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
         headline,
         editDescription || activeClip.description || '',
         editTags || activeClip.tags || '',
-        editLayout
+        editLayout,
+        editHeadlineStyle
       );
       setRefreshNonce(Date.now());
       if (updated) {
@@ -948,6 +958,42 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                           </div>
                         </div>
                       )}
+
+                      <div className="mt-3 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-faint">
+                            Headline style template
+                          </span>
+                          <span className="text-[10px] text-faint">applied on re-render</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                          {HEADLINE_STYLE_OPTIONS.map((tpl) => {
+                            const selected = editHeadlineStyle === tpl.value;
+                            return (
+                              <button
+                                key={tpl.value}
+                                type="button"
+                                onClick={() => setEditHeadlineStyle(tpl.value)}
+                                className={`flex flex-col items-start gap-1.5 rounded-xl border p-2.5 text-left transition-all ${
+                                  selected
+                                    ? 'border-tally bg-tally/10 ring-1 ring-tally/40'
+                                    : 'border-line bg-panel2/60 hover:border-lineS'
+                                }`}
+                              >
+                                <span
+                                  className={`inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-extrabold leading-tight ${tpl.swatchClass}`}
+                                >
+                                  Aa
+                                </span>
+                                <div>
+                                  <p className="text-[11px] font-bold leading-tight text-white">{tpl.label}</p>
+                                  <p className="text-[9px] leading-tight text-faint">{tpl.hint}</p>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
 
                     <div>

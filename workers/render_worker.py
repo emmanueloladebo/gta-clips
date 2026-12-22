@@ -898,6 +898,7 @@ class FFmpegRenderWorker:
         tag: str,
         battle=None,
         clip_start_epoch: Optional[float] = None,
+        headline_style: Optional[str] = None,
     ) -> bool:
         """
         Render one or more contiguous parts with the same layout/headline.
@@ -917,6 +918,7 @@ class FFmpegRenderWorker:
                 input_file=fp, start_sec=ps, duration_sec=pd,
                 output_file=output_file, headline_text=headline_text, layout=layout,
                 battle=battle, clip_start_epoch=clip_start_epoch,
+                headline_style=headline_style,
             )
 
         layout_key = (layout or "").lower()
@@ -939,6 +941,7 @@ class FFmpegRenderWorker:
                 output_png_path=str(badge_file),
                 canvas_w=OUTPUT_W,
                 font_size=46,
+                style=headline_style,
             )
             badge_y = self._headline_badge_y(badge_h)
             bar_frames = self._battle_frames(battle, clip_start_epoch, total_duration, layout_key)
@@ -1014,6 +1017,7 @@ class FFmpegRenderWorker:
         layout: str = ClipLayout.SQUARE.value,
         battle=None,
         clip_start_epoch: Optional[float] = None,
+        headline_style: Optional[str] = None,
     ) -> bool:
         """Render a clip in the requested layout."""
         from packages.shared.badge_generator import generate_headline_badge_png
@@ -1037,7 +1041,8 @@ class FFmpegRenderWorker:
                 headline=badge_headline,
                 output_png_path=str(badge_file),
                 canvas_w=OUTPUT_W,
-                font_size=46
+                font_size=46,
+                style=headline_style,
             )
             badge_y = self._headline_badge_y(badge_h)
             bar_frames = self._battle_frames(battle, clip_start_epoch, duration_sec, layout_key)
@@ -1368,7 +1373,13 @@ class FFmpegRenderWorker:
             # layout re-render falls back to the rendered clip pulled from R2.
             return clip
 
-    async def re_render_clip(self, clip_id: int, new_headline: str, new_layout: Optional[str] = None) -> Optional[Clip]:
+    async def re_render_clip(
+        self,
+        clip_id: int,
+        new_headline: str,
+        new_layout: Optional[str] = None,
+        headline_style: Optional[str] = None,
+    ) -> Optional[Clip]:
         """
         Re-render an existing clip with an updated headline and/or layout.
 
@@ -1451,6 +1462,7 @@ class FFmpegRenderWorker:
                     tag=f"re{cand_id_tag}_{ts}",
                     battle=battle,
                     clip_start_epoch=battle_start,
+                    headline_style=headline_style,
                 )
                 probed = self._probe_duration(new_clip_path)
                 if probed > 0.0:
@@ -1475,6 +1487,7 @@ class FFmpegRenderWorker:
                     layout=layout,
                     battle=battle,
                     clip_start_epoch=clip.clip_start_epoch,
+                    headline_style=headline_style,
                 )
                 if clean_src != frame_src or Path(clean_src).exists():
                     try:
@@ -1486,7 +1499,12 @@ class FFmpegRenderWorker:
                 rendered = self._plain_copy(clip.portrait_video_path, new_clip_path)
             elif old_clip_exists:
                 # Layout unchanged: fast re-burn of the headline band only.
-                rendered = self._reburn_headline(clip.portrait_video_path, new_clip_path, new_headline)
+                rendered = self._reburn_headline(
+                    clip.portrait_video_path,
+                    new_clip_path,
+                    new_headline,
+                    headline_style=headline_style,
+                )
 
             if not rendered or not Path(new_clip_path).exists() or Path(new_clip_path).stat().st_size < 50000:
                 return None
@@ -2010,7 +2028,13 @@ class FFmpegRenderWorker:
         except Exception:
             return False
 
-    def _reburn_headline(self, source_clip: str, output_file: str, headline_text: str) -> bool:
+    def _reburn_headline(
+        self,
+        source_clip: str,
+        output_file: str,
+        headline_text: str,
+        headline_style: Optional[str] = None,
+    ) -> bool:
         """Overlay a fresh headline badge over a rendered clip in place of the old one."""
         from packages.shared.badge_generator import generate_headline_badge_png
 
@@ -2023,7 +2047,8 @@ class FFmpegRenderWorker:
             headline=headline_text.strip() or "HIGHLIGHT",
             output_png_path=str(badge_file),
             canvas_w=OUTPUT_W,
-            font_size=46
+            font_size=46,
+            style=headline_style,
         )
         badge_y = self._headline_badge_y(badge_h)
 

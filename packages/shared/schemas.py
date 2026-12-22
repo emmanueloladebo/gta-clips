@@ -347,6 +347,7 @@ class ClipReRenderRequest(BaseModel):
     caption: Optional[str] = None
     tags: Optional[str] = None
     layout: Optional[ClipLayout] = None
+    headline_style: Optional[str] = None
 
 
 class ClipUpdate(BaseModel):
