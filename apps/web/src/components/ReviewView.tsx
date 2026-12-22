@@ -801,7 +801,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[236px_minmax(0,1fr)] xl:grid-cols-[256px_minmax(0,1fr)] min-[1400px]:grid-cols-[260px_minmax(0,1fr)_392px]">
           {/* ── Queue rail ─────────────────────────────────────── */}
           <aside
-            className={`${cardCls} overflow-hidden lg:sticky lg:top-4 lg:flex lg:max-h-[calc(100vh-2rem)] lg:flex-col`}
+            className={`${cardCls} overflow-hidden lg:sticky lg:top-4 lg:col-start-1 lg:row-start-1 lg:row-span-2 lg:flex lg:max-h-[calc(100vh-2rem)] lg:flex-col min-[1400px]:row-span-1`}
           >
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3.5 py-3">
               <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-white">
@@ -933,7 +933,9 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
 
           {/* ── Preview stage + decisions ──────────────────────── */}
           {activeClip && (
-            <section className={`${cardCls} overflow-hidden min-[1400px]:sticky min-[1400px]:top-4`}>
+            <section
+              className={`${cardCls} overflow-hidden lg:col-start-2 lg:row-start-1 min-[1400px]:sticky min-[1400px]:top-4`}
+            >
               <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <Badge tone={activeStatusMeta.tone} dot={activeStatusMeta.dot}>
@@ -1116,7 +1118,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
           {/* ── Inspector ──────────────────────────────────────── */}
           {activeClip && (
             <section
-              className={`${cardCls} overflow-hidden lg:col-span-2 min-[1400px]:col-span-1 min-[1400px]:sticky min-[1400px]:top-4 min-[1400px]:flex min-[1400px]:max-h-[calc(100vh-2rem)] min-[1400px]:flex-col`}
+              className={`${cardCls} overflow-hidden lg:col-start-2 lg:row-start-2 min-[1400px]:col-start-3 min-[1400px]:row-start-1 min-[1400px]:sticky min-[1400px]:top-4 min-[1400px]:flex min-[1400px]:max-h-[calc(100vh-2rem)] min-[1400px]:flex-col`}
             >
               <div className="flex shrink-0 items-center border-b border-line bg-panel2/50 p-2.5">
                 <div
