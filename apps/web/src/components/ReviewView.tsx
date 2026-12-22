@@ -16,7 +16,7 @@ import {
   Sparkles,
   Play,
   Copy,
-  Hash,
+  FileText,
   Type,
 } from 'lucide-react';
 import { Clip, ClipLayout, CLIP_LAYOUT_OPTIONS, clipLayoutLabel, clipLayoutAspect } from '../types';
@@ -390,6 +390,16 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   };
 
   /** Copy a clip's text to the clipboard, with a fallback for insecure origins. */
+  const copyPostingPrompt = async (clipId: number) => {
+    try {
+      const data = await api.getClipPostingPrompt(clipId);
+      await copyText('AI posting prompt', data.prompt);
+      feedback.success('AI prompt + transcript copied — paste into ChatGPT or Claude!');
+    } catch (err: any) {
+      feedback.error(err?.message || 'Could not load clip transcript prompt.');
+    }
+  };
+
   const copyText = async (label: string, value: string) => {
     const text = (value || '').trim();
     if (!text) {
@@ -732,12 +742,12 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => copyText('Hashtags', activeClip.tags || '')}
-                      title="Copy the hashtags"
-                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-line bg-ink px-2 py-1.5 text-[11px] font-semibold text-dim transition-colors hover:text-white sm:flex-none"
+                      onClick={() => copyPostingPrompt(activeClip.id)}
+                      title="Copy AI posting prompt & transcript (paste into ChatGPT or Claude)"
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-tally/40 bg-tally/10 px-2 py-1.5 text-[11px] font-semibold text-tally transition-colors hover:bg-tally/20 sm:flex-none"
                     >
-                      <Hash className="h-3 w-3" />
-                      Hashtags
+                      <FileText className="h-3 w-3" />
+                      Transcript Prompt
                     </button>
                     <button
                       type="button"

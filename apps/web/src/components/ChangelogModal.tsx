@@ -2,12 +2,15 @@ import React from 'react';
 import {
   X,
   Megaphone,
+  FileText,
+  Mic,
+  Scissors,
   Users,
   UserCheck,
   PenLine,
 } from 'lucide-react';
 
-export const CHANGELOG_VERSION = '2026-12-21';
+export const CHANGELOG_VERSION = '2026-12-22';
 export const CHANGELOG_STORAGE_KEY = 'liveclips_changelog_seen';
 
 interface ChangelogModalProps {
@@ -17,12 +20,36 @@ interface ChangelogModalProps {
 
 const UPDATES = [
   {
+    icon: FileText,
+    tag: 'New',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: 'One-tap Transcript Prompt for ChatGPT & Claude',
+    description:
+      'The old Hashtags button has been replaced with a Transcript Prompt button in Collections and Review. One tap copies the clip’s transcript, the lines right before and after it, the story gist, and a ready-made Nigerian clipper prompt that gives you 3 headline angles and a hashtag-free caption.',
+  },
+  {
+    icon: Mic,
+    tag: 'Fixed',
+    tagTone: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+    title: 'No more dropped segments on timeouts or Yoruba speech',
+    description:
+      'Transcription now retries timeouts automatically, compresses audio before sending it to backup transcription, and falls back smoothly when the main engine times out so fewer live moments are lost.',
+  },
+  {
+    icon: Scissors,
+    tag: 'Improved',
+    tagTone: 'bg-tally/15 text-tally border-tally/30',
+    title: 'Smoother clip endings',
+    description:
+      'Clips now keep a bit more breathing room at the end before snapping to a finished sentence, so jokes, reactions, and stories finish naturally instead of cutting off early.',
+  },
+  {
     icon: Users,
     tag: 'Improved',
     tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
     title: 'Smarter speaker tracking in multi-person clips',
     description:
-      'When two or more people are live together, the AI now double-checks which speaker tag said the exact quoted line before writing the headline, caption, or summary. This cuts down on lines or reactions getting credited to the wrong person.',
+      'When two or more people are live together, the AI double-checks which speaker tag said the exact quoted line before writing the headline, caption, or summary.',
   },
   {
     icon: UserCheck,
@@ -30,15 +57,15 @@ const UPDATES = [
     tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
     title: 'Better gender and pronoun checks for guests',
     description:
-      'Visual checks now look at three frames across each segment to spot guests joining mid-stream and tell apart who is on screen. Pronouns stay tied to each person instead of copying the host’s pronouns onto a guest, and when a guest’s gender isn’t clear, natural neutral wording is used.',
+      'Visual checks look at three frames across each segment to spot guests joining mid-stream and keep pronouns tied to the right person.',
   },
   {
     icon: PenLine,
     tag: 'Improved',
     tagTone: 'bg-tally/15 text-tally border-tally/30',
-    title: 'Sharper headlines with better momentum',
+    title: '3 headline angles & Ready to Post score',
     description:
-      'Headlines now focus on tighter flow — leading straight into the action or tension, building the reaction, and ending with a natural hook that makes people want to keep watching.',
+      'Each clip includes alternative headline angles (curiosity, funny, debate) and a Ready to Post score built from hook strength, audio clarity, and pacing.',
   },
 ];
 

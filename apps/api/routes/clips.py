@@ -20,7 +20,7 @@ from sqlalchemy.orm import selectinload
 
 from packages.shared.config import settings
 from packages.shared.database import get_db
-from packages.shared.models import Clip, Candidate, Streamer, CreatorPermission, AuditEvent, User
+from packages.shared.models import Clip, Candidate, Segment, Transcript, Streamer, CreatorPermission, AuditEvent, User
 from packages.shared.enums import ApprovalStatus, PermissionStatus, ClipLayout
 from packages.shared.schemas import ClipResponse, ClipUpdate, ClipApprovalRequest, ClipReRenderRequest, BulkClipApproveRequest
 from packages.shared.storage import storage_manager
@@ -522,6 +522,186 @@ async def bulk_download_clips(
         headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
         background=BackgroundTask(zip_path.unlink, missing_ok=True),
     )
+
+
+@router.get("/{clip_id}/posting-prompt")
+async def get_clip_posting_prompt(
+    clip_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+) -> Dict[str, Any]:
+    """
+    Build a copy-paste AI posting prompt for a clip, including:
+    - Master persona prompt (Nigerian TikTok & Twitch clipper style)
+    - Context ~5-8s before the clip starts and ~5-8s after it ends
+    - Timestamped clip transcript with resolved speaker names
+    - Clear instructions for 3 headlines + 1 hashtag-free caption
+    - Strict negative prompts
+    """
+    clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
+    if not clip:
+        raise HTTPException(status_code=404, detail="Clip not found")
+    await ensure_streamer_access(user, clip.streamer_id, db)
+
+    streamer = (await db.execute(select(Streamer).where(Streamer.id == clip.streamer_id))).scalar_one_or_none()
+    host_name = (streamer.display_name or streamer.channel_id or "Host").strip() if streamer else "Host"
+
+    def _fmt_ts(sec: float) -> str:
+        s = max(0, int(round(sec)))
+        return f"{s // 60:02d}:{s % 60:02d}"
+
+    def _speaker_name(spk_id: Any, labels_map: Dict[int, str]) -> str:
+        try:
+            sid = int(spk_id)
+        except (TypeError, ValueError):
+            return host_name
+        if sid in labels_map:
+            return labels_map[sid]
+        return host_name if sid == 0 else f"Guest {sid}"
+
+    before_lines: List[str] = []
+    clip_lines: List[str] = []
+    after_lines: List[str] = []
+    raw_clip_text = ""
+
+    if clip.candidate_id:
+        cand = (await db.execute(select(Candidate).where(Candidate.id == clip.candidate_id))).scalar_one_or_none()
+        if cand and cand.segment_id:
+            seg = (await db.execute(select(Segment).where(Segment.id == cand.segment_id))).scalar_one_or_none()
+            tr = (await db.execute(select(Transcript).where(Transcript.segment_id == cand.segment_id))).scalar_one_or_none()
+            if tr:
+                labels_map: Dict[int, str] = {}
+                for lbl in (tr.speaker_labels_json or []):
+                    if isinstance(lbl, dict) and "speaker_id" in lbl and lbl.get("name"):
+                        try:
+                            labels_map[int(lbl["speaker_id"])] = str(lbl["name"]).strip()
+                        except (TypeError, ValueError):
+                            pass
+
+                c_start = float(cand.start_second or 0.0)
+                c_end = float(cand.end_second or (c_start + float(clip.duration_seconds or 45.0)))
+                pre_start = max(0.0, c_start - 8.0)
+                post_end = c_end + 8.0
+
+                utterances = tr.sound_events_json if isinstance(tr.sound_events_json, list) else []
+                for u in utterances:
+                    if not isinstance(u, dict):
+                        continue
+                    txt = str(u.get("text") or "").strip()
+                    if not txt:
+                        continue
+                    us = float(u.get("start", 0.0))
+                    ue = float(u.get("end", us))
+                    spk = _speaker_name(u.get("speaker", 0), labels_map)
+                    line = f"[{_fmt_ts(us)}] {spk}: {txt}"
+
+                    if ue <= c_start and ue >= pre_start:
+                        before_lines.append(line)
+                    elif us >= c_end and us <= post_end:
+                        after_lines.append(line)
+                    elif ue > c_start and us < c_end:
+                        clip_lines.append(line)
+
+                # If the clip runs past the end of this segment, pull ~8s from the next segment for after-context.
+                if seg and seg.session_id and (not after_lines or c_end > float(seg.duration_seconds or 0.0) - 2.0):
+                    next_seg = (
+                        await db.execute(
+                            select(Segment)
+                            .where(
+                                Segment.session_id == seg.session_id,
+                                Segment.segment_index == (seg.segment_index or 0) + 1,
+                            )
+                            .limit(1)
+                        )
+                    ).scalar_one_or_none()
+                    if next_seg:
+                        next_tr = (
+                            await db.execute(select(Transcript).where(Transcript.segment_id == next_seg.id))
+                        ).scalar_one_or_none()
+                        if next_tr and isinstance(next_tr.sound_events_json, list):
+                            spill_end = max(8.0, (c_end - float(seg.duration_seconds or 0.0)) + 8.0)
+                            for u in next_tr.sound_events_json:
+                                if not isinstance(u, dict):
+                                    continue
+                                txt = str(u.get("text") or "").strip()
+                                us = float(u.get("start", 0.0))
+                                if txt and us <= spill_end:
+                                    spk = _speaker_name(u.get("speaker", 0), labels_map)
+                                    after_lines.append(f"[next+{_fmt_ts(us)}] {spk}: {txt}")
+
+                if not clip_lines and (tr.text or "").strip():
+                    raw_clip_text = tr.text.strip()
+
+    if not clip_lines and raw_clip_text:
+        clip_lines.append(raw_clip_text[:2000])
+    if not clip_lines and clip.context_summary:
+        clip_lines.append(clip.context_summary.strip())
+
+    before_block = "\n".join(before_lines) if before_lines else "(Start of available context — no earlier lines captured.)"
+    clip_block = "\n".join(clip_lines) if clip_lines else "(No transcript text available for this clip.)"
+    after_block = "\n".join(after_lines) if after_lines else "(End of available context — no later lines captured.)"
+    gist_line = (clip.context_summary or "").strip() or (clip.description or "").strip() or "Check the transcript below for what happened."
+
+    gender_hint = ""
+    if streamer and getattr(streamer, "gender", None) in ("male", "female"):
+        pron = "he/him/his" if streamer.gender == "male" else "she/her/hers"
+        gender_hint = f'\n- Main host "{host_name}" is {streamer.gender} ({pron}). Do NOT copy these pronouns onto guests whose gender is not confirmed.'
+
+    prompt = f"""MASTER PROMPT — NIGERIAN STREAM CLIPPER (VIRAL HEADLINES & CAPTION)
+
+Think like a top live-stream clipper who clips TikTok Live and Twitch streams every day — especially Nigerian streamers — with hundreds of viral videos pulling millions of views.
+
+You understand Nigerian stream culture, Pidgin, slang, banter, relationship drama, co-host shade, funny comebacks, and story-time hooks that stop people scrolling on TikTok, Reels, and Shorts.
+
+Read the story gist, the before/after context, and the clip transcript below, then give me:
+
+1. **3 DIFFERENT VIRAL HEADLINES** (burned on-screen hook, 85 to 170 characters each, natural sentence case, ending with 1–3 matching emojis like 😂 😭 ❤️ 🥺 💔 😳):
+   - **Angle 1 — Curiosity / Cliffhanger:** tease the twist or reaction so viewers MUST watch to the end (e.g. "...then", "you'll be shocked what...", "wait till the end...").
+   - **Angle 2 — Funny / Banter:** highlight the funniest line, shade, roast, or wild reaction.
+   - **Angle 3 — Debate / Relatable:** frame the moment as a hot take or question people will argue about in the comments.
+
+2. **1 VIRAL CAPTION (NO HASHTAGS):**
+   - Write 2 to 4 natural, punchy sentences that sell the clip without spoiling the ending.
+   - End with a short question or nudge that makes people comment or watch till the end.
+   - **Do NOT include any hashtags in the caption.** At the very bottom, add a one-line reminder: `[Add your own hashtags here]`.
+
+---
+
+STREAMER: {host_name}
+CLIP LENGTH: {int(round(clip.duration_seconds or 0))}s
+STORY GIST: {gist_line}{gender_hint}
+
+CONTEXT BEFORE CLIP (~5–8s earlier):
+{before_block}
+
+CLIP TRANSCRIPT:
+{clip_block}
+
+CONTEXT AFTER CLIP (~5–8s later):
+{after_block}
+
+---
+
+STRICT NEGATIVE PROMPTS (DO NOT DO THESE):
+- Do NOT write the generic word "streamer" anywhere. Use "{host_name}" or the real guest name if spoken.
+- Do NOT swap speakers or credit a guest's words/reaction to "{host_name}" (check who actually spoke each line).
+- Do NOT guess a guest's gender or carry "{host_name}"'s pronouns (he/she) onto a guest — if unsure, use their name, "the guest", or "they/them".
+- Do NOT invent any name, quote, or event that is not in the transcript above.
+- Do NOT sound like a dry news report, Wikipedia summary, or generic AI copy.
+- Do NOT write headlines in ALL CAPS.
+- Do NOT spoil the final punchline in the headline.
+- Do NOT include ANY hashtags inside the caption.
+"""
+
+    return {
+        "clip_id": clip.id,
+        "streamer_name": host_name,
+        "context_summary": gist_line,
+        "context_before": before_block,
+        "transcript_clip": clip_block,
+        "context_after": after_block,
+        "prompt": prompt,
+    }
 
 
 @router.get("/{clip_id}", response_model=ClipResponse)

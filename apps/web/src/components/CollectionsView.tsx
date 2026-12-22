@@ -11,7 +11,7 @@ import {
   Sparkles,
   Trash2,
   Copy,
-  Hash,
+  FileText,
   Type,
 } from 'lucide-react';
 import { Clip, Streamer, clipLayoutLabel, clipLayoutAspect } from '../types';
@@ -177,6 +177,16 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
   };
 
   /** Copy one clip's publishing text; the fallback covers non-secure origins. */
+  const copyPostingPrompt = async (clipId: number) => {
+    try {
+      const data = await api.getClipPostingPrompt(clipId);
+      await copyText('AI posting prompt', data.prompt);
+      feedback.success('AI prompt + transcript copied — paste into ChatGPT or Claude!');
+    } catch (err: any) {
+      feedback.error(err?.message || 'Could not load clip transcript prompt.');
+    }
+  };
+
   const copyText = async (label: string, value: string) => {
     const text = (value || '').trim();
     if (!text) {
@@ -417,12 +427,12 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => copyText('Hashtags', clip.tags || '')}
-                        title="Copy hashtags"
+                        onClick={() => copyPostingPrompt(clip.id)}
+                        title="Copy AI posting prompt & transcript (paste into ChatGPT or Claude)"
                         className="inline-flex min-w-[2.75rem] flex-1 items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-2 py-2 text-[11px] font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white sm:flex-none sm:px-2.5 sm:text-xs"
                       >
-                        <Hash className="h-3.5 w-3.5" />
-                        <span className="sm:hidden">Tags</span>
+                        <FileText className="h-3.5 w-3.5" />
+                        <span className="sm:hidden">Prompt</span>
                       </button>
                       <button
                         type="button"

@@ -387,9 +387,11 @@ def find_utterance_bounds(
         e = max(e, best_end + 15.0)
 
     # 2) Snap both edges to whole sentences so nothing is cut mid-sentence.
+    #    Add a small trailing breathing room (+4s) when snapping the end so the
+    #    final reaction/laugh/follow-up line after the peak isn't clipped off.
     if spans:
         s = max(0.0, min(s, _snap_start_backward(spans, s)))
-        e = _snap_end_forward(spans, e)
+        e = _snap_end_forward(spans, e + 4.0)
 
     # 3) If the moment runs to the very end of the segment, let it continue into
     #    the next contiguous segment so the final sentence can finish.

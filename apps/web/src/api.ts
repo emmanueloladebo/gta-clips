@@ -245,6 +245,16 @@ export const api = {
   getStorageUsage: () => request<StorageUsage>('/storage/usage'),
   triggerCleanup: () => request<any>('/storage/cleanup', { method: 'POST' }),
   getMetrics: () => request<SystemMetrics>('/metrics/summary'),
+  getClipPostingPrompt: (clipId: number) =>
+    request<{
+      clip_id: number;
+      streamer_name: string;
+      context_summary: string;
+      context_before: string;
+      transcript_clip: string;
+      context_after: string;
+      prompt: string;
+    }>(`/clips/${clipId}/posting-prompt`),
   getClipperUsage: (days = 30) =>
     request<ClipperUsageResponse>(`/metrics/clipper-usage?days=${days}`),
   getCostReport: (days: number = 30) => request<CostReport>(`/metrics/cost?days=${days}`),

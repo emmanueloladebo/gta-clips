@@ -121,7 +121,7 @@ class DeepgramTranscriptionWorker:
 
         for attempt in range(self.max_retries):
             try:
-                async with httpx.AsyncClient(timeout=60.0) as client:
+                async with httpx.AsyncClient(timeout=120.0) as client:
                     resp = await client.post(
                         f"{self.base_url}/listen",
                         headers=headers,
@@ -131,7 +131,8 @@ class DeepgramTranscriptionWorker:
                     if resp.status_code == 200:
                         data = resp.json()
                         return self._parse_deepgram_response(data)
-                    elif resp.status_code in [429, 500, 502, 503, 504]:
+                    elif resp.status_code in [408, 429, 500, 502, 503, 504]:
+                        logger.warning(f"Deepgram returned {resp.status_code} (attempt {attempt + 1}/{self.max_retries}), retrying...")
                         await asyncio.sleep(delay)
                         delay *= 2
                     else:
@@ -195,6 +196,26 @@ class DeepgramTranscriptionWorker:
         )
         return int(best.get("speaker", 0))
 
+    def _compress_audio_for_groq(self, wav_path: str) -> Optional[Path]:
+        """Compress WAV to a compact 16kHz mono 48kbps MP3 so Groq Whisper stays well under 25MB."""
+        mp3_path = Path(wav_path).with_suffix(".groq.mp3")
+        try:
+            proc = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-i", wav_path,
+                    "-vn", "-ac", "1", "-ar", "16000",
+                    "-b:a", "48k", "-f", "mp3", str(mp3_path),
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=60,
+            )
+            if proc.returncode == 0 and mp3_path.exists() and mp3_path.stat().st_size > 1000:
+                return mp3_path
+        except Exception as exc:
+            logger.warning(f"Could not compress audio for Groq Whisper: {exc}")
+        return None
+
     async def transcribe_with_groq_whisper(
         self,
         audio_path: str,
@@ -210,77 +231,88 @@ class DeepgramTranscriptionWorker:
         base_url = (settings.GROQ_BASE_URL or "https://api.groq.com/openai/v1").rstrip("/")
         url = f"{base_url}/audio/transcriptions"
         headers = {"Authorization": f"Bearer {settings.GROQ_API_KEY}"}
-        audio_bytes = Path(audio_path).read_bytes()
 
-        files = {"file": (Path(audio_path).name, audio_bytes, "audio/wav")}
-        data = [
-            ("model", "whisper-large-v3"),
-            ("response_format", "verbose_json"),
-            ("timestamp_granularities[]", "segment"),
-            ("timestamp_granularities[]", "word"),
-            ("prompt", "Yoruba and Nigerian English livestream conversation."),
-            ("temperature", "0"),
-        ]
+        compact_path = self._compress_audio_for_groq(audio_path)
+        upload_path = compact_path if compact_path else Path(audio_path)
+        mime_type = "audio/mpeg" if compact_path else "audio/wav"
 
-        delay = 1.0
-        for attempt in range(self.max_retries):
-            try:
-                async with httpx.AsyncClient(timeout=90.0) as client:
-                    resp = await client.post(url, headers=headers, data=data, files=files)
-                if resp.status_code == 200:
-                    payload = resp.json()
-                    text = str(payload.get("text") or "").strip()
-                    raw_segs = payload.get("segments") or []
-                    raw_words = payload.get("words") or []
-                    dg_utts = dg_utterances or []
+        try:
+            audio_bytes = upload_path.read_bytes()
+            files = {"file": (upload_path.name, audio_bytes, mime_type)}
+            data = [
+                ("model", "whisper-large-v3"),
+                ("response_format", "verbose_json"),
+                ("timestamp_granularities[]", "segment"),
+                ("timestamp_granularities[]", "word"),
+                ("prompt", "Yoruba and Nigerian English livestream conversation."),
+                ("temperature", "0"),
+            ]
 
-                    utterances = []
-                    for seg in raw_segs:
-                        st = float(seg.get("start", 0.0))
-                        en = float(seg.get("end", st))
-                        seg_text = str(seg.get("text") or "").strip()
-                        if not seg_text:
-                            continue
-                        utterances.append({
-                            "start": st,
-                            "end": en,
-                            "speaker": self._map_speaker(st, en, dg_utts),
-                            "text": seg_text,
-                        })
+            delay = 1.0
+            for attempt in range(self.max_retries):
+                try:
+                    async with httpx.AsyncClient(timeout=120.0) as client:
+                        resp = await client.post(url, headers=headers, data=data, files=files)
+                    if resp.status_code == 200:
+                        payload = resp.json()
+                        text = str(payload.get("text") or "").strip()
+                        raw_segs = payload.get("segments") or []
+                        raw_words = payload.get("words") or []
+                        dg_utts = dg_utterances or []
 
-                    words = []
-                    for w in raw_words:
-                        st = float(w.get("start", 0.0))
-                        en = float(w.get("end", st))
-                        words.append({
-                            "word": str(w.get("word") or "").strip(),
-                            "start": st,
-                            "end": en,
-                            "confidence": 0.9,
-                            "speaker": self._map_speaker(st, en, dg_utts),
-                        })
+                        utterances = []
+                        for seg in raw_segs:
+                            st = float(seg.get("start", 0.0))
+                            en = float(seg.get("end", st))
+                            seg_text = str(seg.get("text") or "").strip()
+                            if not seg_text:
+                                continue
+                            utterances.append({
+                                "start": st,
+                                "end": en,
+                                "speaker": self._map_speaker(st, en, dg_utts),
+                                "text": seg_text,
+                            })
 
-                    return {
-                        "text": text,
-                        "words": words,
-                        "utterances": utterances,
-                        "sound_events": [],
-                        "language": payload.get("language", "yo"),
-                    }
-                if resp.status_code in (429, 500, 502, 503):
-                    logger.warning(f"Groq Whisper returned {resp.status_code}, retrying...")
+                        words = []
+                        for w in raw_words:
+                            st = float(w.get("start", 0.0))
+                            en = float(w.get("end", st))
+                            words.append({
+                                "word": str(w.get("word") or "").strip(),
+                                "start": st,
+                                "end": en,
+                                "confidence": 0.9,
+                                "speaker": self._map_speaker(st, en, dg_utts),
+                            })
+
+                        return {
+                            "text": text,
+                            "words": words,
+                            "utterances": utterances,
+                            "sound_events": [],
+                            "language": payload.get("language", "yo"),
+                        }
+                    if resp.status_code in (408, 429, 500, 502, 503):
+                        logger.warning(f"Groq Whisper returned {resp.status_code}, retrying...")
+                        await asyncio.sleep(delay)
+                        delay *= 2
+                        continue
+                    logger.warning(f"Groq Whisper failed ({resp.status_code}): {resp.text[:250]}")
+                    return None
+                except Exception as exc:
+                    logger.warning(f"Groq Whisper attempt {attempt + 1} failed: {exc}")
+                    if attempt == self.max_retries - 1:
+                        return None
                     await asyncio.sleep(delay)
                     delay *= 2
-                    continue
-                logger.warning(f"Groq Whisper failed ({resp.status_code}): {resp.text[:250]}")
-                return None
-            except Exception as exc:
-                logger.warning(f"Groq Whisper attempt {attempt + 1} failed: {exc}")
-                if attempt == self.max_retries - 1:
-                    return None
-                await asyncio.sleep(delay)
-                delay *= 2
-        return None
+            return None
+        finally:
+            if compact_path and compact_path.exists():
+                try:
+                    compact_path.unlink()
+                except Exception:
+                    pass
 
     def _parse_deepgram_response(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Extract text, word-level timestamps, and speaker utterances from Deepgram Nova-3 response."""
@@ -403,22 +435,37 @@ class DeepgramTranscriptionWorker:
                 return None
 
             try:
-                result = await self.transcribe_audio_file(audio_file, segment.duration_seconds)
                 provider_used = "deepgram" if not self.mock_mode else "deepgram_mock"
+                try:
+                    result = await self.transcribe_audio_file(audio_file, segment.duration_seconds)
+                except Exception as dg_exc:
+                    if not self.mock_mode and settings.GROQ_API_KEY:
+                        logger.warning(
+                            f"Segment {segment.id}: Deepgram failed ({dg_exc}); falling back to Groq whisper-large-v3 so the segment is not lost."
+                        )
+                        groq_fallback = await self.transcribe_with_groq_whisper(audio_file)
+                        if groq_fallback and (groq_fallback.get("text") or "").strip():
+                            result = groq_fallback
+                            provider_used = "groq_whisper"
+                        else:
+                            raise dg_exc
+                    else:
+                        raise dg_exc
 
-                should_switch, switch_reason = self._needs_groq_yoruba_fallback(
-                    result, audio_file, segment.duration_seconds
-                )
-                if should_switch:
-                    logger.info(
-                        f"Segment {segment.id}: switching to Groq whisper-large-v3 ({switch_reason})"
+                if provider_used == "deepgram":
+                    should_switch, switch_reason = self._needs_groq_yoruba_fallback(
+                        result, audio_file, segment.duration_seconds
                     )
-                    groq_res = await self.transcribe_with_groq_whisper(
-                        audio_file, dg_utterances=result.get("utterances", [])
-                    )
-                    if groq_res and (groq_res.get("text") or "").strip():
-                        result = groq_res
-                        provider_used = "groq_whisper"
+                    if should_switch:
+                        logger.info(
+                            f"Segment {segment.id}: switching to Groq whisper-large-v3 ({switch_reason})"
+                        )
+                        groq_res = await self.transcribe_with_groq_whisper(
+                            audio_file, dg_utterances=result.get("utterances", [])
+                        )
+                        if groq_res and (groq_res.get("text") or "").strip():
+                            result = groq_res
+                            provider_used = "groq_whisper"
 
                 transcript_text = result["text"].strip()
 
