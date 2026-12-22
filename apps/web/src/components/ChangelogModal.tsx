@@ -8,9 +8,11 @@ import {
   Users,
   UserCheck,
   PenLine,
+  Palette,
+  Mail,
 } from 'lucide-react';
 
-export const CHANGELOG_VERSION = '2026-12-22';
+export const CHANGELOG_VERSION = '2026-12-22b';
 export const CHANGELOG_STORAGE_KEY = 'liveclips_changelog_seen';
 
 interface ChangelogModalProps {
@@ -20,20 +22,52 @@ interface ChangelogModalProps {
 
 const UPDATES = [
   {
+    icon: Palette,
+    tag: 'New',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: '6 headline style templates & sharper text',
+    description:
+      'Pick from Classic White, Dark Glass, Creator Stroke, Highlight Yellow, Hot Red, or TikTok Hug inside Review Station. Headlines now render at 2x resolution with a locked text baseline and pixel-width wrapping so letters look clean and balanced.',
+  },
+  {
     icon: FileText,
     tag: 'New',
     tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-    title: 'One-tap Transcript Prompt for ChatGPT & Claude',
+    title: 'Word-for-word Transcript Prompt for ChatGPT & Claude',
     description:
-      'The old Hashtags button has been replaced with a Transcript Prompt button in Collections and Review. One tap copies the clip’s transcript, the lines right before and after it, the story gist, and a ready-made Nigerian clipper prompt that gives you 3 headline angles and a hashtag-free caption.',
+      'The old Hashtags button has been replaced with Transcript Prompt in Collections and Review. One tap copies the clip’s word-for-word transcript (with pause markers), the lines right before and after it, and a Nigerian clipper prompt that gives you 3 headline angles and a hashtag-free caption.',
+  },
+  {
+    icon: Mail,
+    tag: 'New',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: 'Cleaner emails, trial reminders & custom messages',
+    description:
+      'Emails now use a cleaner, modern layout across desktop and mobile. Trial accounts receive one-time heads-up reminders at 12 hours, 6 hours, and 30 minutes left, and admins can send custom announcements directly from Team & access.',
+  },
+  {
+    icon: Users,
+    tag: 'Fixed',
+    tagTone: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+    title: 'Cleaner speaker names & disconnected guest handling',
+    description:
+      'Removed leaked example names so unrelated streamer names can no longer appear on clips. Guest names are now checked against the actual transcript before saving, and guest swaps inside a segment are handled cleanly.',
+  },
+  {
+    icon: UserCheck,
+    tag: 'Fixed',
+    tagTone: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+    title: 'Streamer pronoun setting now saves properly',
+    description:
+      'Updating a streamer’s pronoun/gender setting now persists on refresh instead of resetting back to auto.',
   },
   {
     icon: Mic,
     tag: 'Fixed',
     tagTone: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
-    title: 'No more dropped segments on timeouts or Yoruba speech',
+    title: 'Fewer dropped segments on timeouts or Yoruba speech',
     description:
-      'Transcription now retries timeouts automatically, compresses audio before sending it to backup transcription, and falls back smoothly when the main engine times out so fewer live moments are lost.',
+      'Transcription now retries timeouts automatically, compresses audio for backup transcription, and falls back smoothly when the main engine times out so fewer live moments are lost.',
   },
   {
     icon: Scissors,
@@ -41,23 +75,7 @@ const UPDATES = [
     tagTone: 'bg-tally/15 text-tally border-tally/30',
     title: 'Smoother clip endings',
     description:
-      'Clips now keep a bit more breathing room at the end before snapping to a finished sentence, so jokes, reactions, and stories finish naturally instead of cutting off early.',
-  },
-  {
-    icon: Users,
-    tag: 'Improved',
-    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-    title: 'Smarter speaker tracking in multi-person clips',
-    description:
-      'When two or more people are live together, the AI double-checks which speaker tag said the exact quoted line before writing the headline, caption, or summary.',
-  },
-  {
-    icon: UserCheck,
-    tag: 'Improved',
-    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-    title: 'Better gender and pronoun checks for guests',
-    description:
-      'Visual checks look at three frames across each segment to spot guests joining mid-stream and keep pronouns tied to the right person.',
+      'Clips now keep a bit more breathing room at the end before snapping to a finished sentence, so jokes, reactions, and stories finish naturally.',
   },
   {
     icon: PenLine,
