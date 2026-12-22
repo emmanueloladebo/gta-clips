@@ -271,6 +271,12 @@ body {
     color: #c3b2f7;
   }
 
+  .dark .bg-lime-50 {
+    background-color: rgba(163, 230, 53, 0.12);
+  }
+  .dark .border-lime-200 {
+    border-color: rgba(163, 230, 53, 0.28);
+  }
   .dark .text-lime-800 {
     color: #c6e88a;
   }
