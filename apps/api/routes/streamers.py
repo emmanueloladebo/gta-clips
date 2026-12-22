@@ -220,6 +220,9 @@ async def update_streamer(
         streamer.clip_layout = payload.clip_layout.strip()
     if payload.content_focus is not None:
         streamer.content_focus = payload.content_focus.strip() or None
+    if payload.gender is not None:
+        g = payload.gender.strip().lower()
+        streamer.gender = g if g in ("auto", "male", "female") else "auto"
     if payload.is_monitored is not None:
         streamer.is_monitored = payload.is_monitored
 
