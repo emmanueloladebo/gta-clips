@@ -59,3 +59,46 @@ def test_r2_quota_enforcement(tmp_path):
         mgr.upload_to_r2(str(file_1500kb), "file3_too_large.mp4")
 
     assert "Hard storage limit" in str(exc_info.value)
+
+
+class _FakePaginator:
+    def __init__(self, owner):
+        self.owner = owner
+
+    def paginate(self, Bucket):
+        self.owner.list_calls += 1
+        if self.owner.fail_lists:
+            raise RuntimeError("R2 unavailable")
+        return [{"Contents": [{"Size": 1000}, {"Size": 2000}]}]
+
+
+class _FakeS3Client:
+    def __init__(self):
+        self.list_calls = 0
+        self.fail_lists = False
+
+    def get_paginator(self, name):
+        assert name == "list_objects_v2"
+        return _FakePaginator(self)
+
+
+def test_r2_usage_is_cached_and_falls_back_to_last_good_reading(monkeypatch):
+    mgr = StorageManager()
+    mgr.mock_mode = False
+    fake = _FakeS3Client()
+    monkeypatch.setattr(mgr, "_s3_client", fake)
+
+    assert mgr.get_r2_usage() == (3000, 2)
+    assert mgr.get_r2_usage() == (3000, 2)
+    assert fake.list_calls == 1
+
+    # Quota checks must see fresh data even inside the UI cache window.
+    assert mgr.get_r2_usage(force_refresh=True) == (3000, 2)
+    assert fake.list_calls == 2
+
+    # A transient R2 error keeps the last known total instead of reporting 0,
+    # which would wrongly let uploads pass the hard quota check.
+    fake.fail_lists = True
+    quota = mgr.check_r2_quota()
+    assert quota["current_used_bytes"] == 3000
+    assert quota["hard_limit_exceeded"] is False

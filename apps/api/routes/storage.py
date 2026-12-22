@@ -1,6 +1,7 @@
 """
 Storage metrics, R2 budget tracking, and retention cleanup endpoints.
 """
+import asyncio
 import shutil
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,9 +17,13 @@ from workers.cleanup_worker import cleanup_worker
 router = APIRouter(prefix="/api/storage", tags=["storage"])
 
 
-@router.get("/usage", response_model=StorageUsageResponse)
-async def get_storage_usage(user: User = Depends(require_admin_user)):
-    """R2 and scratch capacity. Operator data, not clipper-facing."""
+def _collect_storage_usage():
+    """Blocking storage measurements, run off the API event loop.
+
+    Listing R2 and walking the scratch directory are network/disk operations;
+    doing them directly inside an async handler stalls every other request in
+    the single API process.
+    """
     r2_used, r2_count = storage_manager.get_r2_usage()
     scratch_used, scratch_limit = storage_manager.get_scratch_usage()
     try:
@@ -26,6 +31,20 @@ async def get_storage_usage(user: User = Depends(require_admin_user)):
         scratch_disk_total, scratch_disk_free = disk.total, disk.free
     except OSError:
         scratch_disk_total, scratch_disk_free = 0, 0
+    return r2_used, r2_count, scratch_used, scratch_limit, scratch_disk_total, scratch_disk_free
+
+
+@router.get("/usage", response_model=StorageUsageResponse)
+async def get_storage_usage(user: User = Depends(require_admin_user)):
+    """R2 and scratch capacity. Operator data, not clipper-facing."""
+    (
+        r2_used,
+        r2_count,
+        scratch_used,
+        scratch_limit,
+        scratch_disk_total,
+        scratch_disk_free,
+    ) = await asyncio.to_thread(_collect_storage_usage)
 
     return StorageUsageResponse(
         r2_used_bytes=r2_used,

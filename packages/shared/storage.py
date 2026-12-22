@@ -4,6 +4,8 @@ Enforces 10 GiB hard limit, 8 GiB soft limit, presigned URLs, and 24h retention.
 """
 import os
 import shutil
+import threading
+import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Optional, Dict, Any, Tuple, Iterable
@@ -28,6 +30,14 @@ class StorageManager:
         self.scratch_limit = settings.SCRATCH_LIMIT_BYTES
         self.media_ttl_hours = settings.MEDIA_TTL_HOURS
         self.raw_ttl_hours = settings.RAW_SEGMENT_TTL_HOURS
+        # Dashboard endpoints poll storage usage often. Listing every object in
+        # R2 takes over a second (and can stall for much longer on a network
+        # hiccup), so UI reads reuse a recent listing. Quota checks bypass the
+        # cache and still see the true current total.
+        self.r2_usage_cache_seconds = 30.0
+        self._r2_cache: Optional[Tuple[float, int, int]] = None
+        self._r2_cache_lock = threading.Lock()
+        self._r2_fetch_lock = threading.Lock()
         # Headroom kept free on the scratch volume for rendering temp files,
         # Postgres, Docker layers and logs. Captures pause once free space drops
         # to this reserve (and the disk-pressure alert warns at the same point).
@@ -45,7 +55,14 @@ class StorageManager:
                 endpoint_url=settings.R2_ENDPOINT_URL,
                 aws_access_key_id=settings.R2_ACCESS_KEY_ID,
                 aws_secret_access_key=settings.R2_SECRET_ACCESS_KEY,
-                config=Config(signature_version="s3v4"),
+                # Keep a stalled R2 request from holding a worker or dashboard
+                # request open for the botocore default 60 seconds.
+                config=Config(
+                    signature_version="s3v4",
+                    connect_timeout=5,
+                    read_timeout=15,
+                    retries={"max_attempts": 2, "mode": "standard"},
+                ),
                 region_name="auto"
             )
 
@@ -79,8 +96,14 @@ class StorageManager:
             limit = self.scratch_limit
         return total_size, limit
 
-    def get_r2_usage(self) -> Tuple[int, int]:
-        """Returns (estimated_used_bytes, object_count)."""
+    def get_r2_usage(self, force_refresh: bool = False) -> Tuple[int, int]:
+        """Returns (estimated_used_bytes, object_count).
+
+        Real R2 listings are cached for 30 seconds unless ``force_refresh`` is
+        set (quota checks use that). If a refresh fails, the last successful
+        listing is returned instead of reporting an empty bucket, which would
+        otherwise make the quota guard think there is room for new uploads.
+        """
         if self.mock_mode:
             total_size = 0
             count = 0
@@ -94,22 +117,42 @@ class StorageManager:
                             pass
             return total_size, count
 
-        try:
-            paginator = self._s3_client.get_paginator("list_objects_v2")
-            total_size = 0
-            count = 0
-            for page in paginator.paginate(Bucket=self.r2_bucket):
-                if "Contents" in page:
-                    for obj in page["Contents"]:
-                        total_size += obj["Size"]
-                        count += 1
-            return total_size, count
-        except Exception:
-            return 0, 0
+        if not force_refresh:
+            with self._r2_cache_lock:
+                cached = self._r2_cache
+            if cached and (time.monotonic() - cached[0]) < self.r2_usage_cache_seconds:
+                return cached[1], cached[2]
+
+        # Single-flight: concurrent dashboard requests wait for one listing
+        # rather than each starting their own list on R2.
+        with self._r2_fetch_lock:
+            if not force_refresh:
+                with self._r2_cache_lock:
+                    cached = self._r2_cache
+                if cached and (time.monotonic() - cached[0]) < self.r2_usage_cache_seconds:
+                    return cached[1], cached[2]
+            try:
+                paginator = self._s3_client.get_paginator("list_objects_v2")
+                total_size = 0
+                count = 0
+                for page in paginator.paginate(Bucket=self.r2_bucket):
+                    if "Contents" in page:
+                        for obj in page["Contents"]:
+                            total_size += obj["Size"]
+                            count += 1
+                with self._r2_cache_lock:
+                    self._r2_cache = (time.monotonic(), total_size, count)
+                return total_size, count
+            except Exception:
+                with self._r2_cache_lock:
+                    cached = self._r2_cache
+                if cached:
+                    return cached[1], cached[2]
+                return 0, 0
 
     def check_r2_quota(self, incoming_bytes: int = 0) -> Dict[str, Any]:
         """Checks if R2 quota permits new uploads."""
-        current_used, count = self.get_r2_usage()
+        current_used, count = self.get_r2_usage(force_refresh=True)
         projected = current_used + incoming_bytes
 
         soft_exceeded = projected >= self.soft_limit

@@ -1,6 +1,7 @@
 """
 System metrics, cost estimation, and usage overview endpoints.
 """
+import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List
 
@@ -52,9 +53,11 @@ async def get_metrics_summary(
     clips_ready = await db.scalar(select(func.count(Clip.id)).where(Clip.approval_status == ApprovalStatus.PENDING_REVIEW.value)) or 0
     clips_published = await db.scalar(select(func.count(Clip.id)).where(Clip.approval_status == ApprovalStatus.APPROVED.value)) or 0
 
-    # Storage in GB
-    r2_used, _ = storage_manager.get_r2_usage()
-    scratch_used, _ = storage_manager.get_scratch_usage()
+    # Storage in GB (blocking measurements run off the event loop)
+    (r2_used, _), (scratch_used, _) = await asyncio.gather(
+        asyncio.to_thread(storage_manager.get_r2_usage),
+        asyncio.to_thread(storage_manager.get_scratch_usage),
+    )
 
     # Sum usage records
     deepgram_seconds = await db.scalar(
@@ -127,7 +130,7 @@ async def get_cost_report(
         + _usd_for_metric(MetricType.GROQ_COMPLETION_TOKENS.value, completion_tokens)
     )
 
-    r2_bytes, _ = storage_manager.get_r2_usage()
+    r2_bytes, _ = await asyncio.to_thread(storage_manager.get_r2_usage)
     r2_gb = r2_bytes / (1024 ** 3)
     # R2 is billed monthly; approximate the window's share from current usage.
     r2_usd = r2_gb * settings.R2_USD_PER_GB_MONTH * (window_days / 30.0)
