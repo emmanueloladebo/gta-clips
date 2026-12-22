@@ -70,6 +70,30 @@ def _clip_download_name(clip: Clip, streamer: Optional[Streamer]) -> str:
     return f"{streamer_slug}_{clip.id}.mp4"
 
 
+def _as_utc(value: datetime) -> datetime:
+    """Normalize DB datetimes; SQLite returns naive values in tests."""
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+def _clip_is_expired(clip: Clip, now: Optional[datetime] = None) -> bool:
+    expires = getattr(clip, "expires_at", None)
+    if expires is None:
+        return False
+    return _as_utc(expires) <= (now or datetime.now(timezone.utc))
+
+
+def _ensure_clip_available(clip: Clip, now: Optional[datetime] = None) -> None:
+    """Expired clips keep a row for history but their media has been purged."""
+    if _clip_is_expired(clip, now):
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail=(
+                "This clip expired after 24 hours and its media was removed. "
+                "Download clips before their timer runs out."
+            ),
+        )
+
+
 def _clip_local_media(clip: Clip) -> Optional[Path]:
     """The rendered MP4 on scratch, or None when only R2 still has a copy."""
     if clip.portrait_video_path:
@@ -105,7 +129,7 @@ def _write_clip_zip(entries: Sequence[Dict[str, Any]], zip_path: Path, work_dir:
             if source is None and entry["r2_key"]:
                 fetched = work_dir / f"r2_{entry['id']}_{secrets.token_hex(4)}.mp4"
                 try:
-                    storage_manager.s3.download_file(storage_manager.bucket, entry["r2_key"], str(fetched))
+                    storage_manager.download_from_r2(entry["r2_key"], str(fetched))
                     source = fetched
                 except Exception:
                     logger.warning("Bulk download could not fetch clip %s from R2", entry["id"], exc_info=True)
@@ -213,7 +237,7 @@ async def list_clips(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_current_user)
 ):
-    stmt = select(Clip).order_by(Clip.id.desc())
+    stmt = select(Clip).where(Clip.expires_at > datetime.now(timezone.utc)).order_by(Clip.id.desc())
     allowed = await get_allowed_streamer_ids(user, db)
     if allowed is not None:
         if not allowed:
@@ -315,8 +339,14 @@ async def bulk_approve_clips(
     failing the whole batch.
     """
     requested_ids = list(dict.fromkeys(payload.clip_ids))
+    now = datetime.now(timezone.utc)
     clips = (
-        await db.execute(select(Clip).where(Clip.id.in_(requested_ids)))
+        await db.execute(
+            select(Clip).where(
+                Clip.id.in_(requested_ids),
+                Clip.expires_at > now,
+            )
+        )
     ).scalars().all()
     found_ids = {clip.id for clip in clips}
 
@@ -391,6 +421,7 @@ async def bulk_re_render_clips(
 
     for clip in clips:
         await ensure_streamer_access(user, clip.streamer_id, db)
+        _ensure_clip_available(clip)
 
     queued_ids = [clip.id for clip in clips]
     asyncio.create_task(_run_bulk_rerender_job(queued_ids, payload.layout.value))
@@ -454,6 +485,18 @@ async def bulk_download_clips(
     ).scalars().all()
     if not clips:
         raise HTTPException(status_code=404, detail="Those clips are no longer available")
+
+    now = datetime.now(timezone.utc)
+    expired_ids = [clip.id for clip in clips if _clip_is_expired(clip, now)]
+    if expired_ids:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail=(
+                f"{len(expired_ids)} selected clip"
+                f"{'s' if len(expired_ids) != 1 else ''} expired after 24 hours and can no "
+                "longer be downloaded."
+            ),
+        )
 
     allowed = await get_allowed_streamer_ids(user, db)
     if allowed is not None:
@@ -542,6 +585,7 @@ async def get_clip_posting_prompt(
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
     await ensure_streamer_access(user, clip.streamer_id, db)
+    _ensure_clip_available(clip)
 
     streamer = (await db.execute(select(Streamer).where(Streamer.id == clip.streamer_id))).scalar_one_or_none()
     host_name = (streamer.display_name or streamer.channel_id or "Host").strip() if streamer else "Host"
@@ -769,6 +813,7 @@ async def get_clip(
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
     await ensure_streamer_access(user, clip.streamer_id, db)
+    _ensure_clip_available(clip)
     await record_event(
         CLIP_VIEWED,
         user=user,
@@ -794,7 +839,7 @@ async def mark_clip_viewed(
     responsive even if the write is slow.
     """
     clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
-    if not clip:
+    if not clip or _clip_is_expired(clip):
         return
     await record_event(
         CLIP_VIEWED,
@@ -818,6 +863,7 @@ async def update_clip(
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
     await ensure_streamer_access(user, clip.streamer_id, db)
+    _ensure_clip_available(clip)
 
     if payload.title is not None:
         clip.title = payload.title
@@ -850,6 +896,7 @@ async def review_clip(
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
     await ensure_streamer_access(user, clip.streamer_id, db)
+    _ensure_clip_available(clip)
 
     if payload.action == "approve":
         # Check creator permission
@@ -927,6 +974,7 @@ async def re_render_clip_endpoint(
     if not existing_clip:
         raise HTTPException(status_code=404, detail="Clip not found")
     await ensure_streamer_access(user, existing_clip.streamer_id, db)
+    _ensure_clip_available(existing_clip)
 
     # Snapshot the AI-authored headline/caption before re-render so a headline
     # change can be captured as a learning example.
@@ -1007,6 +1055,7 @@ async def download_clip_video(
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
     await ensure_streamer_access(user, clip.streamer_id, db)
+    _ensure_clip_available(clip)
 
     await record_event(
         CLIP_DOWNLOADED,
@@ -1080,6 +1129,7 @@ async def stream_clip_video(
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
+    _ensure_clip_available(clip)
 
     # 1. Check if local scratch video file exists at recorded path
     if clip.portrait_video_path:
@@ -1132,6 +1182,7 @@ async def stream_clip_preview(
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
+    _ensure_clip_available(clip)
 
     from workers.render_worker import render_worker
     proxy_path = None
@@ -1168,6 +1219,7 @@ async def stream_clip_thumbnail(
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
+    _ensure_clip_available(clip)
 
     if clip.thumbnail_path:
         local_path = Path(clip.thumbnail_path)
@@ -1233,6 +1285,10 @@ async def clip_layout_preview_frame(
     before committing to a full-quality re-render.
     """
     await require_media_auth(request, db)
+    clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
+    if not clip:
+        raise HTTPException(status_code=404, detail="Clip not found")
+    _ensure_clip_available(clip)
     from workers.render_worker import render_worker
     path = await render_worker.preview_layout_still(clip_id, layout)
     if not path or not Path(path).exists():
@@ -1254,6 +1310,10 @@ async def clip_layout_preview_clip(
 ):
     """Short, low-resolution preview video of a clip in a specific layout."""
     await require_media_auth(request, db)
+    clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
+    if not clip:
+        raise HTTPException(status_code=404, detail="Clip not found")
+    _ensure_clip_available(clip)
     from workers.render_worker import render_worker
     path = await render_worker.preview_layout_clip(clip_id, layout)
     if not path or not Path(path).exists():

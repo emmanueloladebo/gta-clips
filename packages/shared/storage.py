@@ -208,6 +208,22 @@ class StorageManager:
         except ClientError as e:
             raise RuntimeError(f"Failed to upload to Cloudflare R2: {e}")
 
+    def download_from_r2(self, r2_key: str, local_path: str) -> str:
+        """Download an R2 object back to a local path (for ZIPs and re-renders)."""
+        if self.mock_mode:
+            source = self.mock_r2_dir / r2_key
+            if not source.exists():
+                raise FileNotFoundError(f"R2 object not found: {r2_key}")
+            Path(local_path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, local_path)
+            return local_path
+
+        try:
+            self._s3_client.download_file(self.r2_bucket, r2_key, local_path)
+            return local_path
+        except ClientError as e:
+            raise RuntimeError(f"Failed to download from Cloudflare R2: {e}")
+
     def generate_presigned_url(self, r2_key: str, expires_in_seconds: int = 3600) -> str:
         """
         Generates a secure, time-limited presigned URL for previewing clips.

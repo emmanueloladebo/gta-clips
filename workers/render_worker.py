@@ -1420,7 +1420,7 @@ class FFmpegRenderWorker:
                 from packages.shared.storage import storage_manager
                 temp_down = self.output_dir / f"r2_dl_{clip_id}_{ts}.mp4"
                 try:
-                    storage_manager.s3.download_file(storage_manager.bucket, clip.r2_key, str(temp_down))
+                    storage_manager.download_from_r2(clip.r2_key, str(temp_down))
                     if temp_down.exists() and temp_down.stat().st_size > 50000:
                         clip.portrait_video_path = str(temp_down)
                         old_clip_exists = True

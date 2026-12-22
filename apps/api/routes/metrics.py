@@ -49,8 +49,15 @@ async def get_metrics_summary(
     total_streamers = await db.scalar(select(func.count(Streamer.id)).where(Streamer.is_monitored == True)) or 0
     active_live = await db.scalar(select(func.count(Streamer.id)).where(Streamer.live_status == StreamerStatus.LIVE.value)) or 0
 
-    # Clips ready and published
-    clips_ready = await db.scalar(select(func.count(Clip.id)).where(Clip.approval_status == ApprovalStatus.PENDING_REVIEW.value)) or 0
+    # Clips ready and published. Expired clips are hidden from the queue once
+    # their 24h media window ends, so they must not stay in the ready count.
+    now = datetime.now(timezone.utc)
+    clips_ready = await db.scalar(
+        select(func.count(Clip.id)).where(
+            Clip.approval_status == ApprovalStatus.PENDING_REVIEW.value,
+            Clip.expires_at > now,
+        )
+    ) or 0
     clips_published = await db.scalar(select(func.count(Clip.id)).where(Clip.approval_status == ApprovalStatus.APPROVED.value)) or 0
 
     # Storage in GB (blocking measurements run off the event loop)

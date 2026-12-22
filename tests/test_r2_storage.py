@@ -23,6 +23,24 @@ def test_r2_upload_and_presigned_url(tmp_path):
     assert "mock-media/clips/clip_1.mp4" in url
 
 
+def test_r2_download_roundtrip(tmp_path):
+    mgr = StorageManager()
+    mgr.mock_mode = True
+    mgr.mock_r2_dir = tmp_path / "mock_r2"
+    mgr.mock_r2_dir.mkdir(parents=True, exist_ok=True)
+
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"rendered-clip-bytes")
+    mgr.upload_to_r2(str(source), "clips/source.mp4")
+
+    target = tmp_path / "fetched.mp4"
+    mgr.download_from_r2("clips/source.mp4", str(target))
+    assert target.read_bytes() == b"rendered-clip-bytes"
+
+    with pytest.raises(FileNotFoundError):
+        mgr.download_from_r2("clips/missing.mp4", str(tmp_path / "missing.mp4"))
+
+
 def test_r2_quota_enforcement(tmp_path):
     mgr = StorageManager()
     mgr.mock_mode = True
