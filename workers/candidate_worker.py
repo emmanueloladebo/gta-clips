@@ -568,7 +568,8 @@ CONTENT FOCUS (this creator's usual subject matter):
 - Put the name of whoever actually spoke the highlight line in the "spoken_by" field.
 - NAME GROUNDING (MANDATORY): a name may appear in the headline, caption, context_summary or spoken_by ONLY if that exact name is spoken in the transcript below (said by someone, addressed to someone, or introduced). Never take a name from battle/room metadata, recent headlines, style examples, or your own knowledge — even if that person often appears on this streamer's lives. If nobody is named, describe them naturally instead ("her babe", "the guest", "his friend").
 - If a name is mentioned as present but never spoken in this transcript, ignore it completely.
-- A name that is only mentioned inside a story ("my friend Ngozi said...", "I told Clara...") is NOT a speaker in this clip. Never attribute a line to a merely-mentioned name unless the transcript shows that person is present and being spoken to.
+- DISCONNECTED / NEW GUEST RULE (CRITICAL): In a single segment, a guest can disconnect and a BRAND-NEW guest can join on the same speaker tag (e.g. Speaker 1). Watch for goodbyes, disconnects, silence, new greetings ("hey", "yo", "what's your name?", "welcome"), or a sudden voice/topic reset. NEVER carry an old guest's name forward onto a new guest after a switch — only use a guest's name for a clip if that exact guest is still in the conversation around that clip's timestamps. If unsure, call them "a guest" or "the new guest".
+- A name that is only mentioned inside a story ("my friend said...", "I told him...") is NOT a speaker in this clip. Never attribute a line to a merely-mentioned name unless the transcript shows that person is present and being spoken to.
 """
         pronoun_rule = ""
         if gender_note and gender_note.strip():
@@ -607,7 +608,7 @@ HEADLINE ON-SCREEN RULES (PROVEN VIRAL STYLE — READ CAREFULLY):
 - Your headline is the hook burned directly on the video. It must pull views, NOT sound like a dry news report.
 - Write in the raw, natural everyday social voice (Nigerian/Gen-Z social tone or light Pidgin when it fits the moment, e.g. "her babe", "coz", "Which kind combo be this?", "Omo them don show...", "you'll be shocked...", "reply will shock you").
 - Length: 85 to 190 characters in natural sentence case (capitalise only the first word, names, and proper nouns — NEVER all caps).
-- Curiosity Gap / Cliffhanger: Tease the twist or reaction so people MUST watch to find out (e.g. ending with "...then", "you'll be shocked who she used", "Ngozi's reply will shock you"). Never spoil the final punchline in the headline.
+- Curiosity Gap / Cliffhanger: Tease the twist or reaction so people MUST watch to find out (e.g. ending with "...then", "you'll be shocked who she used", "their reply will shock you"). Never spoil the final punchline in the headline.
 - Correct Person & Real Names: ALWAYS use the real names of who actually spoke and who they are talking to/about ("{clean_name}", co-hosts, or people mentioned). Never swap speakers, never guess a guest's gender, and never write "streamer".
 - Strong Momentum: Lead with the action or tension right away (who did/said what), build the reaction or twist, and end with the curiosity hook so viewers stay to watch it play out.
 - Emojis (REQUIRED): Always end with 1-3 expressive emojis matching the vibe — especially laughter (😂, 😭), love/softness (❤️, 🥹, 🥺), or shock/heartbreak (💔, 😳, 😢).
@@ -647,10 +648,10 @@ JSON SCHEMA:
   "highlights": [
     {{
       "hook_summary": "Catchy 4-7 word internal note",
-      "headline": "Ngozi asking {clean_name} why he never picks up when she calls then his excuse made the whole live lose it 😂💔",
-      "context_summary": "Ngozi confronts {clean_name} about ignoring her calls all week, and {clean_name} admits he keeps his phone on DND while gaming with friends.",
-      "caption": "Ngozi just explained why so many people pull away right when things start getting real. What began as a joke about dating apps turned into a full lesson on self-worth that hit way too close to home. Wait for the part where the whole chat goes silent — who else needed to hear this today?",
-      "spoken_by": "Ngozi",
+      "headline": "Guest asking {clean_name} why he never picks up when called then his excuse made the whole live lose it 😂💔",
+      "context_summary": "A guest confronts {clean_name} about ignoring calls all week, and {clean_name} admits keeping his phone on DND while gaming with friends.",
+      "caption": "This guest just explained why so many people pull away right when things start getting real. What began as a joke turned into a full lesson that hit way too close to home. Wait for the part where the whole chat goes silent — who else needed to hear this today?",
+      "spoken_by": "Guest",
       "start_second": 185.0,
       "end_second": 225.0,
       "duration_seconds": 40.0,
@@ -672,7 +673,7 @@ JSON SCHEMA:
   ],
   "speakers": [
     {{"speaker_id": 0, "name": "{clean_name}", "role": "host"}},
-    {{"speaker_id": 1, "name": "Ngozi", "role": "guest"}}
+    {{"speaker_id": 1, "name": "Guest", "role": "guest"}}
   ]
 }}
 
@@ -1169,7 +1170,10 @@ Respond with valid JSON only."""
             # Persist the resolved speaker map so attribution stays reusable.
             if speaker_stats:
                 transcript.speaker_labels_json = resolve_speaker_labels(
-                    speaker_stats, getattr(self, "last_speakers", []), streamer_name
+                    speaker_stats,
+                    getattr(self, "last_speakers", []),
+                    streamer_name,
+                    transcript_text=transcript.text or "",
                 )
 
             # Strict Virality Gate: only moments meeting or exceeding the viral

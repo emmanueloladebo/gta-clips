@@ -66,6 +66,28 @@ def test_resolve_speaker_labels_falls_back_to_host_for_dominant():
     assert by_id[1]["name"] == "Guest"
 
 
+def test_resolve_speaker_labels_rejects_ungrounded_leaked_guest_name():
+    stats = speaker_talk_stats(UTTERANCES)
+    llm = [
+        SpeakerLabel(speaker_id=0, name="2skiiii", role="host"),
+        SpeakerLabel(speaker_id=1, name="Ngozi", role="guest"),
+        SpeakerLabel(speaker_id=2, name="Amaya", role="guest"),
+    ]
+    labels = resolve_speaker_labels(
+        stats,
+        llm,
+        "2skiiii",
+        transcript_text="Look Amaya, let's restart. What's your name?",
+    )
+    by_id = {l["speaker_id"]: l for l in labels}
+    assert by_id[0]["name"] == "2skiiii"
+    # "Ngozi" was never spoken in the transcript -> must NOT leak onto this clip
+    assert by_id[1]["name"] == "Guest"
+    assert by_id[1]["role"] == "guest"
+    # "Amaya" IS spoken in the transcript -> kept
+    assert by_id[2]["name"] == "Amaya"
+
+
 def test_prompt_contains_attribution_and_learning_sections():
     worker = GroqCandidateWorker()
     directive = build_speaker_directive(UTTERANCES, host_name="Enzo")

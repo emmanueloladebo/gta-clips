@@ -12,6 +12,7 @@ so a headline is never attributed to the wrong person:
 
 No extra API calls and no ML dependencies are required.
 """
+import re
 from typing import Any, Dict, List, Optional
 
 
@@ -120,14 +121,36 @@ def build_speaker_directive(
     return "\n".join(lines)
 
 
+def _name_in_transcript(name: str, transcript_text: str) -> bool:
+    """Return True if a speaker name (or a 3+ char token from it) is spoken in the transcript."""
+    clean = (name or "").strip().lower()
+    if not clean or clean in {"host", "guest", "co-host", "cohost", "friend", "unknown", "speaker"}:
+        return True
+    if re.search(r"^(?:guest|speaker|co-?host)\s*\d+$", clean):
+        return True
+    haystack = (transcript_text or "").lower()
+    if not haystack:
+        return True
+    if re.search(rf"\b{re.escape(clean)}\b", haystack):
+        return True
+    for tok in re.findall(r"[a-z0-9]{3,}", clean):
+        if tok in {"the", "and", "mrs", "miss", "bro", "sis", "man", "girl", "guy"}:
+            continue
+        if re.search(rf"\b{re.escape(tok)}\b", haystack):
+            return True
+    return False
+
+
 def resolve_speaker_labels(
     stats: List[Dict[str, Any]],
     llm_speakers: Optional[List[Any]],
     host_name: str = "Host",
+    transcript_text: str = "",
 ) -> List[Dict[str, Any]]:
     """
     Merge the LLM's resolved speaker names with the talk-time stats for persistence.
-    Falls back to host/guest role labels when the LLM did not name a speaker.
+    Falls back to host/guest role labels when the LLM did not name a speaker, OR
+    when the LLM returned a non-host name that never actually appeared in the transcript.
     """
     host = (host_name or "Host").strip() or "Host"
     resolved_by_id: Dict[int, Dict[str, str]] = {}
@@ -151,7 +174,18 @@ def resolve_speaker_labels(
         sid = s["speaker_id"]
         info = resolved_by_id.get(sid)
         if info and info["name"]:
-            name, role = info["name"], info["role"]
+            candidate_name = info["name"]
+            candidate_role = info["role"]
+            is_host_name = candidate_name.lower() == host.lower()
+            if (
+                transcript_text
+                and not is_host_name
+                and not _name_in_transcript(candidate_name, transcript_text)
+            ):
+                # Never persist a leaked/hallucinated guest name not spoken in this segment.
+                name, role = "Guest", "guest"
+            else:
+                name, role = candidate_name, candidate_role
         else:
             is_top = sid == top_id
             name = host if is_top else "Guest"
