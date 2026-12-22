@@ -212,6 +212,11 @@ def _email_shell(
 <meta name="color-scheme" content="dark light">
 <meta name="supported-color-schemes" content="dark light">
 <title>{safe_title}</title>
+<style>
+  @media (prefers-color-scheme: dark) {{
+    body {{ background-color: #0a0d14 !important; }}
+  }}
+</style>
 </head>
 <body style="margin:0;padding:0;background:#0a0d14;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0a0d14;padding:32px 14px;">
