@@ -250,6 +250,12 @@ async def access_loop():
             async with AsyncSessionLocal() as db:
                 await expire_due_grants(db)
                 await expire_due_billing(db)
+                # Trial countdown emails (12h, 6h, 30m before expiry — once each).
+                from workers.access_worker import send_trial_expiry_reminders
+
+                trial_sent = await send_trial_expiry_reminders(db)
+                if trial_sent:
+                    logger.info(f"Trial reminders sent: {trial_sent}")
                 # Prepaid access never auto-renews, so the reminder is the only
                 # thing that keeps a customer from lapsing unexpectedly.
                 from packages.shared.billing_reminders import send_renewal_reminders

@@ -176,59 +176,147 @@ async def notify(
 # --------------------------------------------------------------------------- #
 # Email rendering
 # --------------------------------------------------------------------------- #
+def _email_shell(
+    badge: str,
+    title: str,
+    intro: str,
+    body_html: str = "",
+    accent: str = "#e11d48",
+    cta_label: Optional[str] = None,
+    cta_url: Optional[str] = None,
+    footer_note: Optional[str] = None,
+) -> str:
+    """Modern, clean, mobile-friendly email shell compatible with Gmail/Outlook/Apple Mail."""
+    app_name = escape(settings.APP_NAME or "Clip Studio")
+    safe_badge = escape((badge or "UPDATE").upper())
+    safe_title = escape(title)
+    safe_intro = escape(intro).replace("\n", "<br>")
+    safe_footer = escape(footer_note or f"Sent to your {settings.APP_NAME or 'Clip Studio'} account email.")
+
+    cta_html = ""
+    if cta_label and cta_url:
+        cta_html = (
+            f'<div style="margin:24px 0 4px;">'
+            f'<a href="{escape(cta_url, quote=True)}" '
+            f'style="display:inline-block;padding:12px 22px;background:{accent};color:#ffffff;'
+            f'text-decoration:none;border-radius:10px;font-size:14px;font-weight:700;'
+            f'letter-spacing:0.01em;">{escape(cta_label)}</a>'
+            f'</div>'
+        )
+
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="supported-color-schemes" content="dark light">
+<title>{safe_title}</title>
+</head>
+<body style="margin:0;padding:0;background:#0a0d14;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0a0d14;padding:32px 14px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#111622;border:1px solid #222b3e;border-radius:18px;overflow:hidden;">
+          <tr>
+            <td style="height:3px;background:{accent};font-size:0;line-height:0;">&nbsp;</td>
+          </tr>
+          <tr>
+            <td style="padding:20px 28px;border-bottom:1px solid #1e2636;background:#0d121c;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="font-size:15px;font-weight:800;letter-spacing:-0.01em;color:#f8fafc;">
+                    {app_name}
+                  </td>
+                  <td align="right">
+                    <span style="display:inline-block;padding:4px 11px;border-radius:999px;background:{accent}1f;border:1px solid {accent}55;color:{accent};font-size:10px;font-weight:700;letter-spacing:0.09em;text-transform:uppercase;">
+                      {safe_badge}
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px 28px 24px;">
+              <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:800;letter-spacing:-0.02em;color:#ffffff;">
+                {safe_title}
+              </h1>
+              <p style="margin:0 0 18px;font-size:14px;line-height:1.65;color:#cbd5e1;">
+                {safe_intro}
+              </p>
+              {body_html}
+              {cta_html}
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:16px 28px 22px;border-top:1px solid #1e2636;background:#0d121c;font-size:12px;line-height:1.5;color:#64748b;">
+              {safe_footer}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+
 def render_email(
     title: str,
     intro: str,
     details: Optional[List[Tuple[str, str]]] = None,
     accent: str = "#e11d48",
+    badge: str = "ALERT",
+    cta_label: Optional[str] = None,
+    cta_url: Optional[str] = None,
 ) -> str:
-    """Responsive, light/dark-aware HTML for a single alert."""
-    rows = "".join(
-        f'<tr>'
-        f'<td style="padding:6px 14px 6px 0;color:#6b7280;font-size:13px;'
-        f'white-space:nowrap;vertical-align:top;">{label}</td>'
-        f'<td style="padding:6px 0;color:#111827;font-size:14px;">{value}</td>'
-        f'</tr>'
-        for label, value in (details or [])
+    """Modern, clean HTML for operational alerts and notices."""
+    body_html = ""
+    if details:
+        rows = "".join(
+            f'<tr>'
+            f'<td style="padding:9px 14px;border-bottom:1px solid #1e2636;color:#94a3b8;font-size:12px;font-weight:600;white-space:nowrap;vertical-align:top;">{escape(str(label))}</td>'
+            f'<td style="padding:9px 14px;border-bottom:1px solid #1e2636;color:#f1f5f9;font-size:13px;line-height:1.45;">{value}</td>'
+            f'</tr>'
+            for label, value in details
+        )
+        body_html = (
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            'style="background:#0b1019;border:1px solid #1e2636;border-radius:12px;overflow:hidden;">'
+            f'{rows}</table>'
+        )
+    return _email_shell(
+        badge=badge,
+        title=title,
+        intro=intro,
+        body_html=body_html,
+        accent=accent,
+        cta_label=cta_label,
+        cta_url=cta_url,
+        footer_note=f"{settings.APP_NAME or 'Clip Studio'} · automated notification",
     )
-    return f"""<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<style>
-  body {{ margin:0; padding:24px 12px; background:#f3f4f6;
-         font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; }}
-  .card {{ max-width:520px; margin:0 auto; background:#ffffff; border-radius:14px;
-           overflow:hidden; box-shadow:0 1px 3px rgba(0,0,0,0.08); }}
-  .bar {{ height:4px; background:{accent}; }}
-  .pad {{ padding:22px 24px 26px; }}
-  h1 {{ margin:0 0 8px; font-size:18px; line-height:1.3; color:#111827; }}
-  p {{ margin:0 0 16px; font-size:14px; line-height:1.5; color:#374151; }}
-  .foot {{ margin-top:20px; font-size:12px; color:#9ca3af; }}
-  @media (prefers-color-scheme: dark) {{
-    body {{ background:#0b0f19; }}
-    .card {{ background:#151a26; }}
-    h1 {{ color:#f9fafb; }}
-    p {{ color:#d1d5db; }}
-    td {{ color:#e5e7eb !important; }}
-    .foot {{ color:#6b7280; }}
-  }}
-</style>
-</head>
-<body>
-  <div class="card">
-    <div class="bar"></div>
-    <div class="pad">
-      <h1>{title}</h1>
-      <p>{intro}</p>
-      <table role="presentation" cellpadding="0" cellspacing="0">{rows}</table>
-      <div class="foot">{settings.APP_NAME} &middot; automated alert</div>
-    </div>
-  </div>
-</body>
-</html>"""
+
+
+def render_custom_email(
+    title: str,
+    message: str,
+    badge: str = "MESSAGE",
+    accent: str = "#e11d48",
+    cta_label: Optional[str] = None,
+    cta_url: Optional[str] = None,
+) -> str:
+    """Modern HTML for admin-composed announcements and personal clipper emails."""
+    return _email_shell(
+        badge=badge,
+        title=title,
+        intro=message,
+        body_html="",
+        accent=accent,
+        cta_label=cta_label,
+        cta_url=cta_url,
+        footer_note=f"Sent by the {settings.APP_NAME or 'Clip Studio'} team.",
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -692,30 +780,14 @@ def render_digest_email(
             f'<div style="font-size:12px;color:#94a3b8;">+{len(groups) - 12} more streamer(s) with new clips.</div>'
         )
 
-    return f"""<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-</head>
-<body style="margin:0;padding:28px 12px;background:#0b0f19;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-  <div style="max-width:560px;margin:0 auto;background:#151a26;border:1px solid #263044;border-radius:16px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,0.35);">
-    <div style="height:4px;background:{accent};"></div>
-    <div style="padding:18px 24px;border-bottom:1px solid #263044;background:#111622;">
-      <span style="font-size:14px;font-weight:700;letter-spacing:0.02em;color:#f8fafc;">{escape(settings.APP_NAME)}</span>
-      <span style="float:right;display:inline-block;padding:3px 10px;border-radius:999px;background:{accent}22;border:1px solid {accent}55;color:{accent};font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;">{escape(badge)}</span>
-    </div>
-    <div style="padding:24px;">
-      <h1 style="margin:0 0 8px;font-size:20px;line-height:1.3;color:#ffffff;">{escape(title)}</h1>
-      <p style="margin:0 0 18px;font-size:14px;line-height:1.55;color:#cbd5e1;">{escape(intro)}</p>
-      {''.join(blocks)}
-      <div style="margin-top:18px;padding-top:14px;border-top:1px solid #263044;font-size:12px;color:#64748b;">
-        Sent to your {escape(settings.APP_NAME)} account email.
-      </div>
-    </div>
-  </div>
-</body>
-</html>"""
+    return _email_shell(
+        badge=badge,
+        title=title,
+        intro=intro,
+        body_html="".join(blocks),
+        accent=accent,
+        footer_note=f"Sent to your {settings.APP_NAME or 'Clip Studio'} account email. We group updates so your inbox stays quiet.",
+    )
 
 
 # --------------------------------------------------------------------------- #

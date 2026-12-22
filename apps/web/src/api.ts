@@ -71,6 +71,19 @@ export const api = {
   getUsers: () => request<UserProfile[]>('/auth/users'),
   getUserActivity: (id: number, limit = 50) =>
     request<ActivityEvent[]>(`/auth/users/${id}/activity?limit=${limit}`),
+  sendCustomEmail: (data: {
+    subject: string;
+    message: string;
+    target: 'all' | 'single';
+    user_id?: number;
+    badge?: string;
+    cta_label?: string;
+    cta_url?: string;
+  }) =>
+    request<{ sent_count: number; skipped_count: number; failed_count: number }>(
+      '/auth/users/send-email',
+      { method: 'POST', body: JSON.stringify(data) },
+    ),
   getDailyAnalytics: (days = 14, userId?: number) => {
     const params = new URLSearchParams({
       days: String(days),

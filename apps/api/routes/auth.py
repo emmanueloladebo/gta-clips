@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -706,3 +707,87 @@ async def delete_clipper_user(
         request=request,
     )
     return {"deleted": True, "user_id": user_id}
+
+
+class AdminSendEmailRequest(BaseModel):
+    subject: str = Field(..., min_length=2, max_length=160)
+    message: str = Field(..., min_length=4, max_length=4000)
+    target: str = Field(default="all", pattern="^(all|single)$")
+    user_id: Optional[int] = None
+    badge: str = Field(default="UPDATE", max_length=24)
+    cta_label: Optional[str] = Field(default=None, max_length=48)
+    cta_url: Optional[str] = Field(default=None, max_length=512)
+
+
+@router.post("/users/send-email")
+async def send_custom_email_to_clippers(
+    payload: AdminSendEmailRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    """Send a modern custom email to one specific clipper or all active clippers."""
+    from packages.shared import notifications
+
+    if payload.target == "single":
+        if not payload.user_id:
+            raise HTTPException(status_code=400, detail="Select a clipper to email.")
+        recipients = (
+            await db.execute(select(User).where(User.id == payload.user_id))
+        ).scalars().all()
+        if not recipients:
+            raise HTTPException(status_code=404, detail="Clipper account not found.")
+    else:
+        recipients = (
+            await db.execute(
+                select(User).where(User.is_admin.is_(False), User.is_active.is_(True))
+            )
+        ).scalars().all()
+
+    cta_url = (payload.cta_url or "").strip() or None
+    cta_label = (payload.cta_label or "").strip() or None
+    if cta_url and not cta_url.startswith(("https://", "http://")):
+        cta_url = None
+
+    html = notifications.render_custom_email(
+        title=payload.subject.strip(),
+        message=payload.message.strip(),
+        badge=(payload.badge or "UPDATE").strip(),
+        accent="#e11d48",
+        cta_label=cta_label,
+        cta_url=cta_url,
+    )
+
+    sent_count = 0
+    skipped_count = 0
+    failed_count = 0
+    for u in recipients:
+        if not notifications._deliverable(u.email):
+            skipped_count += 1
+            continue
+        ok = await notifications.send_email(payload.subject.strip(), html, to=u.email)
+        if ok:
+            sent_count += 1
+        else:
+            failed_count += 1
+
+    db.add(AuditEvent(
+        actor=admin.username,
+        action="admin_send_email",
+        target_type="email",
+        target_id=str(payload.user_id or "all"),
+        details_json={
+            "target": payload.target,
+            "subject": payload.subject.strip(),
+            "sent_count": sent_count,
+            "skipped_count": skipped_count,
+            "failed_count": failed_count,
+        },
+    ))
+    await db.commit()
+
+    return {
+        "sent_count": sent_count,
+        "skipped_count": skipped_count,
+        "failed_count": failed_count,
+    }

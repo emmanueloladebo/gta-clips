@@ -72,6 +72,87 @@ async def expire_due_grants(db: AsyncSession) -> List[Dict[str, str]]:
     return expired
 
 
+async def send_trial_expiry_reminders(db: AsyncSession) -> List[str]:
+    """
+    Send one-time countdown reminders before a trial ends:
+    - 12 hours left
+    - 6 hours left
+    - 30 minutes left
+
+    Each milestone is recorded in system_configs so it is sent at most once per
+    grant (no spam).
+    """
+    from datetime import timedelta
+
+    from packages.shared.notifications import (
+        _deliverable,
+        _last_sent_at,
+        _mark_sent,
+        render_email,
+        send_email,
+    )
+
+    now = datetime.now(timezone.utc)
+    milestones = [
+        ("30m", timedelta(minutes=30), timedelta(seconds=0), "Your trial ends in 30 minutes", "#ef4444"),
+        ("6h", timedelta(hours=6), timedelta(minutes=30), "Your trial ends in 6 hours", "#f59e0b"),
+        ("12h", timedelta(hours=12), timedelta(hours=6), "Your trial ends in 12 hours", "#3b82f6"),
+    ]
+
+    rows = (
+        await db.execute(
+            select(AccessGrant, User)
+            .join(User, User.id == AccessGrant.user_id)
+            .where(
+                AccessGrant.revoked_at.is_(None),
+                AccessGrant.access_type == "trial",
+                AccessGrant.expires_at.is_not(None),
+                AccessGrant.expires_at > now,
+                AccessGrant.expires_at <= now + timedelta(hours=12),
+                User.is_active.is_(True),
+            )
+        )
+    ).all()
+
+    sent_list: List[str] = []
+    for grant, user in rows:
+        if not _deliverable(user.email):
+            continue
+        expires_at = grant.expires_at
+        if expires_at is None:
+            continue
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        remaining = expires_at - now
+
+        for tag, upper, lower, subject, accent in milestones:
+            if not (lower < remaining <= upper):
+                continue
+            dedupe_key = f"trial_warn:{grant.id}:{tag}"
+            if await _last_sent_at(db, dedupe_key) is not None:
+                break
+            mins_left = max(1, int(remaining.total_seconds() // 60))
+            time_str = f"{mins_left} minutes" if mins_left < 90 else f"about {round(mins_left / 60, 1)} hours"
+            html = render_email(
+                subject,
+                f"Hi {user.username}, just a quick heads-up that your Clip Studio trial wraps up in {time_str}. "
+                "Download any clips you still need, or reach out to keep your access active.",
+                details=[
+                    ("Account", user.username),
+                    ("Time left", time_str),
+                    ("Ends at (UTC)", expires_at.strftime("%b %d, %Y · %H:%M UTC")),
+                ],
+                accent=accent,
+                badge="TRIAL ENDING",
+            )
+            if await send_email(subject, html, to=user.email):
+                await _mark_sent(db, dedupe_key, now)
+                sent_list.append(f"{tag}:{user.email}")
+            break
+
+    return sent_list
+
+
 async def expire_due_billing(db: AsyncSession) -> List[str]:
     """
     Billing housekeeping that must not be forgotten between worker restarts:

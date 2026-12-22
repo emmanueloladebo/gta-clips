@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Users, UserPlus, Trash2, History, Clock, Download, Eye, LogIn,
-  Loader2, MonitorSmartphone, Key, BarChart3,
+  Loader2, MonitorSmartphone, Key, BarChart3, Mail, Send,
 } from 'lucide-react';
 import {
   ActivityEvent, AccessType, ClipperUsageResponse, Streamer, UserProfile,
@@ -57,6 +57,16 @@ export const TeamView: React.FC<TeamViewProps> = ({ streamers }) => {
   const [activityLoading, setActivityLoading] = useState(false);
 
   const [usage, setUsage] = useState<ClipperUsageResponse | null>(null);
+
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [emailTarget, setEmailTarget] = useState<'all' | 'single'>('all');
+  const [emailUserId, setEmailUserId] = useState<string>('');
+  const [emailSubject, setEmailSubject] = useState('');
+  const [emailMessage, setEmailMessage] = useState('');
+  const [emailBadge, setEmailBadge] = useState('UPDATE');
+  const [emailCtaLabel, setEmailCtaLabel] = useState('Open Clip Studio');
+  const [emailCtaUrl, setEmailCtaUrl] = useState('');
+  const [sendingEmail, setSendingEmail] = useState(false);
 
   const displayLabel = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -250,16 +260,88 @@ export const TeamView: React.FC<TeamViewProps> = ({ streamers }) => {
     }
   };
 
+  const applyEmailPreset = (preset: 'clips' | 'trial' | 'update') => {
+    const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
+    if (preset === 'clips') {
+      setEmailBadge('NEW CLIPS');
+      setEmailSubject('Clips are active — grab your fresh moments');
+      setEmailMessage(
+        'Fresh clips are live in your dashboard and ready to download and post. Open your collection to check the newest moments before they expire.'
+      );
+      setEmailCtaLabel('Get your clips');
+      setEmailCtaUrl(baseUrl);
+    } else if (preset === 'trial') {
+      setEmailBadge('TRIAL');
+      setEmailSubject('Quick check-in on your Clip Studio trial');
+      setEmailMessage(
+        'Hope you are finding good clips! Let us know if you need any help or want to keep your access going before your trial ends.'
+      );
+      setEmailCtaLabel('Open dashboard');
+      setEmailCtaUrl(baseUrl);
+    } else {
+      setEmailBadge('UPDATE');
+      setEmailSubject('');
+      setEmailMessage('');
+      setEmailCtaLabel('Open Clip Studio');
+      setEmailCtaUrl(baseUrl);
+    }
+  };
+
+  const handleSendEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailSubject.trim() || !emailMessage.trim()) return;
+    if (emailTarget === 'single' && !emailUserId) {
+      feedback.error('Pick a clipper to email.');
+      return;
+    }
+    setSendingEmail(true);
+    try {
+      const res = await api.sendCustomEmail({
+        subject: emailSubject.trim(),
+        message: emailMessage.trim(),
+        target: emailTarget,
+        user_id: emailTarget === 'single' ? Number(emailUserId) : undefined,
+        badge: emailBadge.trim() || 'UPDATE',
+        cta_label: emailCtaLabel.trim() || undefined,
+        cta_url: emailCtaUrl.trim() || undefined,
+      });
+      feedback.success(
+        `Sent to ${res.sent_count} clipper${res.sent_count === 1 ? '' : 's'}` +
+          (res.skipped_count ? ` (${res.skipped_count} skipped)` : '') +
+          (res.failed_count ? ` (${res.failed_count} failed)` : '') +
+          '.'
+      );
+      setEmailModalOpen(false);
+    } catch (err: any) {
+      feedback.error(err?.message || 'Failed to send email.');
+    } finally {
+      setSendingEmail(false);
+    }
+  };
+
   const clippers = users.filter((u) => !u.is_admin);
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        icon={Users}
-        eyebrow="Admin · Team"
-        title="Team & access"
-        subtitle="Create clipper accounts, choose what they can see, and set how long access lasts."
-      />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <PageHeader
+          icon={Users}
+          eyebrow="Admin · Team"
+          title="Team & access"
+          subtitle="Create clipper accounts, choose what they can see, and set how long access lasts."
+        />
+        <button
+          type="button"
+          onClick={() => {
+            if (!emailCtaUrl && typeof window !== 'undefined') setEmailCtaUrl(window.location.origin);
+            setEmailModalOpen(true);
+          }}
+          className={`${btnGhost} shrink-0 self-start sm:self-auto`}
+        >
+          <Mail className="h-3.5 w-3.5 text-tally" />
+          Send Email
+        </button>
+      </div>
 
       {/* Create */}
       <div className={`${cardCls} space-y-4 p-5`}>
@@ -562,6 +644,114 @@ export const TeamView: React.FC<TeamViewProps> = ({ streamers }) => {
             ))}
           </ol>
         )}
+      </Modal>
+
+      {/* Send custom email modal */}
+      <Modal
+        open={emailModalOpen}
+        onClose={() => setEmailModalOpen(false)}
+        title="Send email to clippers"
+        description="Send a clean branded email to one clipper or all active clippers."
+        width="max-w-xl"
+      >
+        <form onSubmit={handleSendEmail} className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-faint">Presets:</span>
+            <button type="button" onClick={() => applyEmailPreset('clips')} className="rounded-lg border border-line bg-panel2 px-2.5 py-1 text-[11px] font-semibold text-dim hover:text-white">
+              Clips are active
+            </button>
+            <button type="button" onClick={() => applyEmailPreset('trial')} className="rounded-lg border border-line bg-panel2 px-2.5 py-1 text-[11px] font-semibold text-dim hover:text-white">
+              Trial check-in
+            </button>
+            <button type="button" onClick={() => applyEmailPreset('update')} className="rounded-lg border border-line bg-panel2 px-2.5 py-1 text-[11px] font-semibold text-dim hover:text-white">
+              Blank update
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <select
+              value={emailTarget}
+              onChange={(e) => setEmailTarget(e.target.value as 'all' | 'single')}
+              className={selectCls}
+            >
+              <option value="all">All active clippers ({clippers.filter((c) => c.is_active).length})</option>
+              <option value="single">One specific clipper</option>
+            </select>
+            {emailTarget === 'single' ? (
+              <select
+                value={emailUserId}
+                onChange={(e) => setEmailUserId(e.target.value)}
+                required
+                className={selectCls}
+              >
+                <option value="">Choose clipper…</option>
+                {clippers.map((c) => (
+                  <option key={c.id} value={String(c.id)}>
+                    {c.username} ({c.email})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                value={emailBadge}
+                onChange={(e) => setEmailBadge(e.target.value)}
+                placeholder="Badge (e.g. NEW CLIPS)"
+                maxLength={24}
+                className={inputCls}
+              />
+            )}
+          </div>
+
+          <input
+            type="text"
+            required
+            value={emailSubject}
+            onChange={(e) => setEmailSubject(e.target.value)}
+            placeholder="Subject line"
+            maxLength={160}
+            className={inputCls}
+          />
+
+          <textarea
+            required
+            rows={5}
+            value={emailMessage}
+            onChange={(e) => setEmailMessage(e.target.value)}
+            placeholder="Write your message here…"
+            maxLength={4000}
+            className={`${inputCls} resize-y`}
+          />
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <input
+              type="text"
+              value={emailCtaLabel}
+              onChange={(e) => setEmailCtaLabel(e.target.value)}
+              placeholder="Button text (optional)"
+              maxLength={48}
+              className={inputCls}
+            />
+            <input
+              type="url"
+              value={emailCtaUrl}
+              onChange={(e) => setEmailCtaUrl(e.target.value)}
+              placeholder="Button link (https://…)"
+              maxLength={512}
+              className={inputCls}
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setEmailModalOpen(false)} className={btnGhost}>
+              Cancel
+            </button>
+            <button type="submit" disabled={sendingEmail} className={btnPrimary}>
+              {sendingEmail ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+              {sendingEmail ? 'Sending…' : 'Send email'}
+            </button>
+          </div>
+        </form>
       </Modal>
     </div>
   );
