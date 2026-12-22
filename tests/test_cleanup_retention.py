@@ -69,6 +69,73 @@ async def test_24h_media_retention_purge(db_session: AsyncSession, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_retention_clears_stale_r2_pointers_on_expired_clips(
+    db_session: AsyncSession,
+    mock_session_factory,
+    tmp_path,
+):
+    cleanup_worker.storage.mock_mode = True
+    cleanup_worker.storage.mock_r2_dir = tmp_path / "mock_r2"
+    cleanup_worker.storage.mock_r2_dir.mkdir(parents=True, exist_ok=True)
+    cleanup_worker.storage.scratch_dir = tmp_path / "scratch"
+    cleanup_worker.storage.scratch_dir.mkdir(parents=True, exist_ok=True)
+
+    now = datetime.now(timezone.utc)
+    streamer = Streamer(
+        platform=PlatformType.TWITCH.value,
+        channel_id="expiry_cleanup_test",
+        channel_url="https://twitch.tv/expiry_cleanup_test",
+        display_name="Expiry Cleanup Test",
+        is_monitored=True,
+        live_status=StreamerStatus.OFFLINE.value,
+    )
+    db_session.add(streamer)
+    await db_session.flush()
+
+    expired_clip = Clip(
+        streamer_id=streamer.id,
+        title="Expired clip",
+        r2_key="clips/clip_expired.mp4",
+        r2_thumbnail_key="thumbnails/thumb_expired.jpg",
+        r2_url="https://example.invalid/clip.mp4",
+        r2_thumbnail_url="https://example.invalid/thumb.jpg",
+        duration_seconds=30.0,
+        approval_status=ApprovalStatus.PENDING_REVIEW.value,
+        created_at=now - timedelta(hours=25),
+        expires_at=now - timedelta(hours=1),
+    )
+    active_clip = Clip(
+        streamer_id=streamer.id,
+        title="Active clip",
+        r2_key="clips/clip_active.mp4",
+        r2_thumbnail_key="thumbnails/thumb_active.jpg",
+        r2_url="https://example.invalid/active.mp4",
+        r2_thumbnail_url="https://example.invalid/active.jpg",
+        duration_seconds=30.0,
+        approval_status=ApprovalStatus.PENDING_REVIEW.value,
+        created_at=now,
+        expires_at=now + timedelta(hours=24),
+    )
+    db_session.add_all([expired_clip, active_clip])
+    await db_session.commit()
+
+    with patch("workers.cleanup_worker.AsyncSessionLocal", new=mock_session_factory):
+        res = await cleanup_worker.execute_retention_sweep()
+
+    assert res["clip_r2_pointers_cleared"] == 1
+    await db_session.refresh(expired_clip)
+    await db_session.refresh(active_clip)
+    assert expired_clip.r2_key is None
+    assert expired_clip.r2_thumbnail_key is None
+    assert expired_clip.r2_url is None
+    assert expired_clip.r2_thumbnail_url is None
+    # The row stays for history; active clip pointers are untouched.
+    assert expired_clip.id is not None
+    assert active_clip.r2_key == "clips/clip_active.mp4"
+    assert active_clip.r2_thumbnail_key == "thumbnails/thumb_active.jpg"
+
+
+@pytest.mark.asyncio
 async def test_orphan_reconciliation_keeps_managed_media(db_session: AsyncSession, tmp_path):
     """Only stale raw captures are orphans; clip thumbnails and caches stay."""
     scratch = tmp_path / "scratch"

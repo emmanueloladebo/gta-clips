@@ -33,6 +33,7 @@ class MediaRetentionWorker:
         r2_deleted_count = 0
         r2_freed_bytes = 0
         scratch_deleted_count = 0
+        r2_pointers_cleared = 0
 
         async with AsyncSessionLocal() as db:
             # 1. Purge expired R2 storage objects (older than 24h)
@@ -80,6 +81,20 @@ class MediaRetentionWorker:
                         proxy.unlink(missing_ok=True)
                 except OSError:
                     pass
+                # The media is gone; drop stale R2 pointers so nothing tries to
+                # redirect to or presign a deleted object. The row stays for
+                # history and API endpoints report it as expired.
+                if (
+                    clip.r2_key
+                    or clip.r2_thumbnail_key
+                    or clip.r2_url
+                    or clip.r2_thumbnail_url
+                ):
+                    clip.r2_key = None
+                    clip.r2_thumbnail_key = None
+                    clip.r2_url = None
+                    clip.r2_thumbnail_url = None
+                    r2_pointers_cleared += 1
 
             # 3. Purge raw scratch segments / temp audio older than the short TTL.
             #    Rendered clips (scratch/clips) and their download variants are
@@ -115,6 +130,7 @@ class MediaRetentionWorker:
                 details_json={
                     "r2_deleted_count": r2_deleted_count,
                     "r2_freed_bytes": r2_freed_bytes,
+                    "clip_r2_pointers_cleared": r2_pointers_cleared,
                     "scratch_deleted_count": scratch_deleted_count,
                     "battle_scores_deleted": scores_deleted,
                     "battles_deleted": battles_deleted,
@@ -128,6 +144,7 @@ class MediaRetentionWorker:
         return {
             "r2_deleted_count": r2_deleted_count,
             "r2_freed_bytes": r2_freed_bytes,
+            "clip_r2_pointers_cleared": r2_pointers_cleared,
             "scratch_deleted_count": scratch_deleted_count,
             "battle_scores_deleted": scores_deleted,
             "battles_deleted": battles_deleted,
