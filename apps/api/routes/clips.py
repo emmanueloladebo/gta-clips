@@ -609,7 +609,7 @@ async def get_clip_posting_prompt(
                             select(Segment)
                             .where(
                                 Segment.session_id == seg.session_id,
-                                Segment.segment_index == (seg.segment_index or 0) + 1,
+                                Segment.sequence_num == (seg.sequence_num or 0) + 1,
                             )
                             .limit(1)
                         )
