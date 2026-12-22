@@ -583,24 +583,73 @@ async def get_clip_posting_prompt(
                 pre_start = max(0.0, c_start - 8.0)
                 post_end = c_end + 8.0
 
-                utterances = tr.sound_events_json if isinstance(tr.sound_events_json, list) else []
-                for u in utterances:
-                    if not isinstance(u, dict):
-                        continue
-                    txt = str(u.get("text") or "").strip()
-                    if not txt:
-                        continue
-                    us = float(u.get("start", 0.0))
-                    ue = float(u.get("end", us))
-                    spk = _speaker_name(u.get("speaker", 0), labels_map)
-                    line = f"[{_fmt_ts(us)}] {spk}: {txt}"
+                def _build_word_lines(
+                    words_list: List[Dict[str, Any]],
+                    win_start: float,
+                    win_end: float,
+                    prefix: str = "",
+                ) -> List[str]:
+                    """Build word-for-word speaker turns from words_json with pause markers."""
+                    filtered = []
+                    for w in words_list:
+                        if not isinstance(w, dict):
+                            continue
+                        word_txt = str(w.get("word") or "").strip()
+                        if not word_txt:
+                            continue
+                        ws = float(w.get("start", 0.0))
+                        we = float(w.get("end", ws))
+                        if we > win_start and ws < win_end:
+                            filtered.append((ws, we, w.get("speaker", 0), word_txt))
+                    if not filtered:
+                        return []
+                    out: List[str] = []
+                    cur_spk = None
+                    cur_start = 0.0
+                    last_end = None
+                    buf: List[str] = []
+                    for ws, we, raw_spk, word_txt in filtered:
+                        spk = _speaker_name(raw_spk, labels_map)
+                        gap = (ws - last_end) if last_end is not None else 0.0
+                        if cur_spk is None or spk != cur_spk or gap >= 4.0:
+                            if buf and cur_spk is not None:
+                                out.append(f"[{prefix}{_fmt_ts(cur_start)}] {cur_spk}: {' '.join(buf)}")
+                            if gap >= 4.0:
+                                out.append(f"[{prefix}~{int(round(gap))}s pause / reaction / no speech detected]")
+                            cur_spk = spk
+                            cur_start = ws
+                            buf = [word_txt]
+                        else:
+                            buf.append(word_txt)
+                        last_end = max(last_end or we, we)
+                    if buf and cur_spk is not None:
+                        out.append(f"[{prefix}{_fmt_ts(cur_start)}] {cur_spk}: {' '.join(buf)}")
+                    return out
 
-                    if ue <= c_start and ue >= pre_start:
-                        before_lines.append(line)
-                    elif us >= c_end and us <= post_end:
-                        after_lines.append(line)
-                    elif ue > c_start and us < c_end:
-                        clip_lines.append(line)
+                words_json = tr.words_json if isinstance(tr.words_json, list) else []
+                if words_json:
+                    before_lines.extend(_build_word_lines(words_json, pre_start, c_start))
+                    clip_lines.extend(_build_word_lines(words_json, c_start, c_end))
+                    after_lines.extend(_build_word_lines(words_json, c_end, post_end))
+                else:
+                    utterances = tr.sound_events_json if isinstance(tr.sound_events_json, list) else []
+                    for u in utterances:
+                        if not isinstance(u, dict):
+                            continue
+                        txt = str(u.get("text") or "").strip()
+                        if not txt:
+                            continue
+                        us = float(u.get("start", 0.0))
+                        ue = float(u.get("end", us))
+                        spk = _speaker_name(u.get("speaker", 0), labels_map)
+                        line = f"[{_fmt_ts(us)}] {spk}: {txt}"
+
+                        if ue <= c_start and ue >= pre_start:
+                            before_lines.append(line)
+                        elif us >= c_end and us <= post_end:
+                            after_lines.append(line)
+                        elif ue > c_start and us < c_end:
+                            clip_lines.append(line)
 
                 # If the clip runs past the end of this segment, pull ~8s from the next segment for after-context.
                 if seg and seg.session_id and (not after_lines or c_end > float(seg.duration_seconds or 0.0) - 2.0):
@@ -618,16 +667,20 @@ async def get_clip_posting_prompt(
                         next_tr = (
                             await db.execute(select(Transcript).where(Transcript.segment_id == next_seg.id))
                         ).scalar_one_or_none()
-                        if next_tr and isinstance(next_tr.sound_events_json, list):
+                        if next_tr:
                             spill_end = max(8.0, (c_end - float(seg.duration_seconds or 0.0)) + 8.0)
-                            for u in next_tr.sound_events_json:
-                                if not isinstance(u, dict):
-                                    continue
-                                txt = str(u.get("text") or "").strip()
-                                us = float(u.get("start", 0.0))
-                                if txt and us <= spill_end:
-                                    spk = _speaker_name(u.get("speaker", 0), labels_map)
-                                    after_lines.append(f"[next+{_fmt_ts(us)}] {spk}: {txt}")
+                            next_words = next_tr.words_json if isinstance(next_tr.words_json, list) else []
+                            if next_words:
+                                after_lines.extend(_build_word_lines(next_words, 0.0, spill_end, prefix="next+"))
+                            elif isinstance(next_tr.sound_events_json, list):
+                                for u in next_tr.sound_events_json:
+                                    if not isinstance(u, dict):
+                                        continue
+                                    txt = str(u.get("text") or "").strip()
+                                    us = float(u.get("start", 0.0))
+                                    if txt and us <= spill_end:
+                                        spk = _speaker_name(u.get("speaker", 0), labels_map)
+                                        after_lines.append(f"[next+{_fmt_ts(us)}] {spk}: {txt}")
 
                 if not clip_lines and (tr.text or "").strip():
                     raw_clip_text = tr.text.strip()
