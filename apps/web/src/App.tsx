@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { api, getAuthToken, removeAuthToken } from './api';
 import { Streamer, Clip, Candidate, DestinationAccount, PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile } from './types';
 import { Header } from './components/Header';
@@ -96,8 +96,10 @@ export const App: React.FC = () => {
     }
   }, [theme]);
 
-  const fetchData = async () => {
-    if (!isAuthenticated) return;
+  const fetchInFlightRef = useRef(false);
+  const fetchQueuedRef = useRef(false);
+
+  const loadData = async () => {
     try {
       // Always re-read the profile first: it carries the access grant, so an
       // expired trial is caught on the next poll instead of lingering.
@@ -107,7 +109,7 @@ export const App: React.FC = () => {
         setCurrentUser(me);
       } catch (err: any) {
         const message = String(err?.message || '');
-        if (/trial has ended|Authentication required|Inactive user/i.test(message)) {
+        if (/trial has ended|Authentication required|Inactive user|Could not validate credentials/i.test(message)) {
           removeAuthToken();
           setCurrentUser(null);
           setIsAuthenticated(false);
@@ -162,7 +164,27 @@ export const App: React.FC = () => {
       if (aiSettingsData.status === 'fulfilled') setAiSettings(aiSettingsData.value);
     } catch (err) {
       console.error('Fetch error:', err);
+    }
+  };
+
+  // One refresh at a time: on a slow connection the 10-second poll could
+  // otherwise stack overlapping full-dashboard fetches. Action-triggered
+  // refreshes queue one follow-up instead of being lost.
+  const fetchData = async (queueIfBusy = true) => {
+    if (!isAuthenticated) return;
+    if (fetchInFlightRef.current) {
+      if (queueIfBusy) fetchQueuedRef.current = true;
+      return;
+    }
+    fetchInFlightRef.current = true;
+    try {
+      await loadData();
+      while (fetchQueuedRef.current) {
+        fetchQueuedRef.current = false;
+        await loadData();
+      }
     } finally {
+      fetchInFlightRef.current = false;
       setBooting(false);
     }
   };
@@ -171,13 +193,14 @@ export const App: React.FC = () => {
     if (!isAuthenticated) return;
     fetchData();
     const tick = () => {
-      // Skip background refreshes while the tab is hidden so we do not keep
-      // polling (and potentially re-fetching media) when nobody is looking.
-      if (document.visibilityState === 'visible') fetchData();
+      // Skip background refreshes while the tab is hidden (or a refresh is still
+      // running) so we do not keep polling or re-fetching media when nobody is
+      // looking.
+      if (document.visibilityState === 'visible') fetchData(false);
     };
     const interval = setInterval(tick, 10000); // 10s auto refresh
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') fetchData();
+      if (document.visibilityState === 'visible') fetchData(false);
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {

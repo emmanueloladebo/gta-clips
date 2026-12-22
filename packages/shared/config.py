@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite+aiosqlite:///./data/clips.db"
     REDIS_URL: str = "redis://localhost:6379/0"
     SESSION_SECRET: str = "super-secret-production-key-change-me"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours (down from 7 days)
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
 
     # Streamer Platforms
     TWITCH_CLIENT_ID: str = ""
@@ -253,8 +253,8 @@ class Settings(BaseSettings):
     # Login rate-limit: how many attempts an IP gets before being blocked.
     LOGIN_RATE_LIMIT: int = 5          # max attempts
     LOGIN_RATE_WINDOW_SECONDS: int = 60  # per this many seconds
-    # Media cookie lifetime. Shorter than the JWT, auto-refreshed on /me.
-    MEDIA_COOKIE_MAX_AGE: int = 60 * 60 * 24  # 24 hours
+    # Media cookie lifetime. Matches the JWT and is auto-refreshed on /me.
+    MEDIA_COOKIE_MAX_AGE: int = 60 * 60 * 24 * 7  # 7 days
 
     # Device sign-in limit. Each clipper may be signed in on this many browsers
     # at once; a further device is refused rather than silently kicking one off.
