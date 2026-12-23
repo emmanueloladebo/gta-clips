@@ -128,7 +128,7 @@ export const GuideView: React.FC = () => (
     <PageHeader
       icon={BookOpen}
       eyebrow="Platform Guide"
-      title="How Clip Studio works"
+      title="How Klypa works"
       subtitle="Clips, layouts, segments and retention, in plain language."
     />
 

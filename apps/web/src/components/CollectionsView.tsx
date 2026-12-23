@@ -288,7 +288,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                 checked={allVisibleSelected}
                 onChange={toggleSelectAll}
                 disabled={isDeleting || filteredClips.length === 0}
-                className="h-3.5 w-3.5 cursor-pointer accent-[#FF4A2D]"
+                className="h-3.5 w-3.5 cursor-pointer accent-tally"
                 aria-label="Select all clips in this collection"
               />
               {selectedClipIds.length > 0
@@ -299,7 +299,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
               type="button"
               onClick={handleDeleteSelected}
               disabled={isDeleting || selectedClipIds.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-[11px] font-bold text-rose-400 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-danger/30 bg-danger/10 px-3 py-1.5 text-[11px] font-bold text-danger transition-colors hover:bg-danger/20 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Trash2 className="h-3.5 w-3.5" />
               {isDeleting ? 'Deleting…' : `Delete${selectedClipIds.length > 0 ? ` (${selectedClipIds.length})` : ''}`}
@@ -357,7 +357,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                             type="checkbox"
                             checked={isSelected}
                             onChange={() => toggleClipSelection(clip.id)}
-                            className="h-3.5 w-3.5 cursor-pointer accent-[#FF4A2D]"
+                            className="h-3.5 w-3.5 cursor-pointer accent-tally"
                             aria-label={`Select ${clip.title}`}
                           />
                         </label>
@@ -495,7 +495,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
             >
               <div className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-tally/10 text-base font-bold text-[#FF8A73]">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-tally/10 text-base font-bold text-tally">
                     {col.displayName.slice(0, 2).toUpperCase()}
                   </div>
                   <div className="min-w-0">

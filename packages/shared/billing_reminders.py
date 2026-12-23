@@ -67,7 +67,7 @@ async def send_renewal_reminders(db: AsyncSession) -> List[str]:
                 if plan is not None:
                     plan_name = f"{plan.name} (NGN {version.amount:,.0f})"
 
-        subject = f"Your Clip Studio access ends in {days_left} day{'s' if days_left != 1 else ''}"
+        subject = f"Your Klypa access ends in {days_left} day{'s' if days_left != 1 else ''}"
         html = render_digest_email(
             subject,
             (

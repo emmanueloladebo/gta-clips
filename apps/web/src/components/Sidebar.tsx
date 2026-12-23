@@ -7,7 +7,6 @@ import {
   Send,
   HardDrive,
   Sliders,
-  Scissors,
   LogOut,
   Search,
   BookOpen,
@@ -16,6 +15,7 @@ import {
 } from 'lucide-react';
 import { StorageUsage, UserProfile } from '../types';
 import { Badge } from '../ui';
+import { Logo } from './Logo';
 
 interface SidebarProps {
   currentTab: string;
@@ -118,15 +118,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <button
         type="button"
         onClick={() => handleSelect(item.id)}
-        className={`group relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
-          isActive ? 'bg-teal-50 text-accent' : 'text-dim hover:bg-panel2 hover:text-white'
+        aria-current={isActive ? 'page' : undefined}
+        className={`group relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[13px] font-medium transition-colors ${
+          isActive
+            ? 'bg-accent/20 text-white shadow-[inset_0_0_0_1px_rgba(123,44,191,0.28)]'
+            : 'text-dim hover:bg-white/[0.045] hover:text-white'
         }`}
       >
         {isActive && (
-          <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-full bg-accent" />
+          <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-tally" />
         )}
-        <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-accent' : 'text-faint group-hover:text-dim'}`} />
-        <span className="flex-1 text-left">{item.label}</span>
+        <Icon
+          className={`h-4 w-4 shrink-0 ${
+            isActive ? 'text-tally' : 'text-faint group-hover:text-dim'
+          }`}
+        />
+        <span className="flex-1">{item.label}</span>
         {item.badge && (
           <Badge
             tone={item.badgeTone === 'tally' ? 'tally' : item.badgeTone === 'info' ? 'info' : 'neutral'}
@@ -138,23 +145,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     );
   };
 
-  const Brand: React.FC = () => (
-    <div className="flex items-center gap-3 px-1">
-      <div className="brand-mark relative flex h-9 w-9 items-center justify-center rounded-xl bg-tally">
-        <Scissors className="h-4 w-4" />
-        <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-ink bg-tally animate-pulse-soft" />
-      </div>
-      <div className="min-w-0">
-        <div className="font-display text-sm font-bold tracking-tight text-white">Clip Studio</div>
-        <div className="text-[10px] font-medium uppercase tracking-[0.2em] text-faint">
-          Live Pipeline
-        </div>
-      </div>
-    </div>
-  );
-
   const CapturePanel: React.FC = () => (
-    <div className="rounded-2xl border border-line bg-panel2 p-4">
+    <div className="rounded-2xl border border-line bg-panel p-3.5">
       <div className="flex items-center justify-between">
         <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-faint">Capture</span>
         <Badge
@@ -188,8 +180,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   );
 
   const AccountRow: React.FC<{ onSignOut?: () => void }> = ({ onSignOut }) => (
-    <div className="flex items-center gap-3 rounded-xl border border-line bg-panel2 p-2.5">
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-raise text-[11px] font-bold text-white">
+    <div className="flex items-center gap-3 rounded-xl border border-line bg-panel p-2.5">
+      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent/30 bg-accent/20 text-[11px] font-bold text-white">
         {initials}
       </div>
       <div className="min-w-0 flex-1">
@@ -204,6 +196,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={onSignOut}
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-dim transition-colors hover:bg-raise hover:text-white"
           title="Sign out"
+          aria-label="Sign out"
         >
           <LogOut className="h-4 w-4" />
         </button>
@@ -216,7 +209,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Mobile scrim */}
       {mobileOpen && (
         <div
-        className="fixed inset-0 z-40 bg-slate-950/40 lg:hidden"
+          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] lg:hidden"
           onClick={onCloseMobile}
           aria-hidden
         />
@@ -224,12 +217,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Desktop rail + mobile drawer */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-[256px] shrink-0 flex-col border-r border-line bg-panel transition-transform duration-200 ease-out lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-[264px] shrink-0 flex-col border-r border-line bg-rail transition-transform duration-200 ease-out lg:static lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex items-center justify-between px-4 py-5">
-          <Brand />
+        <div className="flex h-[72px] items-center justify-between px-4">
+          <Logo className="h-16 w-auto" />
           <button
             type="button"
             onClick={onCloseMobile}
@@ -242,10 +235,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        <div className="flex-1 space-y-6 overflow-y-auto px-3 pb-4">
+        <div className="flex-1 space-y-6 overflow-y-auto px-3 pb-4 pt-2">
           <div className="space-y-1">
-            <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.2em] text-faint">
-              Workspace
+            <p className="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-faint">
+              Studio
             </p>
             {workspaceItems.map((item) => (
               <NavButton key={item.id} item={item} />
@@ -254,7 +247,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           {visibleOperations.length > 0 && (
             <div className="space-y-1">
-              <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.2em] text-faint">
+              <p className="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-faint">
                 Operations
               </p>
               {visibleOperations.map((item) => (
@@ -265,7 +258,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           {visibleAdmin.length > 0 && (
             <div className="space-y-1">
-              <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.2em] text-faint">
+              <p className="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-faint">
                 Administration
               </p>
               {visibleAdmin.map((item) => (
@@ -283,7 +276,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </aside>
 
       {/* Mobile bottom tab bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-line bg-panel px-1 py-1.5 lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-line bg-panel/95 px-1 py-1.5 backdrop-blur lg:hidden">
         {quickTabs.map((item) => {
           const Icon = item.icon;
           const isActive = currentTab === item.id;
@@ -292,14 +285,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
               key={item.id}
               type="button"
               onClick={() => handleSelect(item.id)}
+              aria-current={isActive ? 'page' : undefined}
               className={`relative flex flex-1 flex-col items-center gap-1 rounded-xl px-1 py-1.5 text-[10px] font-semibold transition-colors ${
-                isActive ? 'text-tally' : 'text-faint hover:text-dim'
+                isActive ? 'text-white' : 'text-faint hover:text-dim'
               }`}
             >
-              <Icon className="h-[18px] w-[18px]" />
+              <Icon className={`h-[18px] w-[18px] ${isActive ? 'text-tally' : ''}`} />
               <span className="truncate">{item.label}</span>
               {item.badge && (
-                <span className="absolute right-1 top-0.5 h-1.5 w-1.5 rounded-full bg-tally" />
+                <span className="absolute right-2 top-1 h-1.5 w-1.5 rounded-full bg-tally" />
               )}
             </button>
           );

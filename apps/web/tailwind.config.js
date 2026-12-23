@@ -16,6 +16,7 @@ export default {
         // classes render the light paper theme and the dark studio theme.
         // Values live in src/index.css (:root = light, .dark = dark).
         ink: 'rgb(var(--c-ink) / <alpha-value>)',
+        rail: 'rgb(var(--c-rail) / <alpha-value>)',
         panel: 'rgb(var(--c-panel) / <alpha-value>)',
         panel2: 'rgb(var(--c-panel2) / <alpha-value>)',
         raise: 'rgb(var(--c-raise) / <alpha-value>)',
@@ -35,16 +36,20 @@ export default {
         dim: 'rgb(var(--c-dim) / <alpha-value>)',
         faint: 'rgb(var(--c-faint) / <alpha-value>)',
         foreground: 'rgb(var(--c-fg) / <alpha-value>)',
+        ok: 'rgb(var(--c-ok) / <alpha-value>)',
+        warn: 'rgb(var(--c-warn) / <alpha-value>)',
+        danger: 'rgb(var(--c-danger) / <alpha-value>)',
+        info: 'rgb(var(--c-info) / <alpha-value>)',
       },
       borderRadius: {
         '4xl': '1.75rem',
       },
       boxShadow: {
-        card: '0 1px 2px rgba(31,42,45,0.04), 0 8px 24px -18px rgba(31,42,45,0.18)',
-        pop: '0 18px 48px -28px rgba(31,42,45,0.28)',
-        glow: '0 4px 12px rgba(217,87,61,0.15)',
-        'glow-violet': '0 4px 12px rgba(25,124,120,0.15)',
-        'glow-cyan': '0 4px 12px rgba(25,124,120,0.15)',
+        card: '0 1px 2px rgba(0,0,0,0.16), 0 14px 34px -26px rgba(0,0,0,0.6)',
+        pop: '0 24px 64px -32px rgba(0,0,0,0.7)',
+        glow: '0 4px 16px rgba(255,77,77,0.18)',
+        'glow-violet': '0 4px 18px rgba(123,44,191,0.22)',
+        'glow-cyan': '0 4px 12px rgba(123,44,191,0.18)',
       },
       keyframes: {
         'fade-up': {

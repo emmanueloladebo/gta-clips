@@ -36,7 +36,7 @@ export const labelCls = 'block text-xs font-semibold text-dim mb-1.5';
    ───────────────────────────────────────────────────────────── */
 
 export const btnPrimary =
-  'inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-tally text-white text-sm font-semibold shadow-sm hover:bg-tally-dim active:brightness-95 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed transition-colors';
+  'inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-tally text-[#150a12] text-sm font-bold shadow-glow active:brightness-95 disabled:opacity-40 disabled:shadow-none disabled:cursor-not-allowed transition-colors hover:bg-tally-dim';
 
 export const btnGhost =
   'inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-panel border border-line text-sm font-semibold text-dim hover:text-white hover:border-lineS hover:bg-panel2 disabled:opacity-40 disabled:cursor-not-allowed transition-colors';
@@ -67,16 +67,16 @@ export type Tone =
   | 'danger';
 
 const TONES: Record<Tone, string> = {
-  neutral: 'bg-slate-100 text-slate-700 border-slate-200',
-  tally: 'bg-orange-50 text-orange-800 border-orange-200',
-  violet: 'bg-teal-50 text-teal-800 border-teal-200',
-  pink: 'bg-rose-50 text-rose-800 border-rose-200',
-  cyan: 'bg-cyan-50 text-cyan-800 border-cyan-200',
-  gold: 'bg-amber-50 text-amber-800 border-amber-200',
-  ok: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-  warn: 'bg-amber-50 text-amber-800 border-amber-200',
-  info: 'bg-sky-50 text-sky-800 border-sky-200',
-  danger: 'bg-rose-50 text-rose-800 border-rose-200',
+  neutral: 'bg-raise text-dim border-line',
+  tally: 'bg-tally/10 text-tally border-tally/25',
+  violet: 'bg-accent/15 text-accent border-accent/30',
+  pink: 'bg-rose-500/10 text-rose-500 border-rose-500/25',
+  cyan: 'bg-sky-500/10 text-sky-500 border-sky-500/25',
+  gold: 'bg-amber-500/10 text-amber-500 border-amber-500/25',
+  ok: 'bg-ok/10 text-ok border-ok/25',
+  warn: 'bg-warn/10 text-warn border-warn/25',
+  info: 'bg-info/10 text-info border-info/25',
+  danger: 'bg-danger/10 text-danger border-danger/25',
 };
 
 /** Text colour for eyebrow / accent labels, keyed by tone. */
@@ -84,13 +84,13 @@ const ACCENT_TEXT: Record<Tone, string> = {
   neutral: 'text-dim',
   tally: 'text-tally',
   violet: 'text-accent',
-  pink: 'text-rose-700',
-  cyan: 'text-cyan-800',
-  gold: 'text-amber-700',
-  ok: 'text-emerald-700',
-  warn: 'text-amber-700',
-  info: 'text-sky-700',
-  danger: 'text-rose-700',
+  pink: 'text-rose-500',
+  cyan: 'text-sky-500',
+  gold: 'text-amber-500',
+  ok: 'text-ok',
+  warn: 'text-warn',
+  info: 'text-info',
+  danger: 'text-danger',
 };
 
 /** Brand identity per streaming platform. */

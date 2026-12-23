@@ -15,7 +15,7 @@ class Settings(BaseSettings):
         extra="ignore"
     )
 
-    APP_NAME: str = "Live Stream Clipping Platform"
+    APP_NAME: str = "Klypa"
     APP_ENV: str = "production"
     DEBUG: bool = False
     PUBLIC_BASE_URL: str = "http://localhost:8000"

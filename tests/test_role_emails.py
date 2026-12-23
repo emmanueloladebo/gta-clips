@@ -37,7 +37,7 @@ def test_render_studio_email_includes_branding_and_highlights():
     assert "LIVE NOW" in html
     assert "Enzo is live" in html
     assert "Recent Headlines" in html
-    assert "#ff4d2e" in html
+    assert "#ff4d4d" in html
 
 
 @pytest.mark.asyncio

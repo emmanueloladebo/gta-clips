@@ -1,7 +1,8 @@
 import React from 'react';
-import { Menu, X, Scissors } from 'lucide-react';
+import { Menu, X } from 'lucide-react';
 import { HealthStatus } from '../types';
 import { ThemeToggle, Theme } from './ThemeToggle';
+import { Logo } from './Logo';
 
 interface HeaderProps {
   health: HealthStatus | null;
@@ -32,7 +33,7 @@ export const Header: React.FC<HeaderProps> = ({
   const workersActive = health?.workers_active ?? 1;
 
   return (
-    <div className="sticky top-0 z-30 border-b border-line bg-panel lg:hidden">
+    <div className="sticky top-0 z-30 border-b border-line bg-panel/95 backdrop-blur lg:hidden">
       <div className="grid h-14 grid-cols-[40px_1fr_40px] items-center gap-3 px-3">
         <div className="flex justify-start">
           {onToggleMobileMenu && (
@@ -47,13 +48,8 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
 
-        <div className="flex min-w-0 items-center justify-center gap-2">
-          <div className="brand-mark flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-tally">
-            <Scissors className="h-3 w-3" />
-          </div>
-          <span className="truncate font-display text-sm font-bold tracking-tight text-white">
-            Clip Studio
-          </span>
+        <div className="flex min-w-0 items-center justify-center">
+          <Logo className="h-12 w-auto" />
         </div>
 
         <div className="flex justify-end">
@@ -61,7 +57,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      <div className="flex h-9 items-center justify-between gap-3 border-t border-line bg-ink/50 px-4">
+      <div className="flex h-9 items-center justify-between gap-3 border-t border-line bg-ink/60 px-4">
         <p className="truncate text-[10px] font-bold uppercase tracking-[0.18em] text-faint">
           {currentSection}
         </p>

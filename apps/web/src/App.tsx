@@ -20,15 +20,17 @@ import { PublishingView } from './components/PublishingView';
 import { StorageView } from './components/StorageView';
 import { SettingsView } from './components/SettingsView';
 import { LoginModal } from './components/LoginModal';
-import { ChangelogModal, CHANGELOG_STORAGE_KEY, CHANGELOG_VERSION } from './components/ChangelogModal';
+import { ChangelogModal, CHANGELOG_STORAGE_KEY, CHANGELOG_STORAGE_KEY_LEGACY, CHANGELOG_VERSION } from './components/ChangelogModal';
 import { ThemeToggle, Theme } from './components/ThemeToggle';
 import { Badge } from './ui';
 
-const THEME_KEY = 'clipstudio.theme';
+const THEME_KEY = 'klypa.theme';
+const LEGACY_THEME_KEY = 'clipstudio.theme';
 
 const readTheme = (): Theme => {
   try {
-    return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark';
+    const saved = localStorage.getItem(THEME_KEY) || localStorage.getItem(LEGACY_THEME_KEY);
+    return saved === 'light' ? 'light' : 'dark';
   } catch {
     return 'dark';
   }
@@ -57,7 +59,10 @@ export const App: React.FC = () => {
   const [reviewClipId, setReviewClipId] = useState<number | null>(null);
   const [changelogOpen, setChangelogOpen] = useState<boolean>(() => {
     try {
-      return localStorage.getItem(CHANGELOG_STORAGE_KEY) !== CHANGELOG_VERSION;
+      const seen =
+        localStorage.getItem(CHANGELOG_STORAGE_KEY) ??
+        localStorage.getItem(CHANGELOG_STORAGE_KEY_LEGACY);
+      return seen !== CHANGELOG_VERSION;
     } catch {
       return false;
     }
@@ -350,6 +355,8 @@ export const App: React.FC = () => {
         <PricingPage
           isAuthenticated={false}
           onSignIn={() => setShowLogin(true)}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         />
       );
     }
@@ -359,6 +366,8 @@ export const App: React.FC = () => {
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onBackToPricing={() => { setShowLogin(false); setShowPricing(true); }}
+        initialReferral={referralCode}
+        onSignedUp={() => setReferralCode('')}
       />
     );
   }
@@ -370,7 +379,7 @@ export const App: React.FC = () => {
       <div className="app-canvas flex min-h-screen items-center justify-center">
         <div className="flex items-center gap-3 text-sm text-dim">
           <span className="h-4 w-4 animate-spin rounded-full border-2 border-line border-t-tally" />
-          Loading your workspace…
+          Loading your Klypa workspace…
         </div>
       </div>
     );
@@ -443,7 +452,9 @@ export const App: React.FC = () => {
 
         <header className="hidden h-[72px] shrink-0 items-center justify-between border-b border-line bg-panel px-8 lg:flex xl:px-10">
           <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-faint">Clip Studio / Workspace</p>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-faint">
+              Workspace
+            </p>
             <p className="mt-1 font-display text-sm font-semibold text-white">{currentSection}</p>
           </div>
           <div className="flex items-center gap-3">
@@ -457,7 +468,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setChangelogOpen(true)}
-              className="rounded-xl border border-line bg-panel2 px-3 py-1.5 text-xs font-semibold text-dim hover:text-white"
+              className="rounded-xl border border-line bg-panel2 px-3 py-1.5 text-xs font-semibold text-dim transition-colors hover:border-lineS hover:text-white"
             >
               What&apos;s New
             </button>

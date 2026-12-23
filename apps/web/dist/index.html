@@ -3,13 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0B0E0F" />
-    <title>Clip Studio — Live Highlight Pipeline</title>
+    <meta name="theme-color" content="#0D081A" />
+    <meta
+      name="description"
+      content="Klypa is a live and VOD clipping platform that records streams, finds the best moments and turns them into ready-to-download clips."
+    />
+    <title>Klypa — Live &amp; VOD Clipping Platform</title>
+    <link rel="icon" type="image/png" href="/favicon-64.png" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <script>
       // Apply the saved theme before first paint so there is no light flash.
       (function () {
         try {
-          var saved = localStorage.getItem('clipstudio.theme');
+          var saved = localStorage.getItem('klypa.theme') || localStorage.getItem('clipstudio.theme');
           var dark = saved !== 'light';
           document.documentElement.classList.toggle('dark', dark);
           document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
@@ -21,8 +28,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Sora:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-    <script type="module" crossorigin src="/assets/index-vGZnH7mR.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index--NU-ZkrT.css">
+    <script type="module" crossorigin src="/assets/index-BmQ_QVbT.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-B5Qu6Pp0.css">
   </head>
   <body class="font-sans antialiased">
     <div id="root"></div>

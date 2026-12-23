@@ -181,24 +181,24 @@ def _email_shell(
     title: str,
     intro: str,
     body_html: str = "",
-    accent: str = "#e11d48",
+    accent: str = "#ff4d4d",
     cta_label: Optional[str] = None,
     cta_url: Optional[str] = None,
     footer_note: Optional[str] = None,
 ) -> str:
     """Modern, clean, mobile-friendly email shell compatible with Gmail/Outlook/Apple Mail."""
-    app_name = escape(settings.APP_NAME or "Clip Studio")
+    app_name = escape(settings.APP_NAME or "Klypa")
     safe_badge = escape((badge or "UPDATE").upper())
     safe_title = escape(title)
     safe_intro = escape(intro).replace("\n", "<br>")
-    safe_footer = escape(footer_note or f"Sent to your {settings.APP_NAME or 'Clip Studio'} account email.")
+    safe_footer = escape(footer_note or f"Sent to your {settings.APP_NAME or 'Klypa'} account email.")
 
     cta_html = ""
     if cta_label and cta_url:
         cta_html = (
             f'<div style="margin:24px 0 4px;">'
             f'<a href="{escape(cta_url, quote=True)}" '
-            f'style="display:inline-block;padding:12px 22px;background:{accent};color:#ffffff;'
+            f'style="display:inline-block;padding:12px 22px;background:{accent};color:#150a12;'
             f'text-decoration:none;border-radius:10px;font-size:14px;font-weight:700;'
             f'letter-spacing:0.01em;">{escape(cta_label)}</a>'
             f'</div>'
@@ -214,20 +214,20 @@ def _email_shell(
 <title>{safe_title}</title>
 <style>
   @media (prefers-color-scheme: dark) {{
-    body {{ background-color: #0a0d14 !important; }}
+    body {{ background-color: #0d081a !important; }}
   }}
 </style>
 </head>
-<body style="margin:0;padding:0;background:#0a0d14;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0a0d14;padding:32px 14px;">
+<body style="margin:0;padding:0;background:#0d081a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0d081a;padding:32px 14px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#111622;border:1px solid #222b3e;border-radius:18px;overflow:hidden;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#130e21;border:1px solid #2a2140;border-radius:18px;overflow:hidden;">
           <tr>
             <td style="height:3px;background:{accent};font-size:0;line-height:0;">&nbsp;</td>
           </tr>
           <tr>
-            <td style="padding:20px 28px;border-bottom:1px solid #1e2636;background:#0d121c;">
+            <td style="padding:20px 28px;border-bottom:1px solid #2a2140;background:#0f0a1d;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
                 <tr>
                   <td style="font-size:15px;font-weight:800;letter-spacing:-0.01em;color:#f8fafc;">
@@ -255,7 +255,7 @@ def _email_shell(
             </td>
           </tr>
           <tr>
-            <td style="padding:16px 28px 22px;border-top:1px solid #1e2636;background:#0d121c;font-size:12px;line-height:1.5;color:#64748b;">
+            <td style="padding:16px 28px 22px;border-top:1px solid #2a2140;background:#0f0a1d;font-size:12px;line-height:1.5;color:#64748b;">
               {safe_footer}
             </td>
           </tr>
@@ -271,7 +271,7 @@ def render_email(
     title: str,
     intro: str,
     details: Optional[List[Tuple[str, str]]] = None,
-    accent: str = "#e11d48",
+    accent: str = "#ff4d4d",
     badge: str = "ALERT",
     cta_label: Optional[str] = None,
     cta_url: Optional[str] = None,
@@ -281,14 +281,14 @@ def render_email(
     if details:
         rows = "".join(
             f'<tr>'
-            f'<td style="padding:9px 14px;border-bottom:1px solid #1e2636;color:#94a3b8;font-size:12px;font-weight:600;white-space:nowrap;vertical-align:top;">{escape(str(label))}</td>'
-            f'<td style="padding:9px 14px;border-bottom:1px solid #1e2636;color:#f1f5f9;font-size:13px;line-height:1.45;">{value}</td>'
+            f'<td style="padding:9px 14px;border-bottom:1px solid #2a2140;color:#94a3b8;font-size:12px;font-weight:600;white-space:nowrap;vertical-align:top;">{escape(str(label))}</td>'
+            f'<td style="padding:9px 14px;border-bottom:1px solid #2a2140;color:#f1f5f9;font-size:13px;line-height:1.45;">{value}</td>'
             f'</tr>'
             for label, value in details
         )
         body_html = (
             '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-            'style="background:#0b1019;border:1px solid #1e2636;border-radius:12px;overflow:hidden;">'
+            'style="background:#19132b;border:1px solid #2a2140;border-radius:12px;overflow:hidden;">'
             f'{rows}</table>'
         )
     return _email_shell(
@@ -299,7 +299,7 @@ def render_email(
         accent=accent,
         cta_label=cta_label,
         cta_url=cta_url,
-        footer_note=f"{settings.APP_NAME or 'Clip Studio'} · automated notification",
+        footer_note=f"{settings.APP_NAME or 'Klypa'} · automated notification",
     )
 
 
@@ -307,7 +307,7 @@ def render_custom_email(
     title: str,
     message: str,
     badge: str = "MESSAGE",
-    accent: str = "#e11d48",
+    accent: str = "#ff4d4d",
     cta_label: Optional[str] = None,
     cta_url: Optional[str] = None,
 ) -> str:
@@ -320,7 +320,7 @@ def render_custom_email(
         accent=accent,
         cta_label=cta_label,
         cta_url=cta_url,
-        footer_note=f"Sent by the {settings.APP_NAME or 'Clip Studio'} team.",
+        footer_note=f"Sent by the {settings.APP_NAME or 'Klypa'} team.",
     )
 
 
@@ -532,9 +532,9 @@ def render_studio_email(
     intro: str,
     details: Optional[List[Tuple[str, str]]] = None,
     highlights: Optional[List[str]] = None,
-    accent: str = "#ff4d2e",
+    accent: str = "#ff4d4d",
 ) -> str:
-    """Branded Clip Studio HTML email matching the studio dark/tally aesthetic."""
+    """Branded Klypa HTML email matching the studio dark/coral aesthetic."""
     rows = "".join(
         f'<tr>'
         f'<td style="padding:7px 16px 7px 0;color:#94a3b8;font-size:12px;'
@@ -550,7 +550,7 @@ def render_studio_email(
             for item in highlights[:4]
         )
         hl_block = (
-            '<div style="margin-top:16px;padding:14px 16px;background:#0b0f19;border:1px solid #263044;border-radius:10px;">'
+            '<div style="margin-top:16px;padding:14px 16px;background:#0d081a;border:1px solid #2a2140;border-radius:10px;">'
             '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#94a3b8;margin-bottom:6px;">Recent Headlines</div>'
             f'<ul style="margin:0;padding-left:18px;">{items}</ul>'
             '</div>'
@@ -561,21 +561,21 @@ def render_studio_email(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 </head>
-<body style="margin:0;padding:28px 12px;background:#0b0f19;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-  <div style="max-width:540px;margin:0 auto;background:#151a26;border:1px solid #263044;border-radius:16px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,0.35);">
+<body style="margin:0;padding:28px 12px;background:#0d081a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+  <div style="max-width:540px;margin:0 auto;background:#130e21;border:1px solid #2a2140;border-radius:16px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,0.35);">
     <div style="height:4px;background:{accent};"></div>
-    <div style="padding:18px 24px;border-bottom:1px solid #263044;background:#111622;display:flex;align-items:center;justify-content:space-between;">
+    <div style="padding:18px 24px;border-bottom:1px solid #2a2140;background:#130e21;display:flex;align-items:center;justify-content:space-between;">
       <span style="font-size:14px;font-weight:700;letter-spacing:0.02em;color:#f8fafc;">{escape(settings.APP_NAME)}</span>
       <span style="display:inline-block;padding:3px 10px;border-radius:999px;background:{accent}22;border:1px solid {accent}55;color:{accent};font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;">{escape(badge)}</span>
     </div>
     <div style="padding:24px;">
       <h1 style="margin:0 0 10px;font-size:20px;line-height:1.3;color:#ffffff;">{escape(title)}</h1>
       <p style="margin:0 0 18px;font-size:14px;line-height:1.55;color:#cbd5e1;">{escape(intro)}</p>
-      <div style="padding:12px 16px;background:#0f1420;border:1px solid #263044;border-radius:12px;">
+      <div style="padding:12px 16px;background:#19132b;border:1px solid #2a2140;border-radius:12px;">
         <table role="presentation" cellpadding="0" cellspacing="0" width="100%">{rows}</table>
       </div>
       {hl_block}
-      <div style="margin-top:20px;padding-top:14px;border-top:1px solid #263044;font-size:12px;color:#64748b;">
+      <div style="margin-top:20px;padding-top:14px;border-top:1px solid #2a2140;font-size:12px;color:#64748b;">
         Sent to your {escape(settings.APP_NAME)} account email.
       </div>
     </div>
@@ -742,7 +742,7 @@ def render_digest_email(
     title: str,
     intro: str,
     groups: List[dict],
-    accent: str = "#ff4d2e",
+    accent: str = "#ff4d4d",
     badge: str = "DIGEST",
 ) -> str:
     """
@@ -757,7 +757,7 @@ def render_digest_email(
         platform = escape(str(group.get("platform") or "").capitalize())
         live_pill = (
             '<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;'
-            'background:#ff4d2e22;border:1px solid #ff4d2e55;color:#ff4d2e;font-size:10px;'
+            'background:#ff4d4d22;border:1px solid #ff4d4d55;color:#ff4d4d;font-size:10px;'
             'font-weight:700;text-transform:uppercase;letter-spacing:0.06em;">LIVE NOW</span>'
             if group.get("live") else ""
         )
@@ -772,7 +772,7 @@ def render_digest_email(
             )
             hl_html = f'<ul style="margin:8px 0 0;padding-left:18px;">{items}</ul>'
         blocks.append(
-            '<div style="margin:0 0 10px;padding:13px 15px;background:#0f1420;border:1px solid #263044;border-radius:12px;">'
+            '<div style="margin:0 0 10px;padding:13px 15px;background:#19132b;border:1px solid #2a2140;border-radius:12px;">'
             f'<div style="font-size:14px;font-weight:700;color:#f8fafc;">{name}'
             f'<span style="margin-left:8px;font-size:11px;font-weight:600;color:#94a3b8;">{platform}</span>{live_pill}</div>'
             f'<div style="margin-top:3px;font-size:12px;color:#94a3b8;">{count_line}</div>'
@@ -791,7 +791,7 @@ def render_digest_email(
         intro=intro,
         body_html="".join(blocks),
         accent=accent,
-        footer_note=f"Sent to your {settings.APP_NAME or 'Clip Studio'} account email. We group updates so your inbox stays quiet.",
+        footer_note=f"Sent to your {settings.APP_NAME or 'Klypa'} account email. We group updates so your inbox stays quiet.",
     )
 
 

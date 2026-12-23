@@ -1,17 +1,24 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Sparkles, ArrowRight, Loader2, ShieldCheck } from 'lucide-react';
+import {
+  Check,
+  ArrowRight,
+  Loader2,
+  ShieldCheck,
+  Radio,
+  Scissors,
+  Captions,
+  LayoutGrid,
+  Zap,
+  Search,
+  Download,
+  ChevronDown,
+} from 'lucide-react';
 import { BillingPlan } from '../types';
 import { api } from '../api';
 import { useFeedback } from '../feedback';
 import { Badge } from '../ui';
-
-/* ─────────────────────────────────────────────────────────────
-   Public pricing page.
-
-   Reachable before sign-in so a new visitor can see the offer and start
-   buying. Prices come from the server catalogue — never hardcoded here — and a
-   plan the backend says is not purchasable shows no buy button at all.
-   ───────────────────────────────────────────────────────────── */
+import { Logo } from './Logo';
+import { ThemeToggle, Theme } from './ThemeToggle';
 
 const FEATURES: Record<string, string[]> = {
   single: [
@@ -54,18 +61,23 @@ interface PricingPageProps {
   isAuthenticated: boolean;
   onSignIn: () => void;
   onChoosePlan?: (planCode: string) => void;
+  theme?: Theme;
+  onToggleTheme?: () => void;
 }
 
 export const PricingPage: React.FC<PricingPageProps> = ({
   isAuthenticated,
   onSignIn,
   onChoosePlan,
+  theme,
+  onToggleTheme,
 }) => {
   const feedback = useFeedback();
   const [plans, setPlans] = useState<BillingPlan[]>([]);
   const [periodDays, setPeriodDays] = useState(30);
   const [loading, setLoading] = useState(true);
   const [busyPlan, setBusyPlan] = useState<string | null>(null);
+  const [faqOpen, setFaqOpen] = useState<string | null>('retention');
 
   useEffect(() => {
     let alive = true;
@@ -107,67 +119,251 @@ export const PricingPage: React.FC<PricingPageProps> = ({
     }
   };
 
+  const scrollTo = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   return (
-    <div className="app-canvas min-h-screen px-4 py-10 sm:px-6 sm:py-14">
-      <div className="mx-auto w-full max-w-6xl">
-        <header className="text-center">
-          <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-line bg-panel2 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-tally">
-            <Sparkles className="h-3 w-3" />
-            Clip Studio
+    <div className="app-canvas min-h-screen">
+      {/* Top nav */}
+      <header className="sticky top-0 z-30 border-b border-line bg-panel/90 backdrop-blur supports-[backdrop-filter]:bg-panel/80">
+        <div className="mx-auto flex h-[64px] max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+          <Logo className="h-14 w-auto" />
+          <nav className="hidden items-center gap-6 text-xs font-semibold text-dim sm:flex">
+            <button type="button" onClick={() => scrollTo('how-it-works')} className="hover:text-white">
+              How it works
+            </button>
+            <button type="button" onClick={() => scrollTo('pricing')} className="hover:text-white">
+              Pricing
+            </button>
+            <button type="button" onClick={() => scrollTo('faq')} className="hover:text-white">
+              FAQ
+            </button>
+          </nav>
+          <div className="flex items-center gap-2">
+            {theme && onToggleTheme && <ThemeToggle theme={theme} onToggle={onToggleTheme} />}
+            <button
+              type="button"
+              onClick={onSignIn}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel2 px-3.5 py-2 text-xs font-semibold text-dim transition-colors hover:border-lineS hover:text-white sm:px-4 sm:text-sm"
+            >
+              Sign in
+              <ArrowRight className="hidden h-3.5 w-3.5 sm:block" />
+            </button>
           </div>
-          <h1 className="font-display text-3xl font-extrabold leading-tight tracking-tight text-white sm:text-5xl">
-            Live stream in.
-            <br className="sm:hidden" /> Vertical clips out.
-          </h1>
-          <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-dim sm:text-base">
-            We watch your streamers, record every live, find the moments worth posting and cut them into
-            ready-to-download clips. Pay for {periodDays} days at a time — nothing renews automatically.
+        </div>
+      </header>
+
+      {/* Hero */}
+      <section className="mx-auto max-w-6xl px-4 pb-10 pt-10 sm:px-6 sm:pt-14">
+        <div className="grid gap-8 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
+          <div>
+            <span className="inline-flex items-center gap-2 rounded-full border border-accent/25 bg-accent/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
+              <span className="h-1.5 w-1.5 rounded-full bg-tally animate-pulse-soft" />
+              Live &amp; VOD clipping platform
+            </span>
+            <h1 className="mt-5 font-display text-[32px] font-bold leading-[1.05] tracking-[-0.035em] text-white sm:text-[44px] lg:text-[48px]">
+              Live streams in.
+              <br />
+              <span className="text-tally">Clips worth posting</span> out.
+            </h1>
+            <p className="mt-4 max-w-xl text-sm leading-relaxed text-dim sm:text-[15px]">
+              Klypa watches your streamers, records every live, finds the moments worth posting and cuts
+              them into ready-to-download clips. Pay for {periodDays} days at a time — nothing renews
+              automatically.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => scrollTo('pricing')}
+                className="inline-flex items-center gap-2 rounded-xl bg-tally px-5 py-3 text-sm font-bold text-[#150a12] shadow-glow transition-colors hover:bg-tally-dim"
+              >
+                View plans
+                <ArrowRight className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onSignIn}
+                className="inline-flex items-center gap-2 rounded-xl border border-line bg-panel px-5 py-3 text-sm font-semibold text-white transition-colors hover:border-lineS"
+              >
+                Sign in to buy
+              </button>
+            </div>
+            <p className="mt-3 text-[11px] text-faint">
+              Clips are delivered for review and download. You post them yourself, in your own style.
+            </p>
+          </div>
+
+          {/* Preview panel — branded, no fake data */}
+          <div className="relative overflow-hidden rounded-[20px] border border-line bg-panel shadow-card">
+            <div className="flex items-center justify-between border-b border-line bg-panel2 px-4 py-3">
+              <span className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-faint">
+                <span className="h-2 w-2 rounded-full bg-tally animate-pulse-soft" />
+                Capture preview
+              </span>
+              <span className="rounded-full border border-line bg-ink px-2 py-0.5 text-[10px] font-semibold text-dim">
+                9 layouts · headlines · captions
+              </span>
+            </div>
+            <div className="grid gap-3 p-4 sm:p-5">
+              <div className="grid grid-cols-3 gap-2 text-[11px]">
+                {[
+                  { k: 'Layouts', v: '9', sub: 'incl. 16:9' },
+                  { k: 'Retention', v: '24h', sub: 'clips + segments' },
+                  { k: 'Changes', v: '2 / mo', sub: 'per plan' },
+                ].map((s) => (
+                  <div key={s.k} className="rounded-xl border border-line bg-ink px-3 py-2.5 text-center">
+                    <div className="font-display text-sm font-bold text-white">{s.v}</div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-faint">{s.k}</div>
+                    <div className="text-[10px] text-dim">{s.sub}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="rounded-xl border border-line bg-ink p-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-tally/15 text-tally">
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                  </span>
+                  Every clip comes framed
+                </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-dim">
+                  Default Switch keeps the live frame exactly as it aired. Eight portrait layouts reframe
+                  it for vertical — TikTok battles get a live score bar.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 rounded-xl border border-line bg-ink px-3 py-2.5 text-xs text-dim">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-ok" />
+                <span>
+                  <span className="font-semibold text-white">Nothing charges automatically.</span> We email
+                  you before access ends.
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* How it works */}
+      <section id="how-it-works" className="mx-auto max-w-6xl scroll-mt-20 px-4 sm:px-6">
+        <div className="rounded-[20px] border border-line bg-panel p-5 shadow-card sm:p-7">
+          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-tally">How it works</p>
+          <h2 className="mt-2 font-display text-xl font-bold tracking-tight text-white sm:text-2xl">
+            From live to ready in three honest steps.
+          </h2>
+          <div className="mt-6 grid gap-4 sm:grid-cols-3">
+            {[
+              {
+                n: '01',
+                icon: Radio,
+                title: 'We record',
+                desc: 'Monitored streamers are recorded the moment they go live — TikTok and Twitch.',
+              },
+              {
+                n: '02',
+                icon: Scissors,
+                title: 'We find the moment',
+                desc: 'AI scores every segment for hook, clarity and pacing and surfaces the best ones.',
+              },
+              {
+                n: '03',
+                icon: Captions,
+                title: 'You take the clip',
+                desc: 'Preview, pick a layout, download or send to Review. Search the raw recording when you need more.',
+              },
+            ].map((step) => {
+              const Icon = step.icon;
+              return (
+                <div key={step.n} className="rounded-2xl border border-line bg-ink p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-line bg-panel text-tally">
+                      <Icon className="h-4 w-4" />
+                    </span>
+                    <span className="font-mono text-[11px] font-bold text-faint">{step.n}</span>
+                  </div>
+                  <h3 className="mt-3 text-sm font-semibold text-white">{step.title}</h3>
+                  <p className="mt-1 text-xs leading-relaxed text-dim">{step.desc}</p>
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-6 grid gap-3 sm:grid-cols-3">
+            {[
+              { icon: Zap, title: 'Live battle bar', desc: 'TikTok battles show a live score overlay.' },
+              { icon: Search, title: 'Search segments', desc: 'Find a line and cut your own clip.' },
+              { icon: Download, title: 'Bulk tools', desc: 'Download as ZIP, approve and re-render in bulk.' },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <div key={item.title} className="flex items-start gap-3 rounded-xl border border-line bg-panel2 px-3 py-3">
+                  <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent">
+                    <Icon className="h-3.5 w-3.5" />
+                  </span>
+                  <div>
+                    <p className="text-xs font-semibold text-white">{item.title}</p>
+                    <p className="text-[11px] leading-relaxed text-dim">{item.desc}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Pricing */}
+      <section id="pricing" className="mx-auto max-w-6xl scroll-mt-20 px-4 pb-6 pt-10 sm:px-6">
+        <div className="text-center">
+          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-tally">Pricing</p>
+          <h2 className="mt-2 font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+            Pay for {periodDays} days when you are ready.
+          </h2>
+          <p className="mx-auto mt-2 max-w-2xl text-sm leading-relaxed text-dim">
+            One payment, no auto-renewal. Need more streamers? Add one for ₦5,500 for the same period.
+            Prices below come live from the server.
           </p>
-        </header>
+        </div>
 
         {loading ? (
-          <div className="mt-12 flex items-center justify-center gap-2 text-sm text-dim">
+          <div className="mt-8 flex items-center justify-center gap-2 text-sm text-dim">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading plans…
           </div>
         ) : plans.length === 0 ? (
-          <div className="mx-auto mt-12 max-w-md rounded-2xl border border-line bg-panel px-6 py-10 text-center text-sm text-dim">
+          <div className="mx-auto mt-8 max-w-md rounded-2xl border border-line bg-panel px-6 py-10 text-center text-sm text-dim">
             Pricing is not available right now. Please try again shortly.
           </div>
         ) : (
-          <div className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-3">
+          <div className="mt-8 grid grid-cols-1 gap-5 md:grid-cols-3">
             {plans.map((plan, index) => {
               const highlight = index === 1;
               const features = FEATURES[plan.code] || [];
               return (
                 <div
                   key={plan.code}
-                  className={`relative flex flex-col rounded-2xl border bg-panel p-5 shadow-card sm:p-6 ${
-                    highlight ? 'border-tally/60 ring-1 ring-tally/30' : 'border-line'
+                  className={`relative flex flex-col rounded-[20px] border bg-panel p-5 shadow-card sm:p-6 ${
+                    highlight ? 'border-tally/50 ring-1 ring-tally/20' : 'border-line'
                   }`}
                 >
                   {highlight && (
-                    <span className="absolute -top-2.5 left-5 rounded-full bg-tally px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                    <span className="absolute -top-2.5 left-5 rounded-full bg-tally px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#150a12]">
                       Most popular
                     </span>
                   )}
-
-                  <h2 className="font-display text-lg font-bold text-white">{plan.name}</h2>
+                  <h3 className="font-display text-lg font-bold text-white">{plan.name}</h3>
                   <p className="mt-1 text-xs leading-relaxed text-dim">{TAGLINE[plan.code] || ''}</p>
 
                   <div className="mt-4 flex items-end gap-1.5">
                     <span className="font-display text-3xl font-extrabold tracking-tight text-white">
                       {naira(plan.price)}
                     </span>
-                    <span className="pb-1 text-xs font-semibold text-faint">
-                      / {plan.period_days} days
-                    </span>
+                    <span className="pb-1 text-xs font-semibold text-faint">/ {plan.period_days} days</span>
                   </div>
                   <p className="mt-1 text-[11px] text-faint">One payment. No auto-renewal.</p>
 
-                  <div className="mt-5 flex-1 space-y-2">
+                  <div className="mt-5 flex-1 space-y-2.5">
                     {features.map((feature) => (
-                      <div key={feature} className="flex items-start gap-2 text-xs leading-relaxed text-slate-300">
-                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      <div key={feature} className="flex items-start gap-2 text-xs leading-relaxed text-dim">
+                        <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-ok/10 text-ok">
+                          <Check className="h-2.5 w-2.5" />
+                        </span>
                         <span>{feature}</span>
                       </div>
                     ))}
@@ -179,8 +375,8 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                     disabled={!plan.purchasable || busyPlan === plan.code}
                     className={`mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                       highlight
-                        ? 'bg-tally text-white hover:bg-tally-dim'
-                        : 'border border-line bg-panel2 text-white hover:border-tally/50'
+                        ? 'bg-tally text-[#150a12] shadow-glow hover:bg-tally-dim'
+                        : 'border border-line bg-panel2 text-white hover:border-tally/40 hover:text-white'
                     }`}
                   >
                     {busyPlan === plan.code ? (
@@ -188,11 +384,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                     ) : (
                       <ArrowRight className="h-4 w-4" />
                     )}
-                    {plan.purchasable
-                      ? isAuthenticated
-                        ? `Get ${plan.name}`
-                        : 'Sign in to buy'
-                      : 'Coming soon'}
+                    {plan.purchasable ? (isAuthenticated ? `Get ${plan.name}` : 'Sign in to buy') : 'Coming soon'}
                   </button>
                 </div>
               );
@@ -200,13 +392,13 @@ export const PricingPage: React.FC<PricingPageProps> = ({
           </div>
         )}
 
-        <div className="mx-auto mt-8 max-w-2xl rounded-2xl border border-line bg-panel2/60 px-5 py-4">
+        <div className="mx-auto mt-6 max-w-3xl rounded-2xl border border-line bg-panel2/60 px-5 py-4">
           <div className="flex items-start gap-3">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-ok" />
             <div className="text-xs leading-relaxed text-dim">
-              <span className="font-semibold text-white">Nothing charges you automatically.</span>{' '}
-              You pay for {periodDays} days when you are ready. Need a streamer or two more? Add one for
-              ₦5,500 for the same period. We email you before your access ends.
+              <span className="font-semibold text-white">Nothing charges you automatically.</span> You pay
+              for {periodDays} days when you are ready. Need a streamer or two more? Add one for ₦5,500
+              for the same period. We email you before your access ends.
             </div>
           </div>
         </div>
@@ -224,11 +416,66 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             <Badge tone="ok">Signed in — pick a plan above</Badge>
           )}
         </div>
+      </section>
 
-        <p className="mt-8 text-center text-[11px] text-faint">
-          Clips are delivered for review and download. You post them yourself, in your own style.
-        </p>
-      </div>
+      {/* FAQ */}
+      <section id="faq" className="mx-auto max-w-6xl scroll-mt-20 px-4 pb-10 sm:px-6">
+        <div className="rounded-[20px] border border-line bg-panel p-5 shadow-card sm:p-7">
+          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-tally">FAQ</p>
+          <h2 className="mt-2 font-display text-xl font-bold tracking-tight text-white">Good to know before you buy.</h2>
+          <div className="mt-6 divide-y divide-line rounded-2xl border border-line bg-ink">
+            {[
+              {
+                id: 'retention',
+                q: 'How long do clips and recordings stay?',
+                a: 'Clips and raw recordings are each kept for 24 hours. Download what you want to keep before the window closes — expired media is not recoverable.',
+              },
+              {
+                id: 'layouts',
+                q: 'What layouts can a clip be delivered in?',
+                a: 'Default Switch is a straight 16:9 cut of the live frame. The other eight layouts reframe for 9:16 vertical, including Follow Speaker, Letterbox + Blur, Punch-In, Split Screen, Auto Speaker Switch and the Twitch Desktop gameplay layout.',
+              },
+              {
+                id: 'changes',
+                q: 'Can I change my streamers mid-period?',
+                a: 'Yes — 2 changes per month are included with every plan. Need more than your plan includes? Add a slot for ₦5,500 for the same period.',
+              },
+              {
+                id: 'posting',
+                q: 'Do you auto-post to my accounts?',
+                a: 'No. Clips are delivered for you to review and download. You post them yourself, in your own style and on your own schedule.',
+              },
+            ].map((item) => {
+              const open = faqOpen === item.id;
+              return (
+                <div key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => setFaqOpen(open ? null : item.id)}
+                    className="flex w-full items-center justify-between gap-4 px-4 py-4 text-left"
+                  >
+                    <span className="text-sm font-semibold text-white">{item.q}</span>
+                    <ChevronDown
+                      className={`h-4 w-4 shrink-0 text-faint transition-transform ${open ? 'rotate-180 text-white' : ''}`}
+                    />
+                  </button>
+                  {open && <p className="px-4 pb-4 text-xs leading-relaxed text-dim">{item.a}</p>}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      <footer className="border-t border-line bg-panel">
+        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-6 text-xs text-faint sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <div className="flex items-center gap-3">
+            <Logo className="h-12 w-auto" />
+            <span>© {new Date().getFullYear()} Klypa · Live &amp; VOD Clipping Platform</span>
+          </div>
+          <span className="text-[11px]">Questions? Contact your workspace admin.</span>
+        </div>
+      </footer>
     </div>
   );
 };

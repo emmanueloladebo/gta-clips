@@ -700,8 +700,8 @@ Respond with valid JSON only."""
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         }
         if "openrouter.ai" in base_url:
-            headers["HTTP-Referer"] = "https://clipstudio.app"
-            headers["X-Title"] = settings.APP_NAME or "Clip Studio"
+            headers["HTTP-Referer"] = "https://klypa.app"
+            headers["X-Title"] = settings.APP_NAME or "Klypa"
         body: Dict[str, Any] = {
             "model": model_id,
             "messages": [

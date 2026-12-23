@@ -753,7 +753,7 @@ async def send_custom_email_to_clippers(
         title=payload.subject.strip(),
         message=payload.message.strip(),
         badge=(payload.badge or "UPDATE").strip(),
-        accent="#e11d48",
+        accent="#ff4d4d",
         cta_label=cta_label,
         cta_url=cta_url,
     )

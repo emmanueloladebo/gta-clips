@@ -64,7 +64,7 @@ export const TeamView: React.FC<TeamViewProps> = ({ streamers }) => {
   const [emailSubject, setEmailSubject] = useState('');
   const [emailMessage, setEmailMessage] = useState('');
   const [emailBadge, setEmailBadge] = useState('UPDATE');
-  const [emailCtaLabel, setEmailCtaLabel] = useState('Open Clip Studio');
+  const [emailCtaLabel, setEmailCtaLabel] = useState('Open Klypa');
   const [emailCtaUrl, setEmailCtaUrl] = useState('');
   const [sendingEmail, setSendingEmail] = useState(false);
 
@@ -272,7 +272,7 @@ export const TeamView: React.FC<TeamViewProps> = ({ streamers }) => {
       setEmailCtaUrl(baseUrl);
     } else if (preset === 'trial') {
       setEmailBadge('TRIAL');
-      setEmailSubject('Quick check-in on your Clip Studio trial');
+      setEmailSubject('Quick check-in on your Klypa trial');
       setEmailMessage(
         'Hope you are finding good clips! Let us know if you need any help or want to keep your access going before your trial ends.'
       );
@@ -282,7 +282,7 @@ export const TeamView: React.FC<TeamViewProps> = ({ streamers }) => {
       setEmailBadge('UPDATE');
       setEmailSubject('');
       setEmailMessage('');
-      setEmailCtaLabel('Open Clip Studio');
+      setEmailCtaLabel('Open Klypa');
       setEmailCtaUrl(baseUrl);
     }
   };

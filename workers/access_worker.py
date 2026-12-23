@@ -135,7 +135,7 @@ async def send_trial_expiry_reminders(db: AsyncSession) -> List[str]:
             time_str = f"{mins_left} minutes" if mins_left < 90 else f"about {round(mins_left / 60, 1)} hours"
             html = render_email(
                 subject,
-                f"Hi {user.username}, just a quick heads-up that your Clip Studio trial wraps up in {time_str}. "
+                f"Hi {user.username}, just a quick heads-up that your Klypa trial wraps up in {time_str}. "
                 "Download any clips you still need, or reach out to keep your access active.",
                 details=[
                     ("Account", user.username),

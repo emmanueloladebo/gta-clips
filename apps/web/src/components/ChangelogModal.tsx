@@ -13,7 +13,8 @@ import {
 } from 'lucide-react';
 
 export const CHANGELOG_VERSION = '2026-12-22b';
-export const CHANGELOG_STORAGE_KEY = 'liveclips_changelog_seen';
+export const CHANGELOG_STORAGE_KEY = 'klypa_changelog_seen';
+export const CHANGELOG_STORAGE_KEY_LEGACY = 'liveclips_changelog_seen';
 
 interface ChangelogModalProps {
   open: boolean;
@@ -105,7 +106,7 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ open, onClose })
             </div>
             <div>
               <h2 id="changelog-title" className="font-display text-base font-bold text-white">
-                What&apos;s New in Clip Studio
+                What&apos;s New in Klypa
               </h2>
               <p className="text-xs text-dim">Recent updates to your clipping workspace</p>
             </div>

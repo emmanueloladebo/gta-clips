@@ -208,7 +208,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   <div key={s.id} className={`${cardCls} relative overflow-hidden p-5`}>
                     <div className="relative flex items-center justify-between">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-tally/15 text-[11px] font-bold uppercase text-[#FF8A73]">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-tally/15 text-[11px] font-bold uppercase text-tally">
                           {s.display_name.slice(0, 2)}
                         </span>
                         <span className="truncate font-semibold text-white">{s.display_name}</span>

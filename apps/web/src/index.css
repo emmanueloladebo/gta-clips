@@ -3,65 +3,72 @@
 @tailwind utilities;
 
 /* ─────────────────────────────────────────────────────────────
-   Theme tokens
-   :root = warm paper (light) · .dark = studio night (default)
+   Klypa theme tokens
+   :root = light (soft lavender paper) · .dark = studio night (default)
+   Brand palette: #7B2CBF purple · #FF4D4D coral · #FFFFFF · #0D081A
    Values are "R G B" triplets so Tailwind can add opacity.
    ───────────────────────────────────────────────────────────── */
 :root {
   color-scheme: light;
 
-  --c-ink: 242 240 234;
-  --c-panel: 255 253 249;
-  --c-panel2: 247 244 238;
-  --c-raise: 238 234 226;
-  --c-line: rgba(35, 46, 49, 0.10);
-  --c-lineS: rgba(35, 46, 49, 0.18);
-  --c-fg: 32 42 45;
-  --c-dim: 89 99 103;
-  --c-faint: 133 140 142;
-  --c-accent: 25 124 120;
-  --c-accent-dim: 18 104 100;
-  --c-tally: 217 87 61;
-  --c-tally-dim: 185 68 49;
+  --c-ink: 247 244 252;
+  --c-rail: 243 239 250;
+  --c-panel: 255 255 255;
+  --c-panel2: 245 241 252;
+  --c-raise: 236 230 246;
+  --c-line: rgba(27, 18, 48, 0.10);
+  --c-lineS: rgba(27, 18, 48, 0.18);
+  --c-fg: 27 18 48;
+  --c-dim: 86 78 110;
+  --c-faint: 122 114 144;
+  --c-accent: 123 44 191;
+  --c-accent-dim: 100 34 163;
+  --c-accent-ink: 91 33 182;
+  --c-tally: 255 77 77;
+  --c-tally-dim: 229 61 61;
+  --c-tally-ink: 196 38 44;
 
   /* Status text colours used by the legacy slate/emerald/amber remaps. */
-  --c-ok: 4 120 87;
+  --c-ok: 5 122 85;
   --c-warn: 146 64 14;
   --c-danger: 190 18 60;
   --c-info: 3 105 161;
 
-  --shadow-card: 0 1px 2px rgba(31, 42, 45, 0.04), 0 8px 24px -18px rgba(31, 42, 45, 0.18);
-  --shadow-pop: 0 18px 48px -28px rgba(31, 42, 45, 0.28);
-  --scroll-thumb: rgba(35, 46, 49, 0.18);
-  --scroll-thumb-hover: rgba(35, 46, 49, 0.3);
+  --shadow-card: 0 1px 2px rgba(27, 18, 48, 0.05), 0 10px 26px -20px rgba(27, 18, 48, 0.22);
+  --shadow-pop: 0 22px 54px -30px rgba(27, 18, 48, 0.34);
+  --scroll-thumb: rgba(27, 18, 48, 0.18);
+  --scroll-thumb-hover: rgba(27, 18, 48, 0.3);
 }
 
 .dark {
   color-scheme: dark;
 
-  --c-ink: 11 14 15;
-  --c-panel: 19 23 25;
-  --c-panel2: 23 28 30;
-  --c-raise: 29 35 37;
-  --c-line: rgba(233, 231, 225, 0.10);
-  --c-lineS: rgba(233, 231, 225, 0.22);
-  --c-fg: 233 231 225;
-  --c-dim: 162 171 173;
-  --c-faint: 124 133 135;
-  --c-accent: 58 175 168;
-  --c-accent-dim: 44 145 139;
-  --c-tally: 228 103 75;
-  --c-tally-dim: 198 80 58;
+  --c-ink: 13 8 26;          /* #0D081A */
+  --c-rail: 9 6 20;          /* deeper studio rail */
+  --c-panel: 19 14 33;
+  --c-panel2: 25 19 43;
+  --c-raise: 35 27 58;
+  --c-line: rgba(255, 255, 255, 0.075);
+  --c-lineS: rgba(255, 255, 255, 0.16);
+  --c-fg: 247 245 252;
+  --c-dim: 169 164 192;
+  --c-faint: 124 119 146;
+  --c-accent: 123 44 191;    /* #7B2CBF */
+  --c-accent-dim: 100 34 163;
+  --c-accent-ink: 190 148 255;
+  --c-tally: 255 77 77;      /* #FF4D4D */
+  --c-tally-dim: 229 61 61;
+  --c-tally-ink: 255 108 108;
 
-  --c-ok: 111 219 172;
-  --c-warn: 240 192 112;
-  --c-danger: 244 154 168;
-  --c-info: 124 198 240;
+  --c-ok: 74 222 128;
+  --c-warn: 251 191 36;
+  --c-danger: 255 107 110;
+  --c-info: 147 197 253;
 
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.45), 0 10px 28px -20px rgba(0, 0, 0, 0.75);
-  --shadow-pop: 0 20px 52px -28px rgba(0, 0, 0, 0.85);
-  --scroll-thumb: rgba(233, 231, 225, 0.16);
-  --scroll-thumb-hover: rgba(233, 231, 225, 0.28);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 14px 34px -24px rgba(0, 0, 0, 0.75);
+  --shadow-pop: 0 26px 66px -32px rgba(0, 0, 0, 0.88);
+  --scroll-thumb: rgba(255, 255, 255, 0.14);
+  --scroll-thumb-hover: rgba(255, 255, 255, 0.26);
 }
 
 html,
@@ -82,12 +89,12 @@ body {
 }
 
 ::selection {
-  background: rgb(var(--c-accent) / 0.22);
+  background: rgb(var(--c-accent) / 0.35);
   color: rgb(var(--c-fg));
 }
 
 :focus-visible {
-  outline: 2px solid rgb(var(--c-accent) / 0.55);
+  outline: 2px solid rgb(var(--c-accent) / 0.7);
   outline-offset: 2px;
 }
 
@@ -107,6 +114,17 @@ body {
   background: var(--scroll-thumb-hover);
 }
 
+/* Theme-aware logo swap: dark lockup on light surfaces, white on dark. */
+.klypa-logo-on-dark {
+  display: none;
+}
+.dark .klypa-logo-on-dark {
+  display: block;
+}
+.dark .klypa-logo-on-light {
+  display: none;
+}
+
 @layer utilities {
   .app-canvas {
     background-color: rgb(var(--c-ink));
@@ -119,6 +137,20 @@ body {
   }
   .app-canvas .shadow-pop {
     box-shadow: var(--shadow-pop);
+  }
+
+  /* Readable brand text on both canvases (filled buttons keep full brand fills). */
+  .app-canvas .text-accent {
+    color: rgb(var(--c-accent-ink));
+  }
+  .app-canvas .hover\:text-accent:hover {
+    color: rgb(var(--c-accent-ink));
+  }
+  .app-canvas .text-tally {
+    color: rgb(var(--c-tally-ink));
+  }
+  .app-canvas .hover\:text-tally:hover {
+    color: rgb(var(--c-tally-ink));
   }
 
   /* Legacy palette remaps so both themes read correctly. */
@@ -135,13 +167,16 @@ body {
   .app-canvas .text-slate-600 {
     color: rgb(var(--c-faint));
   }
-  .app-canvas .text-emerald-300 {
+  .app-canvas .text-emerald-300,
+  .app-canvas .text-emerald-400 {
     color: rgb(var(--c-ok));
   }
-  .app-canvas .text-amber-300 {
+  .app-canvas .text-amber-300,
+  .app-canvas .text-amber-400 {
     color: rgb(var(--c-warn));
   }
-  .app-canvas .text-rose-300 {
+  .app-canvas .text-rose-300,
+  .app-canvas .text-rose-400 {
     color: rgb(var(--c-danger));
   }
   .app-canvas .text-sky-300 {
@@ -150,56 +185,52 @@ body {
   .app-canvas .media-contrast .text-white {
     color: #fff;
   }
+  /* Coral filled actions and buttons use near-black type for contrast. */
   .app-canvas .button-contrast,
+  .app-canvas .bg-tally.text-white,
   .app-canvas .brand-mark {
-    color: #fff;
+    color: #150a12;
   }
   .app-canvas .brand-story .text-white {
     color: #fff;
   }
 
-  /* On the deep canvas the coral button reads better with near-black type. */
-  .dark .app-canvas .bg-tally.button-contrast,
-  .dark .app-canvas .bg-tally.text-white {
-    color: #120d0b;
-  }
-
-  /* A 40%-opacity coral button turns muddy brown on the dark canvas. */
   .dark .app-canvas .bg-tally.text-white:disabled,
   .dark .app-canvas .bg-tally.button-contrast:disabled {
     background-color: rgb(var(--c-raise));
     color: rgb(var(--c-faint));
     opacity: 1;
   }
-
-  /* The sign-in story panel sits on a deep teal instead of a full-bleed bright one. */
-  .dark .brand-story {
-    background-color: #0f3b38;
+  .app-canvas .bg-tally.text-white:disabled,
+  .app-canvas .bg-tally.button-contrast:disabled {
+    background-color: rgb(var(--c-raise));
+    color: rgb(var(--c-faint));
+    opacity: 1;
   }
 
   /* Tinted badges: light shades are unreadable on a dark canvas. */
   .dark .bg-slate-100 {
-    background-color: rgba(233, 231, 225, 0.07);
+    background-color: rgba(255, 255, 255, 0.06);
   }
   .dark .border-slate-200 {
-    border-color: rgba(233, 231, 225, 0.16);
+    border-color: rgba(255, 255, 255, 0.14);
   }
   .dark .text-slate-700 {
-    color: #c7cfd0;
+    color: #d6d0e4;
   }
 
   .dark .bg-orange-50 {
-    background-color: rgba(251, 146, 60, 0.14);
+    background-color: rgba(255, 77, 77, 0.13);
   }
   .dark .border-orange-200 {
-    border-color: rgba(251, 146, 60, 0.28);
+    border-color: rgba(255, 77, 77, 0.28);
   }
   .dark .text-orange-800 {
-    color: #f6b07a;
+    color: #ff8f8f;
   }
 
   .dark .bg-amber-50 {
-    background-color: rgba(245, 185, 66, 0.14);
+    background-color: rgba(245, 185, 66, 0.13);
   }
   .dark .border-amber-200 {
     border-color: rgba(245, 185, 66, 0.28);
@@ -210,55 +241,55 @@ body {
   }
 
   .dark .bg-emerald-50 {
-    background-color: rgba(52, 211, 153, 0.12);
+    background-color: rgba(74, 222, 128, 0.12);
   }
   .dark .border-emerald-200 {
-    border-color: rgba(52, 211, 153, 0.28);
+    border-color: rgba(74, 222, 128, 0.28);
   }
   .dark .text-emerald-800,
   .dark .text-emerald-700 {
-    color: #7fe3b4;
+    color: #7ee2a8;
   }
 
   .dark .bg-teal-50 {
-    background-color: rgba(45, 212, 191, 0.12);
+    background-color: rgba(123, 44, 191, 0.20);
   }
   .dark .border-teal-200 {
-    border-color: rgba(45, 212, 191, 0.28);
+    border-color: rgba(123, 44, 191, 0.36);
   }
   .dark .text-teal-800 {
-    color: #6fdcd4;
+    color: #c7a4ff;
   }
 
   .dark .bg-cyan-50 {
-    background-color: rgba(34, 211, 238, 0.12);
+    background-color: rgba(125, 211, 252, 0.12);
   }
   .dark .border-cyan-200 {
-    border-color: rgba(34, 211, 238, 0.28);
+    border-color: rgba(125, 211, 252, 0.28);
   }
   .dark .text-cyan-800 {
-    color: #7bddeb;
+    color: #9bd9f5;
   }
 
   .dark .bg-sky-50 {
-    background-color: rgba(56, 189, 248, 0.12);
+    background-color: rgba(125, 211, 252, 0.12);
   }
   .dark .border-sky-200 {
-    border-color: rgba(56, 189, 248, 0.28);
+    border-color: rgba(125, 211, 252, 0.28);
   }
   .dark .text-sky-700 {
     color: #8cc9f2;
   }
 
   .dark .bg-rose-50 {
-    background-color: rgba(244, 114, 140, 0.12);
+    background-color: rgba(255, 107, 110, 0.12);
   }
   .dark .border-rose-200 {
-    border-color: rgba(244, 114, 140, 0.28);
+    border-color: rgba(255, 107, 110, 0.28);
   }
   .dark .text-rose-800,
   .dark .text-rose-700 {
-    color: #f49ba9;
+    color: #ff9da0;
   }
 
   .dark .bg-violet-50 {
@@ -286,5 +317,24 @@ body {
   }
   .no-scrollbar::-webkit-scrollbar {
     display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .klypa-rule {
+    background: linear-gradient(90deg, #7b2cbf 0%, #ff4d4d 100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
