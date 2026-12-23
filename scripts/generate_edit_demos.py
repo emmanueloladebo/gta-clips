@@ -238,6 +238,9 @@ def main() -> None:
             ("white_flare", "white-flare", 0.35),
             ("speaker_spotlight", "speaker-spotlight", 0.9),
         )
+        requested = set(sys.argv[1:])
+        if requested:
+            demos = tuple(item for item in demos if item[1] in requested)
         for key, slug, poster_at in demos:
             raw_finish = tmp / f"{slug}-full.mp4"
             if not apply_edit_template(

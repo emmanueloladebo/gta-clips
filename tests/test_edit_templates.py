@@ -51,7 +51,13 @@ def test_edit_filters_are_distinct_and_composable():
     assert punch != flare != spotlight
     assert "rgbashift" in punch and "eq=contrast" in punch
     assert "blend=all_mode=screen" in flare and "noise" in flare and "vignette" in flare
-    assert "crop=760:420" in spotlight and "overlay=160:400" in spotlight
+    # Speaker Spotlight: full-width stacked panels (Twitch-desktop geometry),
+    # same width with no gap, and a face-centered crop expression.
+    assert "scale=1080:480" in spotlight
+    assert "overlay=0:380" in spotlight
+    assert "overlay=0:860" in spotlight
+    assert "overlay=160:400" not in spotlight
+    assert "crop=1080:1060" in spotlight
     # Finishing edits must not touch the headline band: it is cut off and
     # re-overlaid after the picture pass.
     assert "crop=1080:380:0:0[top]" in punch
@@ -69,8 +75,9 @@ def test_build_edit_filter_handles_plain_landscape():
     assert "[final_v]" in punch
     assert "[final_v]" in flare
     # Speaker Spotlight always recomposes to a vertical spotlight canvas.
-    assert "split=2[for_bg][for_src]" in spotlight
-    assert "scale=1080:1920" in spotlight
+    assert "split=3[for_main][for_mainbg][for_spot]" in spotlight
+    assert "scale=1080:480" in spotlight
+    assert "pad=1080:1920:0:480" in spotlight
 
 
 def test_output_spec_speaker_spotlight_is_vertical():
@@ -78,6 +85,60 @@ def test_output_spec_speaker_spotlight_is_vertical():
     assert worker._output_spec("switch_default") == ("1920x1080", "16:9")
     assert worker._output_spec("square") == ("1080x1920", "9:16")
     assert worker._output_spec("switch_default", EDIT_SPEAKER_SPOTLIGHT) == ("1080x1920", "9:16")
+
+
+def test_speaker_spotlight_tracks_mouth_motion_and_centers_face(tmp_path, monkeypatch):
+    """The active speaker is chosen by mouth-region motion, not frame center."""
+    import numpy as np
+    import workers.facecam_detector as fd_mod
+    from workers.facecam_detector import FacecamDetector
+
+    detector = FacecamDetector()
+    monkeypatch.setattr(detector, "probe_dimensions", lambda _p: (1080, 1920))
+
+    # 4 samples at 2fps, tracking frames are 720x1280.
+    frame_h, frame_w = 1280, 720
+    boxes = [(100, 300, 60, 80), (420, 300, 60, 80)]  # left, right face
+    frames = []
+    for i in range(4):
+        img = np.zeros((frame_h, frame_w, 3), dtype=np.uint8)
+        # Right guest's mouth area toggles every sample -> high motion.
+        if i % 2 == 0:
+            img[335:375, 432:468, :] = 255
+        frames.append(img)
+
+    class _Cascade:
+        def detectMultiScale(self, *_args, **_kwargs):
+            return boxes
+
+    detector.cascade = _Cascade()
+    monkeypatch.setattr(fd_mod.cv2, "imread", lambda p: frames[int(str(p).split("_")[-1].split(".")[0])])
+    monkeypatch.setattr(fd_mod.cv2, "cvtColor", lambda img, _code: img[:, :, 0])
+
+    def _fake_extract(_video, _start, _dur, fps=1.0, scale_width=None):
+        d = tmp_path / "frames"
+        d.mkdir(exist_ok=True)
+        files = []
+        for i in range(4):
+            f = d / f"f_{i:05d}.jpg"
+            f.write_bytes(b"x")
+            files.append(f)
+        return d, files
+
+    monkeypatch.setattr(detector, "_extract_interval_frames", _fake_extract)
+    clip_file = tmp_path / "clip.mp4"
+    clip_file.write_bytes(b"x")
+
+    track, reason = detector.build_speaker_spotlight_track(str(clip_file), 0, 2.0)
+    assert reason == "tracked"
+    assert track is not None
+    assert track["crop_w"] % 2 == 0 and track["crop_h"] % 2 == 0
+    assert track["crop_w"] <= 1080 and track["crop_h"] <= 480
+    assert track["switch_times"], "expected a switch to the moving-mouth guest"
+    # Crop x expression should move toward the right guest's x region after switching.
+    assert "t" in track["x_expr"]
+    assert track["enable_expr"] != "0"
+    assert "between(t," in track["enable_expr"]
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")

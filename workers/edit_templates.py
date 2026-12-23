@@ -7,8 +7,11 @@ effects are mixed from small original WAV loops in workers/assets/sfx.
 """
 from __future__ import annotations
 
+import array
 import logging
+import os
 import subprocess
+import wave
 from pathlib import Path
 
 from packages.shared.config import settings
@@ -70,78 +73,117 @@ def _flare_chain(in_label: str, out_label: str) -> str:
     )
 
 
-def _speaker_spotlight_filter(layout_key: str, width: int, height: int) -> str:
+SPOTLIGHT_H = 480
+MAIN_PANEL_H = OUTPUT_H - HEADLINE_BAND_H - SPOTLIGHT_H  # 1060, like Twitch desktop
+
+
+def _speaker_spotlight_filter(
+    layout_key: str,
+    width: int,
+    height: int,
+    speaker_track: dict | None = None,
+) -> str:
     """
-    Recompose a clip as a vertical Speaker Spotlight frame:
+    Recompose a clip as full-width stacked panels, matching the Twitch desktop
+    geometry but with a tracking active-speaker spotlight on top:
 
     - top band (0..380): original headline strip, preserved untouched
-    - spotlight (160..920 x 400..820): active speaker crop that slides between
-      the left and right guest every 3 seconds, with a white flare on the switch
-    - main screen (840..1920): both guests kept visible on a blurred backdrop
+    - spotlight (0..1080 x 380..860): face-centered active speaker crop
+    - main screen (0..1080 x 860..1920): both guests kept visible, same width,
+      directly touching the spotlight with no gap
     """
     layout = (layout_key or "").lower()
     plain = layout == "switch_default"
-    w, h = OUTPUT_W, OUTPUT_H
+    w = OUTPUT_W
+    spot_h = SPOTLIGHT_H
+    spot_y = 0 if plain else HEADLINE_BAND_H
+    main_y = spot_y + spot_h
+    main_h = OUTPUT_H - main_y
     band = HEADLINE_BAND_H
 
-    # Source picture used for the main screen and the active-speaker crop.
-    if plain:
-        source_crop = "[for_src]null[src];"
-        top_chain = ""
-    elif layout == "square":
-        source_crop = (
-            f"[for_src]crop={SQUARE_CARD}:{SQUARE_CARD}:{SQUARE_X}:{SQUARE_Y},"
-            "setsar=1[src];"
-        )
-        top_chain = f"[for_top]crop={w}:{band}:0:0[top];"
+    # Spotlight crop: use the face-tracking plan when available, otherwise
+    # fall back to a smooth left/right pan at a sensible head height.
+    if speaker_track:
+        crop_w = int(speaker_track.get("crop_w") or 760)
+        crop_h = int(speaker_track.get("crop_h") or 338)
+        x_expr = str(speaker_track.get("x_expr") or "0")
+        y_expr = str(speaker_track.get("y_expr") or "0")
+        enable_expr = str(speaker_track.get("enable_expr") or "0")
     else:
-        source_crop = (
-            f"[for_src]crop={width}:{height - band}:0:{band},setsar=1[src];"
+        crop_w = min(width, max(2, int(round(width * 0.62)) // 2 * 2))
+        crop_h = min(height, max(2, int(round(crop_w / (w / float(spot_h)))) // 2 * 2))
+        max_x = max(0, width - crop_w)
+        x_expr = f"{max_x}*(0.5-0.5*cos(PI*mod(t,6)/3))"
+        y_fallback = max(0, min(height - crop_h, int(round(height * 0.48 - crop_h / 2.0))))
+        y_expr = str(y_fallback - (y_fallback % 2))
+        enable_expr = "lt(abs(mod(t,3)),0.16)"
+
+    if plain:
+        split_head = "[0:v]split=3[for_main][for_mainbg][for_spot];"
+        main_chain = (
+            f"[for_mainbg]scale={w}:{main_h}:force_original_aspect_ratio=increase,"
+            f"crop={w}:{main_h},gblur=sigma=26,setsar=1[mainbg];"
+            f"[for_main]scale={w}:{main_h}:force_original_aspect_ratio=decrease:"
+            "flags=lanczos,setsar=1[mainfg];"
+            "[mainbg][mainfg]overlay=x='(W-w)/2':y='(H-h)/2':format=auto[mainpanel];"
         )
-        top_chain = f"[for_top]crop={w}:{band}:0:0[top];"
+        top_chain = ""
+        headline_overlay = ""
+    else:
+        if layout == "square":
+            main_crop = (
+                f"crop={SQUARE_CARD}:{SQUARE_CARD}:{SQUARE_X}:{SQUARE_Y},"
+            )
+        else:
+            main_crop = f"crop={width}:{height - band}:0:{band},"
+        split_head = "[0:v]split=4[for_top][for_main][for_spot][for_bg];"
+        main_chain = (
+            f"[for_main]{main_crop}"
+            f"scale={w}:{main_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={w}:{main_h},setsar=1[mainpanel];"
+        )
+        top_chain = (
+            f"[for_top]crop={w}:{band}:0:0[top];"
+            f"[for_bg]scale={w}:{OUTPUT_H}:force_original_aspect_ratio=increase,"
+            f"crop={w}:{OUTPUT_H},gblur=sigma=30,setsar=1[canvas];"
+        )
+        headline_overlay = "[withtop][top]overlay=0:0:format=auto[final_frame];"
 
-    # Active speaker slides between left guest (x=0) and right guest (x=760)
-    # every 6 seconds: hold left, quick slide to right around t=2.5..2.85s,
-    # hold right, quick slide back around t=5.5..5.85s.
-    p = "mod(t,6)"
-    slide_x = (
-        f"760*if(lt({p},2.5),0,"
-        f"if(lt({p},2.85),sin(PI/2*({p}-2.5)/0.35),"
-        f"if(lt({p},5.5),1,"
-        f"if(lt({p},5.85),cos(PI/2*({p}-5.5)/0.35),0))))"
-    )
+    if plain:
+        canvas_chain = (
+            f"[mainpanel]pad={w}:{OUTPUT_H}:0:{main_y}:color=0x0D081A[canvas_main];"
+        )
+        overlay_canvas = "[canvas_main][spotpanel]overlay=0:0:format=auto[withspot];"
+        final_label = "withspot"
+    else:
+        canvas_chain = ""
+        overlay_canvas = (
+            f"[canvas][mainpanel]overlay=0:{main_y}:format=auto[with_main];"
+            "[with_main][spotpanel]overlay=0:"
+            f"{spot_y}:format=auto[withspot];"
+        )
+        final_label = "withspot"
 
-    split_head = (
-        "[0:v]split=2[for_bg][for_src];"
-        if plain
-        else "[0:v]split=3[for_top][for_bg][for_src];"
-    )
     chain = (
         f"{split_head}"
-        f"[for_bg]scale={w}:{h}:force_original_aspect_ratio=increase,"
-        f"crop={w}:{h},gblur=sigma=30,setsar=1[bg];"
         f"{top_chain}"
-        f"{source_crop}"
-        "[src]split=2[main_src][spot_src];"
-        "[main_src]scale=1032:800:force_original_aspect_ratio=decrease:flags=lanczos,"
-        "setsar=1[mainfg];"
-        "[bg]drawbox=x=0:y=840:w=1080:h=1080:color=black@0.30:t=fill[canvas];"
-        "[canvas][mainfg]overlay=x='(W-w)/2':y='840+(1080-h)/2':format=auto[withmain];"
-        "[spot_src]scale=1520:-2:flags=lanczos,"
-        f"crop=760:420:x='{slide_x}':y='(ih-oh)/2',setsar=1[spot];"
-        "[withmain]drawbox=x=148:y=388:w=784:h=444:color=black@0.55:t=fill[shadow];"
-        "[shadow][spot]overlay=160:400:format=auto[withspot];"
-        "[withspot]drawbox=x=160:y=400:w=760:h=420:color=white@0.88:t=4,"
-        "drawbox=x=160:y=400:w=760:h=420:color=white@0.34:t=fill:"
-        "enable='lt(abs(mod(t,3)),0.16)'[spotfin];"
+        f"{main_chain}"
+        f"[for_spot]crop={crop_w}:{crop_h}:x='{x_expr}':y='{y_expr}',"
+        f"scale={w}:{spot_h}:flags=lanczos,setsar=1,"
+        "drawbox=x=0:y=0:w=iw:h=ih:color=white@0.30:t=fill:"
+        f"enable='{enable_expr}'[spotpanel];"
+        f"{canvas_chain}"
+        f"{overlay_canvas}"
     )
     if plain:
         return chain + (
-            "[spotfin]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.18:t=fill,"
+            "[withspot]drawbox=x=0:y=0:w=iw:h=ih:color=black@0.14:t=fill,"
             "eq=contrast=1.06:saturation=1.12,unsharp=5:5:0.30:5:5:0.0[final_v]"
         )
     return chain + (
-        "[spotfin][top]overlay=0:0:format=auto[withtop];"
+        "[withspot]drawbox=x=0:y="
+        f"{spot_y + spot_h - 2}:w={w}:h=2:color=white@0.22:t=fill[withline];"
+        "[withline][top]overlay=0:0:format=auto[withtop];"
         "[withtop]eq=contrast=1.06:saturation=1.12,"
         "unsharp=5:5:0.30:5:5:0.0[final_v]"
     )
@@ -152,6 +194,7 @@ def build_edit_filter(
     layout_key: str = "square",
     width: int = OUTPUT_W,
     height: int = OUTPUT_H,
+    speaker_track: dict | None = None,
 ) -> str | None:
     """Return the FFmpeg filter_complex for one finishing template."""
     key = normalize_edit_style(template_key)
@@ -162,7 +205,7 @@ def build_edit_filter(
     plain = layout == "switch_default"
 
     if key == EDIT_SPEAKER_SPOTLIGHT:
-        return _speaker_spotlight_filter(layout, width, height)
+        return _speaker_spotlight_filter(layout, width, height, speaker_track=speaker_track)
 
     if plain:
         if key == EDIT_PUNCH_POP:
@@ -186,6 +229,46 @@ def build_edit_filter(
     return pre + fx + tail
 
 
+def _write_event_sfx(sfx_path: Path, event_times: list[float], duration: float, out_path: Path) -> bool:
+    """Place the short pop-whoosh at tracked speaker-switch times."""
+    try:
+        with wave.open(str(sfx_path), "rb") as w:
+            channels = w.getnchannels()
+            sr = w.getframerate()
+            sampwidth = w.getsampwidth()
+            frames = w.readframes(w.getnframes())
+        if sampwidth != 2 or channels < 1:
+            return False
+        samples = array.array("h")
+        samples.frombytes(frames)
+        total_frames = int(max(0.1, duration) * sr)
+        out = array.array("h", [0]) * (total_frames * channels)
+        clip_frames = min(len(samples) // channels, int(sr * 0.9))
+        segment = samples[: clip_frames * channels]
+        wrote = False
+        for event_time in sorted(event_times):
+            start_frame = max(0, int((float(event_time) - 0.05) * sr))
+            if start_frame >= total_frames:
+                continue
+            start = start_frame * channels
+            take = min(len(segment), total_frames * channels - start)
+            if take <= 0:
+                continue
+            out[start:start + take] = segment[:take]
+            wrote = True
+        if not wrote:
+            return False
+        with wave.open(str(out_path), "wb") as w:
+            w.setnchannels(channels)
+            w.setsampwidth(2)
+            w.setframerate(sr)
+            w.writeframes(out.tobytes())
+        return True
+    except Exception as exc:
+        logger.debug("Could not build event SFX track: %s", exc)
+        return False
+
+
 def apply_edit_template(
     input_file: str,
     output_file: str,
@@ -205,20 +288,57 @@ def apply_edit_template(
     key = normalize_edit_style(template_key)
     if not key:
         return False
-    filter_str = build_edit_filter(key, layout_key, width, height)
+    duration = max(0.05, float(duration_sec))
+
+    speaker_track = None
+    if key == EDIT_SPEAKER_SPOTLIGHT:
+        try:
+            from workers.facecam_detector import facecam_detector
+
+            speaker_track, reason = facecam_detector.build_speaker_spotlight_track(
+                input_file, 0.0, duration, panel_ratio=1080 / float(SPOTLIGHT_H)
+            )
+            if not speaker_track:
+                logger.info(
+                    "Speaker Spotlight using fallback pan for %s (%s)",
+                    Path(input_file).name,
+                    reason,
+                )
+        except Exception as exc:
+            logger.warning("Speaker Spotlight face tracking failed: %s", exc)
+            speaker_track = None
+
+    filter_str = build_edit_filter(
+        key, layout_key, width, height, speaker_track=speaker_track
+    )
     if not filter_str:
         return False
 
-    duration = max(0.05, float(duration_sec))
     cmd = ["ffmpeg", "-y", "-err_detect", "ignore_err", "-i", input_file]
 
     sfx_name, sfx_volume = SFX_FILES.get(key, ("", 0.0))
     sfx_path = SFX_DIR / sfx_name if sfx_name else None
-    use_sfx = bool(sfx_path and sfx_path.exists())
+    temp_event_sfx: Path | None = None
+    use_loop_sfx = False
+    use_event_sfx = False
+
+    if sfx_path and sfx_path.exists():
+        if key == EDIT_SPEAKER_SPOTLIGHT and speaker_track is not None:
+            switch_times = speaker_track.get("switch_times") or []
+            if switch_times:
+                temp_event_sfx = Path(output_file).with_name(
+                    f".sfx_{Path(output_file).stem}_{os.getpid()}.wav"
+                )
+                use_event_sfx = _write_event_sfx(sfx_path, switch_times, duration, temp_event_sfx)
+        else:
+            use_loop_sfx = True
 
     audio_map = "0:a?"
-    if use_sfx:
+    if use_loop_sfx:
         cmd += ["-stream_loop", "-1", "-i", str(sfx_path)]
+    elif use_event_sfx and temp_event_sfx is not None:
+        cmd += ["-i", str(temp_event_sfx)]
+    if use_loop_sfx or use_event_sfx:
         audio_filter = (
             f"[1:a]volume={sfx_volume},atrim=0:{duration:.3f},asetpts=PTS-STARTPTS[sfx];"
             "[0:a]aresample=async=1:first_pts=0[orig];"
@@ -260,3 +380,9 @@ def apply_edit_template(
     except Exception as exc:
         logger.warning("Edit template %s errored for %s: %s", key, Path(input_file).name, exc)
         return False
+    finally:
+        if temp_event_sfx is not None:
+            try:
+                temp_event_sfx.unlink(missing_ok=True)
+            except OSError:
+                pass

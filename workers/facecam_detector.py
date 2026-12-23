@@ -190,17 +190,27 @@ class FacecamDetector:
             logger.debug(f"ffprobe dimension lookup failed for {video_path}: {e}")
         return 0, 0
 
-    def _extract_interval_frames(self, video_path: str, start_sec: float, duration_sec: float, fps: float = 1.0):
+    def _extract_interval_frames(
+        self,
+        video_path: str,
+        start_sec: float,
+        duration_sec: float,
+        fps: float = 1.0,
+        scale_width: Optional[int] = None,
+    ):
         """Extract evenly-spaced sample frames across the clip window in one ffmpeg pass."""
         tmp_dir = Path(settings.SCRATCH_DIR) / "faceframes" / f"track_{os.getpid()}_{int(time.time() * 1000)}"
         tmp_dir.mkdir(parents=True, exist_ok=True)
         pattern = str(tmp_dir / "f_%05d.jpg")
+        vf = f"fps={fps}"
+        if scale_width:
+            vf += f",scale={int(scale_width)}:-2"
         cmd = [
             "ffmpeg", "-y",
             "-ss", str(max(0.0, start_sec)),
             "-t", str(max(1.0, duration_sec)),
             "-i", video_path,
-            "-vf", f"fps={fps}",
+            "-vf", vf,
             "-q:v", "4",
             pattern
         ]
@@ -287,6 +297,246 @@ class FacecamDetector:
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
         return samples
+
+    def build_speaker_spotlight_track(
+        self,
+        video_path: str,
+        start_sec: float = 0.0,
+        duration_sec: float = 30.0,
+        panel_ratio: float = 1080 / 480,
+        sample_fps: float = 2.0,
+        max_control_points: int = 60,
+    ) -> Tuple[Optional[Dict], str]:
+        """
+        Build a face-centered, active-speaker crop for the Speaker Spotlight
+        panel.
+
+        Samples the rendered clip at 2 fps, tracks each detected face, and uses
+        mouth-region motion between samples to decide who is actually speaking.
+        A switch only happens after the other guest leads for two samples, so
+        lip movement noise never makes the spotlight flicker.
+
+        Returns a dict with:
+          crop_w, crop_h, x_expr, y_expr, switch_times, enable_expr, faces
+        or (None, reason) when no face could be tracked.
+        """
+        if not os.path.exists(video_path):
+            return None, "unavailable"
+        if not CV2_AVAILABLE or not self.cascade:
+            return None, "no_opencv"
+
+        W, H = self.probe_dimensions(video_path)
+        if W <= 0 or H <= 0:
+            return None, "no_dimensions"
+
+        # 720px tracking frames keep Haar detection fast while staying sharp
+        # enough for small faces inside the square guest card.
+        tmp_dir, frames = self._extract_interval_frames(
+            video_path, start_sec, duration_sec, sample_fps, scale_width=720
+        )
+        if not frames:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            return None, "no_frames"
+
+        samples = []  # list of (t, [face dicts with track id])
+        tracks: Dict[int, Dict] = {}
+        next_track_id = 1
+        prev_gray = None
+        try:
+            for idx, frame_file in enumerate(frames):
+                t = idx / sample_fps
+                img = cv2.imread(str(frame_file))
+                if img is None:
+                    samples.append((t, []))
+                    continue
+                fh_img, fw_img = img.shape[:2]
+                gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+                raw_faces = self.cascade.detectMultiScale(
+                    gray,
+                    scaleFactor=1.09,
+                    minNeighbors=5,
+                    minSize=(
+                        max(16, int(fw_img * 0.025)),
+                        max(16, int(fh_img * 0.025)),
+                    ),
+                )
+                face_entries: List[Dict] = []
+                for (fx, fy, fw, fh) in raw_faces:
+                    cx = ((fx + fw / 2.0) / fw_img)
+                    cy = ((fy + fh / 2.0) / fh_img)
+                    area = (fw * fh) / float(fw_img * fh_img)
+                    motion = 0.0
+                    if prev_gray is not None and prev_gray.shape == gray.shape:
+                        x0 = max(0, int(fx + fw * 0.16))
+                        x1 = min(fw_img, int(fx + fw * 0.84))
+                        y0 = max(0, int(fy + fh * 0.42))
+                        y1 = min(fh_img, int(fy + fh * 0.96))
+                        if x1 - x0 >= 3 and y1 - y0 >= 3:
+                            cur_roi = gray[y0:y1, x0:x1].astype("float32")
+                            prev_roi = prev_gray[y0:y1, x0:x1].astype("float32")
+                            motion = float(abs(cur_roi - prev_roi).mean())
+                    face_entries.append({
+                        "cx": cx,
+                        "cy": cy,
+                        "area": area,
+                        "motion": motion,
+                        "h_frac": fh / float(fh_img),
+                    })
+
+                # Greedy frame-to-frame association keeps left/right guests on
+                # stable track ids even when their heads move.
+                used_tracks = set()
+                assigned: List[Dict] = []
+                for face in sorted(face_entries, key=lambda f: f["area"], reverse=True):
+                    best_id = None
+                    best_dist = 0.18
+                    for tid, tr in tracks.items():
+                        if tid in used_tracks:
+                            continue
+                        if t - tr["last_t"] > 1.5:
+                            continue
+                        dist = math.hypot(face["cx"] - tr["last_x"], face["cy"] - tr["last_y"])
+                        ratio = face["area"] / max(tr["last_area"], 1e-6)
+                        if dist < best_dist and 0.35 <= ratio <= 2.8:
+                            best_dist = dist
+                            best_id = tid
+                    if best_id is None:
+                        best_id = next_track_id
+                        next_track_id += 1
+                        tracks[best_id] = {
+                            "last_x": face["cx"],
+                            "last_y": face["cy"],
+                            "last_area": face["area"],
+                            "last_t": t,
+                            "motion": 0.0,
+                            "seen": 0,
+                        }
+                    used_tracks.add(best_id)
+                    tr = tracks[best_id]
+                    tr["last_x"] = face["cx"]
+                    tr["last_y"] = face["cy"]
+                    tr["last_area"] = face["area"]
+                    tr["last_t"] = t
+                    tr["motion"] = 0.55 * tr["motion"] + 0.45 * face["motion"]
+                    tr["seen"] = tr.get("seen", 0) + 1
+                    face["track_id"] = best_id
+                    face["motion_ema"] = tr["motion"]
+                    assigned.append(face)
+                samples.append((t, assigned))
+                prev_gray = gray
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        all_faces = [f for _t, fs in samples for f in fs]
+        if not all_faces:
+            return None, "no_faces"
+
+        median_h_frac = sorted(f["h_frac"] for f in all_faces)[len(all_faces) // 2]
+        face_h_px = median_h_frac * H
+        crop_h = int(round(face_h_px * 4.2))
+        crop_h = max(int(H * 0.16), min(int(H * 0.42), crop_h))
+        crop_w = int(round(crop_h * panel_ratio))
+        if crop_w > W:
+            crop_w = W
+            crop_h = int(round(crop_w / panel_ratio))
+        crop_w -= crop_w % 2
+        crop_h -= crop_h % 2
+        crop_w = max(2, min(W, crop_w))
+        crop_h = max(2, min(H, crop_h))
+
+        # Choose the active track by mouth motion, with a 2-sample lead check.
+        active_tid: Optional[int] = None
+        pending_tid: Optional[int] = None
+        pending_count = 0
+        last_cx = W / 2.0
+        last_cy = H * 0.45
+        target_xs: List[int] = []
+        target_ys: List[int] = []
+        times: List[float] = []
+        switch_times: List[float] = []
+
+        for t, faces in samples:
+            if faces:
+                best = max(
+                    faces,
+                    key=lambda f: (
+                        f["motion_ema"] * (0.65 + 0.35 * min(2.0, math.sqrt(max(f["area"], 1e-6) / 0.02))),
+                        f["area"],
+                    ),
+                )
+                if active_tid is None:
+                    active_tid = best["track_id"]
+                elif best["track_id"] != active_tid:
+                    active_face = next((f for f in faces if f["track_id"] == active_tid), None)
+                    active_motion = active_face["motion_ema"] if active_face else 0.0
+                    if best["motion_ema"] > max(1.2, active_motion * 1.22):
+                        if pending_tid == best["track_id"]:
+                            pending_count += 1
+                        else:
+                            pending_tid = best["track_id"]
+                            pending_count = 1
+                        if pending_count >= 2:
+                            active_tid = best["track_id"]
+                            switch_times.append(round(t, 2))
+                            pending_tid = None
+                            pending_count = 0
+                    else:
+                        pending_tid = None
+                        pending_count = 0
+
+                active_face = next((f for f in faces if f["track_id"] == active_tid), None)
+                if active_face is None:
+                    active_face = best
+                last_cx = active_face["cx"] * W
+                last_cy = active_face["cy"] * H
+
+            target_xs.append(int(round(last_cx)))
+            target_ys.append(int(round(last_cy)))
+            times.append(round(t, 2))
+
+        # Smooth target center slightly so micro-jitter from Haar boxes does not
+        # wobble the spotlight between samples.
+        smooth_x: List[int] = []
+        smooth_y: List[int] = []
+        sx = float(target_xs[0])
+        sy = float(target_ys[0])
+        for tx, ty in zip(target_xs, target_ys):
+            sx = 0.45 * sx + 0.55 * tx if smooth_x else float(tx)
+            sy = 0.45 * sy + 0.55 * ty if smooth_y else float(ty)
+            smooth_x.append(int(round(sx)))
+            smooth_y.append(int(round(sy)))
+
+        crop_xs = [max(0, min(W - crop_w, x - crop_w // 2)) for x in smooth_x]
+        crop_ys = [max(0, min(H - crop_h, y - int(crop_h * 0.46))) for y in smooth_y]
+        crop_xs = [v - (v % 2) for v in crop_xs]
+        crop_ys = [v - (v % 2) for v in crop_ys]
+
+        # Downsample control points to keep the FFmpeg expression compact.
+        if len(times) > max_control_points:
+            step = int(math.ceil(len(times) / max_control_points))
+            times = times[::step]
+            crop_xs = crop_xs[::step]
+            crop_ys = crop_ys[::step]
+
+        x_expr = build_time_crop_expr(times, crop_xs)
+        y_expr = build_time_crop_expr(times, crop_ys)
+
+        flash_windows = [
+            f"between(t,{max(0.0, st - 0.12):.2f},{st + 0.20:.2f})"
+            for st in switch_times[:24]
+        ]
+        enable_expr = "+".join(flash_windows) if flash_windows else "0"
+
+        return {
+            "crop_w": crop_w,
+            "crop_h": crop_h,
+            "x_expr": x_expr,
+            "y_expr": y_expr,
+            "switch_times": switch_times,
+            "enable_expr": enable_expr,
+            "faces": len(all_faces),
+            "tracks": len(tracks),
+        }, "tracked"
 
     def build_follow_speaker_crop(
         self,

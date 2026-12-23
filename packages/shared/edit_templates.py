@@ -49,12 +49,13 @@ EDIT_TEMPLATE_META = (
     {
         "key": EDIT_SPEAKER_SPOTLIGHT,
         "name": "Speaker Spotlight",
-        "tagline": "Live active-speaker window above both guests",
+        "tagline": "Face-tracked active speaker window above both guests",
         "description": (
-            "A dedicated top spotlight shows the active guest while the main "
-            "screen keeps both speakers visible. Every three seconds the "
-            "spotlight slides to the other guest with a white flare and a soft "
-            "pop-whoosh."
+            "A full-width top spotlight follows the guest who is actually "
+            "speaking, tracked from their face and mouth movement, while the "
+            "main screen keeps both guests visible edge to edge. When the "
+            "speaker changes, the spotlight glides over with a white flare and "
+            "a soft pop-whoosh."
         ),
         "best_for": "Two-guest lives, co-host banter, square/desktop frames",
         "demo": "/demos/speaker-spotlight.mp4",
