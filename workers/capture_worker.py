@@ -5,6 +5,7 @@ Includes restart safety, scratch disk quota enforcement, and offline detection.
 import asyncio
 import logging
 import os
+import shlex
 import signal
 import subprocess
 from datetime import datetime, timezone, timedelta
@@ -57,6 +58,11 @@ def build_streamlink_args(
     return " ".join(parts)
 
 
+# A cookie that makes streamlink fail without writing media (TikTok 403/404) is
+# benched for this long before trying it again.
+COOKIE_FAILURE_COOLDOWN_SECONDS = 900
+
+
 class CaptureWorker:
     def __init__(self):
         self.active_processes: Dict[int, subprocess.Popen] = {}
@@ -64,6 +70,10 @@ class CaptureWorker:
         self.active_cookies: Dict[int, str] = {}
         # Maps a streamer id to the stream session its capture is writing.
         self.active_sessions: Dict[int, int] = {}
+        # Extra per-capture bookkeeping used to diagnose and recover failures.
+        self.active_capture_meta: Dict[int, Dict[str, Any]] = {}
+        # Cookies that failed without producing media, keyed to failure time.
+        self.cookie_failures: Dict[str, datetime] = {}
         # First moment each segment file was observed on disk, keyed by
         # (session_id, sequence_number). Used to anchor a segment to wall clock
         # within one poll interval instead of the slower 30s capture cycle.
@@ -78,6 +88,19 @@ class CaptureWorker:
             return settings.TIKTOK_SEGMENT_SECONDS
         return settings.SEGMENT_SECONDS
 
+    def _is_cookie_quarantined(self, cookie: str) -> bool:
+        failed_at = self.cookie_failures.get(cookie)
+        if failed_at is None:
+            return False
+        if (datetime.now(timezone.utc) - failed_at).total_seconds() >= COOKIE_FAILURE_COOLDOWN_SECONDS:
+            self.cookie_failures.pop(cookie, None)
+            return False
+        return True
+
+    def _quarantine_cookie(self, cookie: str) -> None:
+        if cookie:
+            self.cookie_failures[cookie] = datetime.now(timezone.utc)
+
     def _next_cookie(self, platform: str) -> str:
         """
         Pick the TikTok session cookie for a new capture.
@@ -89,16 +112,24 @@ class CaptureWorker:
             cookie per capture (spreads load across accounts), but once every
             cookie is reserved we reuse the least-loaded one instead of
             blocking the capture.
+          - A cookie whose capture failed without writing media (expired
+            session / 403) is skipped for a cooldown period. If none are left,
+            the capture runs unauthenticated instead of crash-looping on a bad
+            cookie.
 
         Returns:
-          - "" when no cookie is required (non-TikTok) or none are configured,
+          - "" when no cookie is required (non-TikTok), none are configured, or
+            every configured cookie is temporarily benched,
           - a cookie string otherwise.
         """
         if (platform or "").lower() != PlatformType.TIKTOK.value:
             return ""
-        pool = settings.tiktok_cookie_pool
+        pool = [
+            c for c in settings.tiktok_cookie_pool
+            if not self._is_cookie_quarantined(c)
+        ]
         if not pool:
-            # Nothing configured: attempt unauthenticated rather than block all.
+            # Nothing usable: attempt unauthenticated rather than block all.
             return ""
         in_use = [c for c in self.active_cookies.values() if c]
         for cookie in pool:
@@ -107,6 +138,54 @@ class CaptureWorker:
         # Every cookie is already reserved: reuse the least-loaded one so extra
         # concurrent TikTok captures are not blocked.
         return min(pool, key=lambda c: in_use.count(c))
+
+    def _capture_log_path(self, session_id: int) -> Path:
+        return self.scratch_dir / f"capture_sess_{session_id}.log"
+
+    def _capture_produced_data(self, meta: Optional[Dict[str, Any]]) -> bool:
+        """True when this capture attempt wrote real media before exiting."""
+        if not meta:
+            return True
+        session_id = meta.get("session_id")
+        started_at = meta.get("started_at")
+        if not session_id or not started_at:
+            return True
+        cutoff = started_at.timestamp() - 2
+        try:
+            for f in self.scratch_dir.glob(f"sess_{session_id}_seg_*.*"):
+                if f.suffix.lower() not in (".ts", ".mp4"):
+                    continue
+                try:
+                    st = f.stat()
+                except OSError:
+                    continue
+                if st.st_size > 50 * 1024 and st.st_mtime >= cutoff:
+                    return True
+        except OSError:
+            pass
+        return False
+
+    def _capture_error_tail(self, session_id: int) -> str:
+        """Last non-empty lines of the capture pipeline's stderr for logs."""
+        log_path = self._capture_log_path(session_id)
+        try:
+            with open(log_path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                fh.seek(max(0, size - 4096))
+                raw = fh.read().decode("utf-8", errors="replace")
+        except OSError:
+            return ""
+        lines = [line.strip() for line in raw.splitlines() if line.strip()]
+        if not lines:
+            return ""
+        text = " | ".join(lines[-2:])
+        for cookie in settings.tiktok_cookie_pool:
+            if cookie:
+                text = text.replace(cookie, "REDACTED")
+        if len(text) > 320:
+            text = text[:320] + "..."
+        return text
 
     async def startup_reconciliation(self) -> None:
         """
@@ -167,12 +246,33 @@ class CaptureWorker:
     async def check_and_capture_streamers(self) -> None:
         """Poll monitored streamers and manage capture lifecycles."""
         # Prune dead/finished capture processes
+        now = datetime.now(timezone.utc)
         dead_ids = [sid for sid, proc in self.active_processes.items() if proc.poll() is not None]
         for sid in dead_ids:
             proc = self.active_processes.pop(sid)
             self._terminate_process(proc)
             self.active_cookies.pop(sid, None)
-            logger.warning(f"Capture pipeline for streamer {sid} exited; will restart on next poll")
+            meta = self.active_capture_meta.pop(sid, None)
+            runtime = 0.0
+            if meta and meta.get("started_at"):
+                runtime = (now - meta["started_at"]).total_seconds()
+            tail = ""
+            if meta and meta.get("session_id"):
+                tail = self._capture_error_tail(meta["session_id"])
+            logger.warning(
+                f"Capture pipeline for streamer {sid} exited after {runtime:.0f}s; "
+                f"will restart on next poll" + (f" ({tail})" if tail else "")
+            )
+            cookie = (meta or {}).get("cookie") or ""
+            # Detection happens on the next poll, which can be minutes after the
+            # pipeline died, so judge the failure by whether it wrote any media,
+            # not by wall-clock runtime.
+            if cookie and not self._capture_produced_data(meta):
+                self._quarantine_cookie(cookie)
+                logger.warning(
+                    f"Capture cookie produced no media for streamer {sid}; "
+                    "benching it and falling back to another capture path"
+                )
 
         # Check scratch disk backpressure
         scratch_used, scratch_limit = storage_manager.get_scratch_usage()
@@ -271,11 +371,20 @@ class CaptureWorker:
         seg_pattern = str(self.scratch_dir / f"sess_{session_id}_seg_%03d.ts")
         sl = build_streamlink_args(platform, channel_url, capture=True, cookie=cookie)
         duration = segment_duration or self.segment_duration_for_platform(platform)
+        log_path = self._capture_log_path(session_id)
+        try:
+            if log_path.exists() and log_path.stat().st_size > 2_000_000:
+                log_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        log_arg = shlex.quote(str(log_path))
+        # Keep stderr for both halves of the pipe so a failure explains itself
+        # in the worker log instead of disappearing into /dev/null.
         cmd = (
-            f"{sl} | ffmpeg -y -fflags +discardcorrupt+genpts -err_detect ignore_err "
+            f"{sl} 2>>{log_arg} | ffmpeg -y -fflags +discardcorrupt+genpts -err_detect ignore_err "
             f"-i pipe:0 -c copy -f segment "
             f"-segment_time {duration} -segment_start_number {max(0, int(start_number))} "
-            f"-reset_timestamps 1 -avoid_negative_ts make_zero {seg_pattern}"
+            f"-reset_timestamps 1 -avoid_negative_ts make_zero {seg_pattern} 2>>{log_arg}"
         )
         try:
             proc = subprocess.Popen(
@@ -439,6 +548,12 @@ class CaptureWorker:
         if proc:
             self.active_processes[streamer.id] = proc
             self.active_sessions[streamer.id] = session.id
+            self.active_capture_meta[streamer.id] = {
+                "session_id": session.id,
+                "cookie": cookie or "",
+                "started_at": datetime.now(timezone.utc),
+                "start_number": start_number,
+            }
             if created_new_session:
                 try:
                     from packages.shared.notifications import notify_streamer_live
@@ -477,6 +592,7 @@ class CaptureWorker:
         if streamer.id in self.active_processes:
             self._terminate_process(self.active_processes.pop(streamer.id))
         self.active_sessions.pop(streamer.id, None)
+        self.active_capture_meta.pop(streamer.id, None)
         # Release the capture account so it can serve another streamer.
         self.active_cookies.pop(streamer.id, None)
 
