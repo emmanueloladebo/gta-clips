@@ -1,6 +1,8 @@
 """
 Storage Manager for Cloudflare R2 and Scratch Disk.
-Enforces 10 GiB hard limit, 8 GiB soft limit, presigned URLs, and 24h retention.
+Tracks the 10 GiB included tier and 8 GiB warning threshold, generates presigned
+URLs, and maintains 24h retention. R2 uploads are never blocked by the tier;
+usage above the included 10 GiB is billed by Cloudflare.
 """
 import os
 import shutil
@@ -17,7 +19,7 @@ from packages.shared.config import settings
 
 
 class QuotaExceededError(Exception):
-    """Raised when R2 or Scratch storage quota is exceeded."""
+    """Legacy exception retained for compatibility; R2 uploads are no longer blocked."""
     pass
 
 
@@ -173,28 +175,24 @@ class StorageManager:
         current_used, limit = self.get_scratch_usage()
         return (current_used + incoming_bytes) < limit
 
+    def _invalidate_r2_cache(self) -> None:
+        with self._r2_cache_lock:
+            self._r2_cache = None
+
     def upload_to_r2(self, local_path: str, r2_key: str, content_type: str = "video/mp4") -> str:
         """
-        Uploads a file to R2 with strict quota enforcement.
-        Returns the object key.
+        Upload a file to R2. The 10 GiB threshold is advisory only: uploads
+        continue above it and Cloudflare bills the overage. Returns the key.
         """
         file_path = Path(local_path)
         if not file_path.exists():
             raise FileNotFoundError(f"Local file not found: {local_path}")
 
-        file_size = file_path.stat().st_size
-        quota_status = self.check_r2_quota(incoming_bytes=file_size)
-
-        if quota_status["hard_limit_exceeded"]:
-            raise QuotaExceededError(
-                f"R2 Hard storage limit of {self.hard_limit / (1024**3):.1f} GiB would be exceeded! "
-                f"Current: {quota_status['current_used_bytes']} bytes, Required: {file_size} bytes."
-            )
-
         if self.mock_mode:
             dest = self.mock_r2_dir / r2_key
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(file_path, dest)
+            self._invalidate_r2_cache()
             return r2_key
 
         try:
@@ -204,6 +202,7 @@ class StorageManager:
                 Key=r2_key,
                 ExtraArgs={"ContentType": content_type}
             )
+            self._invalidate_r2_cache()
             return r2_key
         except ClientError as e:
             raise RuntimeError(f"Failed to upload to Cloudflare R2: {e}")
@@ -243,19 +242,112 @@ class StorageManager:
             raise RuntimeError(f"Failed to generate presigned URL: {e}")
 
     def delete_from_r2(self, r2_key: str) -> bool:
-        """Deletes an object from R2."""
+        """Delete one object from R2. S3 deletes are idempotent (missing = success)."""
+        if not r2_key:
+            return True
         if self.mock_mode:
             dest = self.mock_r2_dir / r2_key
-            if dest.exists():
-                dest.unlink()
+            try:
+                if dest.exists():
+                    dest.unlink()
+                self._invalidate_r2_cache()
                 return True
-            return False
+            except OSError:
+                return False
 
         try:
             self._s3_client.delete_object(Bucket=self.r2_bucket, Key=r2_key)
+            self._invalidate_r2_cache()
             return True
         except ClientError:
             return False
+
+    def list_r2_objects(self) -> list[Dict[str, Any]]:
+        """List every object in the R2 bucket with key, size, and LastModified."""
+        objects: list[Dict[str, Any]] = []
+        if self.mock_mode:
+            if self.mock_r2_dir.exists():
+                for p in self.mock_r2_dir.rglob("*"):
+                    if not p.is_file():
+                        continue
+                    try:
+                        st = p.stat()
+                    except OSError:
+                        continue
+                    objects.append({
+                        "key": p.relative_to(self.mock_r2_dir).as_posix(),
+                        "size": st.st_size,
+                        "last_modified": datetime.fromtimestamp(st.st_mtime, timezone.utc),
+                    })
+            return objects
+
+        if self._s3_client is None:
+            return objects
+        try:
+            paginator = self._s3_client.get_paginator("list_objects_v2")
+            for page in paginator.paginate(Bucket=self.r2_bucket):
+                for obj in page.get("Contents", []):
+                    last_modified = obj.get("LastModified")
+                    if isinstance(last_modified, datetime) and last_modified.tzinfo is None:
+                        last_modified = last_modified.replace(tzinfo=timezone.utc)
+                    objects.append({
+                        "key": obj.get("Key"),
+                        "size": int(obj.get("Size") or 0),
+                        "last_modified": last_modified,
+                    })
+        except Exception:
+            return []
+        return objects
+
+    def delete_many_from_r2(self, keys: Iterable[str]) -> tuple[set[str], set[str]]:
+        """
+        Batch-delete R2 keys. Returns (deleted_keys, failed_keys). Missing keys
+        count as deleted, matching S3/R2 idempotent delete semantics.
+        """
+        unique_keys = list(dict.fromkeys(k for k in keys if k))
+        deleted: set[str] = set()
+        failed: set[str] = set()
+        if not unique_keys:
+            return deleted, failed
+
+        if self.mock_mode:
+            for key in unique_keys:
+                dest = self.mock_r2_dir / key
+                try:
+                    if dest.exists():
+                        dest.unlink()
+                    deleted.add(key)
+                except OSError:
+                    failed.add(key)
+            self._invalidate_r2_cache()
+            return deleted, failed
+
+        if self._s3_client is None:
+            failed.update(unique_keys)
+            return deleted, failed
+
+        for start in range(0, len(unique_keys), 1000):
+            chunk = unique_keys[start:start + 1000]
+            try:
+                response = self._s3_client.delete_objects(
+                    Bucket=self.r2_bucket,
+                    Delete={
+                        "Objects": [{"Key": key} for key in chunk],
+                        "Quiet": True,
+                    },
+                )
+                errors = {
+                    err.get("Key")
+                    for err in (response.get("Errors") or [])
+                    if isinstance(err, dict) and err.get("Key")
+                }
+                failed.update(errors)
+                deleted.update(key for key in chunk if key not in errors)
+            except ClientError:
+                failed.update(chunk)
+        if deleted:
+            self._invalidate_r2_cache()
+        return deleted, failed
 
     def cleanup_expired_scratch_files(
         self,

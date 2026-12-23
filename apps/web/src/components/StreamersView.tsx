@@ -19,7 +19,42 @@ import {
   inputCls,
   selectCls,
   labelCls,
+  platformTone,
 } from '../ui';
+
+type StreamerPlatform = 'twitch' | 'tiktok' | 'youtube';
+
+const defaultLayoutFor = (platform: StreamerPlatform): ClipLayout =>
+  platform === 'twitch' || platform === 'youtube' ? 'switch_default' : 'square';
+
+const channelInputLabel = (platform: StreamerPlatform): string =>
+  platform === 'tiktok'
+    ? 'TikTok Username or Link'
+    : platform === 'youtube'
+      ? 'YouTube Handle, Channel ID, or Link'
+      : 'Twitch Username';
+
+const channelInputPlaceholder = (platform: StreamerPlatform): string =>
+  platform === 'tiktok'
+    ? 'e.g. enzo or https://www.tiktok.com/@enzo/live'
+    : platform === 'youtube'
+      ? 'e.g. @enzo or https://www.youtube.com/@enzo'
+      : 'e.g. enzo';
+
+const channelUrlPlaceholder = (platform: StreamerPlatform): string =>
+  platform === 'youtube'
+    ? 'e.g. https://www.youtube.com/@enzo/live'
+    : platform === 'tiktok'
+      ? 'e.g. https://www.tiktok.com/@enzo'
+      : 'e.g. https://twitch.tv/enzo';
+
+const channelHandleLabel = (s: Streamer): string => {
+  if (s.platform === 'youtube') {
+    if (s.channel_id.startsWith('@') || s.channel_id.startsWith('UC')) return s.channel_id;
+    return `@${s.channel_id}`;
+  }
+  return `@${s.channel_id}`;
+};
 
 const formatDurationShort = (iso?: string | null): string | null => {
   if (!iso) return null;
@@ -80,7 +115,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
   const [capturingId, setCapturingId] = useState<number | null>(null);
 
   // Form states for adding streamer
-  const [platform, setPlatform] = useState<'twitch' | 'tiktok'>('tiktok');
+  const [platform, setPlatform] = useState<StreamerPlatform>('tiktok');
   const [channelId, setChannelId] = useState('');
   const [channelUrl, setChannelUrl] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -94,23 +129,32 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
   // Form states for editing streamer
   const [editDisplayName, setEditDisplayName] = useState('');
   const [editChannelId, setEditChannelId] = useState('');
-  const [editPlatform, setEditPlatform] = useState<'twitch' | 'tiktok'>('twitch');
+  const [editPlatform, setEditPlatform] = useState<StreamerPlatform>('twitch');
   const [editChannelUrl, setEditChannelUrl] = useState('');
   const [editClipLayout, setEditClipLayout] = useState<ClipLayout>('square');
   const [editContentFocus, setEditContentFocus] = useState('');
   const [editGender, setEditGender] = useState<'auto' | 'male' | 'female'>('auto');
   const [isUpdating, setIsUpdating] = useState(false);
 
-  const buildChannelUrl = (p: 'twitch' | 'tiktok', id: string) =>
-    p === 'tiktok' ? `https://www.tiktok.com/@${id}` : `https://twitch.tv/${id}`;
+  const buildChannelUrl = (p: StreamerPlatform, id: string) => {
+    const raw = id.trim();
+    if (p === 'tiktok') return `https://www.tiktok.com/@${raw.replace(/^@/, '')}`;
+    if (p === 'youtube') {
+      if (/^https?:\/\//i.test(raw)) return raw;
+      if (raw.startsWith('@')) return `https://www.youtube.com/${raw}`;
+      if (/^UC[\w-]{20,}$/i.test(raw)) return `https://www.youtube.com/channel/${raw}`;
+      return `https://www.youtube.com/@${raw}`;
+    }
+    return `https://twitch.tv/${raw}`;
+  };
 
   const openEditModal = (s: Streamer) => {
     setEditingStreamer(s);
     setEditDisplayName(s.display_name);
     setEditChannelId(s.channel_id);
-    setEditPlatform((s.platform as 'twitch' | 'tiktok') || 'twitch');
+    setEditPlatform((s.platform as StreamerPlatform) || 'twitch');
     setEditChannelUrl(s.channel_url || '');
-    setEditClipLayout((s.clip_layout as ClipLayout) || (s.platform === 'twitch' ? 'switch_default' : 'square'));
+    setEditClipLayout((s.clip_layout as ClipLayout) || defaultLayoutFor(s.platform as StreamerPlatform));
     setEditContentFocus(s.content_focus || '');
     setEditGender(((s.gender as 'auto' | 'male' | 'female') || 'auto'));
   };
@@ -147,7 +191,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
       const computedUrl = channelUrl || buildChannelUrl(platform, channelId);
       await onAddStreamer({
         platform,
-        channel_id: channelId,
+        channel_id: channelId.trim(),
         channel_url: computedUrl,
         display_name: displayName,
         clip_layout: clipLayout,
@@ -216,7 +260,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
         title={isAdmin ? 'Streamer Allowlist' : 'Your Streamers'}
         subtitle={
           isAdmin
-            ? 'Monitor authorized TikTok and Twitch IRL channels for live talking streams.'
+            ? 'Monitor authorized TikTok, Twitch and YouTube channels for live streams.'
             : 'The channels you have access to. Live status and clip availability update automatically.'
         }
         actions={
@@ -257,7 +301,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
               {/* Header: Platform & Live badge */}
               <div className="flex items-center justify-between">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge tone="neutral">{s.platform}</Badge>
+                  <Badge tone={platformTone(s.platform).tone}>{platformTone(s.platform).label}</Badge>
                   <Badge tone="neutral">{clipLayoutLabel(s.clip_layout)}</Badge>
                 </div>
                 <Badge
@@ -277,7 +321,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                   rel="noreferrer"
                   className="text-xs text-dim hover:text-tally flex items-center gap-1 mt-0.5 transition-colors"
                 >
-                  <span>@{s.channel_id}</span>
+                  <span>{channelHandleLabel(s)}</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               </div>
@@ -287,7 +331,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                 <div className={`${insetCls} p-2.5 text-xs space-y-1`}>
                   <p className="font-medium text-white line-clamp-1">{s.stream_title || 'Live now'}</p>
                   <p className="text-[11px] text-emerald-300 font-semibold">
-                    {s.platform === 'tiktok' && s.viewer_count === 0
+                    {s.viewer_count === 0
                       ? 'Viewer count unavailable'
                       : `${s.viewer_count.toLocaleString()} viewers`}
                     {' '}&bull; Recording active
@@ -411,26 +455,25 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
             <select
               value={platform}
               onChange={(e: any) => {
-                const next = e.target.value as 'twitch' | 'tiktok';
+                const next = e.target.value as StreamerPlatform;
                 setPlatform(next);
-                // Twitch airs in landscape, so the straight cut is the default.
-                setClipLayout(next === 'twitch' ? 'switch_default' : 'square');
+                // Twitch and YouTube air in landscape, so the straight cut is the default.
+                setClipLayout(defaultLayoutFor(next));
               }}
               className={`${selectCls} w-full`}
             >
               <option value="tiktok">TikTok</option>
               <option value="twitch">Twitch (IRL)</option>
+              <option value="youtube">YouTube</option>
             </select>
           </div>
 
           <div>
-            <label className={labelCls}>
-              {platform === 'tiktok' ? 'TikTok Username or Link' : 'Twitch Username'}
-            </label>
+            <label className={labelCls}>{channelInputLabel(platform)}</label>
             <input
               type="text"
               required
-              placeholder={platform === 'tiktok' ? 'e.g. enzo or https://www.tiktok.com/@enzo/live' : 'e.g. enzo'}
+              placeholder={channelInputPlaceholder(platform)}
               value={channelId}
               onChange={(e) => setChannelId(e.target.value)}
               className={inputCls}
@@ -456,7 +499,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
               onChange={(e: any) => setClipLayout(e.target.value as ClipLayout)}
               className={`${selectCls} w-full`}
             >
-              <optgroup label={platform === 'twitch' ? 'Landscape — as it aired (16:9)' : 'Landscape (16:9)'}>
+              <optgroup label={platform === 'twitch' || platform === 'youtube' ? 'Landscape — as it aired (16:9)' : 'Landscape (16:9)'}>
                 {CLIP_LAYOUT_OPTIONS.filter((o) => clipLayoutAspect(o.value) === '16:9').map((option) => (
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
@@ -469,8 +512,8 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
             </select>
             <p className="text-[11px] text-faint mt-1">
               {CLIP_LAYOUT_OPTIONS.find((o) => o.value === clipLayout)?.desc}
-              {platform === 'twitch' && clipLayout === 'switch_default'
-                ? ' This is the Twitch default.'
+              {(platform === 'twitch' || platform === 'youtube') && clipLayout === 'switch_default'
+                ? ` This is the ${platform === 'youtube' ? 'YouTube' : 'Twitch'} default.`
                 : ''}
             </p>
           </div>
@@ -621,22 +664,25 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
             <label className={labelCls}>Platform</label>
             <select
               value={editPlatform}
-              onChange={(e: any) => setEditPlatform(e.target.value)}
+              onChange={(e: any) => {
+                const next = e.target.value as StreamerPlatform;
+                setEditPlatform(next);
+                setEditChannelUrl(buildChannelUrl(next, editChannelId));
+              }}
               className={`${selectCls} w-full`}
             >
               <option value="tiktok">TikTok</option>
               <option value="twitch">Twitch (IRL)</option>
+              <option value="youtube">YouTube</option>
             </select>
           </div>
 
           <div>
-            <label className={labelCls}>
-              {editPlatform === 'tiktok' ? 'TikTok Username' : 'Twitch Username'}
-            </label>
+            <label className={labelCls}>{channelInputLabel(editPlatform)}</label>
             <input
               type="text"
               required
-              placeholder="e.g. enzo"
+              placeholder={channelInputPlaceholder(editPlatform)}
               value={editChannelId}
               onChange={(e) => setEditChannelId(e.target.value)}
               className={inputCls}
@@ -647,7 +693,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
             <label className={labelCls}>Channel URL</label>
             <input
               type="url"
-              placeholder="e.g. https://www.tiktok.com/@enzo"
+              placeholder={channelUrlPlaceholder(editPlatform)}
               value={editChannelUrl}
               onChange={(e) => setEditChannelUrl(e.target.value)}
               className={inputCls}

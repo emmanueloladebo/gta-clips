@@ -1,7 +1,7 @@
 """
-Streamer Platform Adapters for TikTok and Twitch.
-Live status is resolved via official APIs where available and Streamlink as a
-universal capture-capability probe.
+Streamer Platform Adapters for TikTok, Twitch and YouTube.
+Live status is resolved via official/public metadata where available and
+Streamlink as a universal capture-capability probe.
 """
 import asyncio
 import json
@@ -29,6 +29,57 @@ def tiktok_live_url(value: str) -> str:
     """Build the canonical TikTok live URL for a username or URL input."""
     username = normalize_tiktok_username(value)
     return f"https://www.tiktok.com/@{username}/live"
+
+
+def normalize_youtube_channel(value: str) -> tuple[str, str]:
+    """
+    Extract a bare channel identifier and canonical live URL from a YouTube
+    handle (@name), channel ID (UC...), channel URL, live URL, or video URL.
+
+    Streamlink's YouTube plugin resolves both /@handle/live and
+    /channel/UC.../live, so channel-based inputs are normalized to those.
+    """
+    raw = (value or "").strip()
+    if not raw:
+        return "", ""
+
+    if not re.match(r"^https?://", raw, flags=re.IGNORECASE):
+        if "youtube.com/" in raw.lower() or "youtu.be/" in raw.lower():
+            raw = "https://" + raw.lstrip("/")
+
+    if re.match(r"^https?://", raw, flags=re.IGNORECASE):
+        match = re.search(r"youtube\.com/channel/(UC[\w-]+)", raw, flags=re.IGNORECASE)
+        if match:
+            channel_id = match.group(1)
+            return channel_id, f"https://www.youtube.com/channel/{channel_id}/live"
+
+        match = re.search(r"youtube\.com/(@[^/?#]+)", raw, flags=re.IGNORECASE)
+        if match:
+            handle = match.group(1)
+            return handle.lstrip("@"), f"https://www.youtube.com/{handle}/live"
+
+        match = re.search(r"youtube\.com/(c|user)/([^/?#]+)", raw, flags=re.IGNORECASE)
+        if match:
+            kind = match.group(1).lower()
+            name = match.group(2)
+            return name, f"https://www.youtube.com/{kind}/{name}/live"
+
+        match = re.search(
+            r"(?:youtube\.com/(?:live/|watch\?(?:.*&)?v=)|youtu\.be/)([\w-]{11})",
+            raw,
+            flags=re.IGNORECASE,
+        )
+        if match:
+            video_id = match.group(1)
+            return video_id, f"https://www.youtube.com/watch?v={video_id}"
+
+        clean = raw.split("?", 1)[0].rstrip("/")
+        return clean.rsplit("/", 1)[-1], raw
+
+    handle = raw.lstrip("@").strip()
+    if handle.upper().startswith("UC") and len(handle) >= 20:
+        return handle, f"https://www.youtube.com/channel/{handle}/live"
+    return handle, f"https://www.youtube.com/@{handle}/live"
 
 
 class TwitchAdapter:
@@ -229,6 +280,167 @@ async def _fetch_tiktok_room(username: str, live_url: str) -> Optional[Dict[str,
     }
 
 
+def _extract_youtube_player_response(html: str) -> Optional[Dict[str, Any]]:
+    """Read the ytInitialPlayerResponse JSON object from a YouTube page."""
+    if not html:
+        return None
+    match = re.search(r"ytInitialPlayerResponse[\"']?\s*\]?\s*=\s*(\{)", html)
+    if not match:
+        return None
+    try:
+        data, _ = json.JSONDecoder().raw_decode(html[match.start(1):])
+    except (ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _youtube_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        simple = value.get("simpleText")
+        if isinstance(simple, str):
+            return simple
+        runs = value.get("runs")
+        if isinstance(runs, list):
+            return "".join(
+                str(run.get("text") or "") for run in runs if isinstance(run, dict)
+            )
+    return ""
+
+
+def parse_youtube_live_html(html: str) -> Optional[Dict[str, Any]]:
+    """
+    Interpret YouTube's initial player response.
+
+    Returns a live/offline result when the page is conclusive, or None when
+    the page could not be parsed (consent wall, bot check) so the caller can
+    fall back to Streamlink.
+    """
+    data = _extract_youtube_player_response(html)
+    if not data:
+        return None
+
+    playability = data.get("playabilityStatus")
+    if not isinstance(playability, dict):
+        return None
+    status = str(playability.get("status") or "").upper()
+    reason = str(playability.get("reason") or "").lower()
+
+    microformat = (data.get("microformat") or {}).get("playerMicroformatRenderer") or {}
+    live_details = microformat.get("liveBroadcastDetails") or {}
+    is_live_now = live_details.get("isLiveNow")
+    details = data.get("videoDetails") or {}
+
+    is_live = bool(details.get("isLive")) or is_live_now is True
+    if is_live and status in ("", "OK"):
+        viewers = 0
+        try:
+            viewers = max(0, int(str(details.get("viewCount") or "0").replace(",", "")))
+        except (TypeError, ValueError):
+            viewers = 0
+        video_id = str(details.get("videoId") or "")
+        title = (
+            str(details.get("title") or "")
+            or _youtube_text(microformat.get("title"))
+            or "Live Stream"
+        )
+        return {
+            "is_live": True,
+            "title": title,
+            "game": "",
+            "viewers": viewers,
+            "session_id": video_id or None,
+            "uncertain": False,
+        }
+
+    offline_markers = (
+        "not currently live",
+        "not live",
+        "live event will begin",
+        "live event has ended",
+        "has ended",
+        "offline",
+        "video unavailable",
+        "video is not available",
+        "private video",
+    )
+    if (
+        is_live_now is False
+        or status == "LIVE_STREAM_OFFLINE"
+        or (status == "ERROR" and any(marker in reason for marker in offline_markers))
+    ):
+        return {
+            "is_live": False,
+            "title": None,
+            "game": None,
+            "viewers": 0,
+            "session_id": None,
+            "uncertain": False,
+        }
+
+    # Cloud IPs can trigger YouTube's sign-in/bot check. Report this as
+    # uncertain rather than offline so a live capture is never cancelled
+    # because the probe was blocked.
+    if status == "LOGIN_REQUIRED" or "not a bot" in reason:
+        return {
+            "is_live": False,
+            "title": None,
+            "game": None,
+            "viewers": 0,
+            "session_id": None,
+            "uncertain": True,
+        }
+    return None
+
+
+async def _fetch_youtube_live_metadata(url: str) -> Optional[Dict[str, Any]]:
+    """Fetch YouTube's public live page and parse the player response."""
+    if not url:
+        return None
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        ),
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    youtube_cookie = (settings.YOUTUBE_COOKIE or "").strip()
+    if youtube_cookie:
+        headers["Cookie"] = youtube_cookie
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            response = await client.get(url, headers=headers)
+            if response.status_code != 200:
+                return None
+            return parse_youtube_live_html(response.text)
+    except Exception:
+        return None
+
+
+class YouTubeAdapter:
+    """YouTube live adapter backed by public page metadata, with Streamlink fallback."""
+
+    async def check_live_status(self, channel_id_or_url: str) -> Dict[str, Any]:
+        _, url = normalize_youtube_channel(channel_id_or_url)
+        if not url:
+            return {
+                "is_live": False, "title": None, "game": None, "viewers": 0,
+                "session_id": None, "uncertain": True,
+            }
+        info = await _fetch_youtube_live_metadata(url)
+        if info is not None and not info.get("uncertain"):
+            return info
+        fallback = await check_streamlink_live(url)
+        if fallback.get("is_live"):
+            return fallback
+        if info is not None and info.get("uncertain"):
+            # The page was bot-checked, so an offline Streamlink answer is not
+            # trustworthy either; keep the probe inconclusive.
+            return info
+        return fallback
+
+
 async def check_streamlink_live(channel_url: str, cookie: Optional[str] = None) -> Dict[str, Any]:
     """
     Probe liveness using the streamlink CLI. Returns live metadata when a
@@ -245,8 +457,22 @@ async def check_streamlink_live(channel_url: str, cookie: Optional[str] = None) 
     conclusive_offline = False
     try:
         cmd = ["streamlink", "--json"]
-        session_cookie = (cookie if cookie is not None else settings.TIKTOK_COOKIE).strip()
-        if session_cookie and "tiktok.com" in channel_url:
+        url_lower = channel_url.lower()
+        if cookie is None:
+            if "tiktok.com" in url_lower:
+                session_cookie = settings.TIKTOK_COOKIE
+            elif "youtube.com" in url_lower or "youtu.be" in url_lower:
+                session_cookie = settings.YOUTUBE_COOKIE
+            else:
+                session_cookie = ""
+        else:
+            session_cookie = cookie
+        session_cookie = (session_cookie or "").strip()
+        if session_cookie and (
+            "tiktok.com" in url_lower
+            or "youtube.com" in url_lower
+            or "youtu.be" in url_lower
+        ):
             cmd += ["--http-header", f"Cookie={session_cookie}"]
         cmd.append(channel_url)
 
@@ -275,7 +501,18 @@ async def check_streamlink_live(channel_url: str, cookie: Optional[str] = None) 
                 "uncertain": False,
             }
         error_text = str(data.get("error") or "").lower()
-        if "no playable streams" in error_text:
+        offline_hints = (
+            "no playable streams",
+            "not currently live",
+            "not live",
+            "live event will begin",
+            "live event has ended",
+            "has ended",
+            "offline",
+            "video unavailable",
+            "video is not available",
+        )
+        if any(hint in error_text for hint in offline_hints):
             conclusive_offline = True
     except Exception:
         pass
@@ -292,6 +529,7 @@ async def check_streamlink_live(channel_url: str, cookie: Optional[str] = None) 
 
 twitch_adapter = TwitchAdapter()
 tiktok_adapter = TikTokAdapter()
+youtube_adapter = YouTubeAdapter()
 
 
 async def check_streamer_live(platform: str, channel_id: str, channel_url: str) -> Dict[str, Any]:
@@ -300,4 +538,6 @@ async def check_streamer_live(platform: str, channel_id: str, channel_url: str) 
         return await tiktok_adapter.check_live_status(channel_id or channel_url)
     if platform_key == PlatformType.TWITCH.value:
         return await twitch_adapter.check_live_status(channel_id)
+    if platform_key == PlatformType.YOUTUBE.value:
+        return await youtube_adapter.check_live_status(channel_url or channel_id)
     return await check_streamlink_live(channel_url)

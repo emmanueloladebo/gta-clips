@@ -582,7 +582,7 @@ PRONOUN & GENDER ACCURACY (MANDATORY):
 """
 
         return f"""MASTER PERSONA — THINK LIKE A VIRAL CLIPPER:
-You think like a top live-stream clipper who clips TikTok Live and Twitch streams every day — especially Nigerian streamers.
+You think like a top live-stream clipper who clips TikTok Live, Twitch and YouTube streams every day — especially Nigerian streamers.
 - You understand Nigerian stream culture, Pidgin, slang, banter, relationship drama, co-host shade, funny comebacks, and story-time hooks that pull 50k+ views on TikTok, Reels, and Shorts.
 - Spot the exact moments a real clipper would cut and post, and write headlines the way a real Nigerian/TikTok clipper writes them: natural, punchy, relatable, and impossible to scroll past.
 

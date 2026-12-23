@@ -54,7 +54,7 @@ export const clipLayoutAspect = (value?: string): '16:9' | '9:16' =>
 
 export interface Streamer {
   id: number;
-  platform: 'twitch' | 'tiktok';
+  platform: 'twitch' | 'tiktok' | 'youtube';
   channel_id: string;
   channel_url: string;
   display_name: string;

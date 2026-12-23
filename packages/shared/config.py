@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     TIKTOK_COOKIE_1: str = ""
     TIKTOK_COOKIE_2: str = ""
     TIKTOK_COOKIE_3: str = ""
+    # Optional YouTube cookie (name=value; name2=value2). Public YouTube live
+    # pages can trigger a bot check from cloud IPs; an authenticated cookie
+    # lets Streamlink resolve streams from the server.
+    YOUTUBE_COOKIE: str = ""
 
     # Audio Transcription (Deepgram)
     DEEPGRAM_API_KEY: str = ""

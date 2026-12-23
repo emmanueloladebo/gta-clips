@@ -7,6 +7,7 @@ from enum import Enum
 class PlatformType(str, Enum):
     TWITCH = "twitch"
     TIKTOK = "tiktok"
+    YOUTUBE = "youtube"
 
 
 class ClipLayout(str, Enum):

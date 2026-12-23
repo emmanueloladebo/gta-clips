@@ -101,6 +101,9 @@ export const platformTone = (platform?: string): { tone: Tone; tile: string; lab
   if (platform === 'tiktok') {
     return { tone: 'cyan', tile: 'bg-cyan-50 text-cyan-800 border-cyan-200', label: 'TikTok' };
   }
+  if (platform === 'youtube') {
+    return { tone: 'pink', tile: 'bg-rose-50 text-rose-800 border-rose-200', label: 'YouTube' };
+  }
   return { tone: 'neutral', tile: 'bg-slate-100 text-slate-700 border-slate-200', label: platform || '—' };
 };
 

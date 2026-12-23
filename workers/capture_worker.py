@@ -32,23 +32,33 @@ def build_streamlink_args(
 ) -> str:
     """
     Build the streamlink portion of a capture pipeline command.
-    TikTok exposes a single adaptive stream, Twitch offers named qualities.
-    A per-capture session cookie can be supplied for TikTok so each concurrent
-    capture uses a distinct account; falls back to TIKTOK_COOKIE when omitted.
+    TikTok exposes a single adaptive stream, while Twitch and YouTube offer
+    named qualities. A per-capture session cookie can be supplied for TikTok so
+    each concurrent capture uses a distinct account; falls back to
+    TIKTOK_COOKIE when omitted.
     """
     # TikTok's "best" resolves to h265_origin (HEVC inside FLV). FFmpeg cannot
     # demux HEVC-in-FLV ("Video codec (c) is not implemented"), so a capture
     # that selects it produces zero segments. Prefer TikTok's H.264 renditions,
     # which remux cleanly; streamlink skips any name that is not offered.
-    quality = "h264_origin,h264_hd,h264_sd,best" if (platform or "").lower() == PlatformType.TIKTOK.value else "720p60,720p,best"
+    platform_key = (platform or "").lower()
+    quality = "h264_origin,h264_hd,h264_sd,best" if platform_key == PlatformType.TIKTOK.value else "720p60,720p,best"
     parts = ["streamlink"]
     if capture:
         parts.append("--stdout")
     else:
         parts.append("--json")
-    session_cookie = (cookie if cookie is not None else settings.TIKTOK_COOKIE) or ""
-    session_cookie = session_cookie.strip()
-    if session_cookie and (platform or "").lower() == PlatformType.TIKTOK.value:
+    effective_cookie = cookie
+    if effective_cookie is None:
+        if platform_key == PlatformType.TIKTOK.value:
+            effective_cookie = settings.TIKTOK_COOKIE
+        elif platform_key == PlatformType.YOUTUBE.value:
+            effective_cookie = settings.YOUTUBE_COOKIE
+    session_cookie = (effective_cookie or "").strip()
+    if session_cookie and platform_key in (
+        PlatformType.TIKTOK.value,
+        PlatformType.YOUTUBE.value,
+    ):
         # Browser cookies contain double quotes. The command runs through a
         # shell, so unescaped quotes would be stripped and corrupt the header,
         # making TikTok reject every authenticated capture with 403.
@@ -125,7 +135,10 @@ class CaptureWorker:
             every configured cookie is temporarily benched,
           - a cookie string otherwise.
         """
-        if (platform or "").lower() != PlatformType.TIKTOK.value:
+        platform_key = (platform or "").lower()
+        if platform_key == PlatformType.YOUTUBE.value:
+            return (settings.YOUTUBE_COOKIE or "").strip()
+        if platform_key != PlatformType.TIKTOK.value:
             return ""
         pool = [
             c for c in settings.tiktok_cookie_pool
@@ -190,7 +203,7 @@ class CaptureWorker:
             or "stream ended" in line.lower()
         ]
         text = " | ".join(key_lines[-2:] if key_lines else lines[-2:])
-        for cookie in settings.tiktok_cookie_pool:
+        for cookie in [*settings.tiktok_cookie_pool, settings.YOUTUBE_COOKIE]:
             if cookie:
                 text = text.replace(cookie, "REDACTED")
         if len(text) > 320:
@@ -371,7 +384,7 @@ class CaptureWorker:
         """
         Pipes Streamlink into FFmpeg to segment live video into clean MPEG-TS chunks.
         MPEG-TS carries in-band SPS/PPS on every keyframe so mid-stream resolution
-        or codec-parameter changes on TikTok/Twitch never corrupt decoding.
+        or codec-parameter changes on TikTok/Twitch/YouTube never corrupt decoding.
 
         `start_number` continues the segment numbering after a capture restart.
         Without it ffmpeg would reuse sess_<id>_seg_000.ts, overwriting files

@@ -92,6 +92,18 @@ async def test_retention_clears_stale_r2_pointers_on_expired_clips(
     db_session.add(streamer)
     await db_session.flush()
 
+    expired_r2 = cleanup_worker.storage.mock_r2_dir / "clips" / "clip_expired.mp4"
+    expired_r2.parent.mkdir(parents=True, exist_ok=True)
+    expired_r2.write_bytes(b"expired")
+    expired_thumb = cleanup_worker.storage.mock_r2_dir / "thumbnails" / "thumb_expired.jpg"
+    expired_thumb.parent.mkdir(parents=True, exist_ok=True)
+    expired_thumb.write_bytes(b"thumb")
+    active_r2 = cleanup_worker.storage.mock_r2_dir / "clips" / "clip_active.mp4"
+    active_r2.parent.mkdir(parents=True, exist_ok=True)
+    active_r2.write_bytes(b"active")
+    active_thumb = cleanup_worker.storage.mock_r2_dir / "thumbnails" / "thumb_active.jpg"
+    active_thumb.write_bytes(b"active-thumb")
+
     expired_clip = Clip(
         streamer_id=streamer.id,
         title="Expired clip",
@@ -123,6 +135,10 @@ async def test_retention_clears_stale_r2_pointers_on_expired_clips(
         res = await cleanup_worker.execute_retention_sweep()
 
     assert res["clip_r2_pointers_cleared"] == 1
+    assert not expired_r2.exists()
+    assert not expired_thumb.exists()
+    assert active_r2.exists()
+    assert active_thumb.exists()
     await db_session.refresh(expired_clip)
     await db_session.refresh(active_clip)
     assert expired_clip.r2_key is None
@@ -133,6 +149,33 @@ async def test_retention_clears_stale_r2_pointers_on_expired_clips(
     assert expired_clip.id is not None
     assert active_clip.r2_key == "clips/clip_active.mp4"
     assert active_clip.r2_thumbnail_key == "thumbnails/thumb_active.jpg"
+
+
+@pytest.mark.asyncio
+async def test_retention_reconciles_orphan_r2_objects(db_session: AsyncSession, tmp_path):
+    """R2 objects with no DB rows are still deleted once past retention."""
+    cleanup_worker.storage.mock_mode = True
+    cleanup_worker.storage.mock_r2_dir = tmp_path / "mock_r2"
+    cleanup_worker.storage.mock_r2_dir.mkdir(parents=True, exist_ok=True)
+    cleanup_worker.storage.scratch_dir = tmp_path / "scratch"
+    cleanup_worker.storage.scratch_dir.mkdir(parents=True, exist_ok=True)
+
+    old_orphan = cleanup_worker.storage.mock_r2_dir / "clips" / "clip_orphan_old.mp4"
+    old_orphan.parent.mkdir(parents=True, exist_ok=True)
+    old_orphan.write_bytes(b"old")
+    old_ts = time.time() - (30 * 3600)
+    os.utime(old_orphan, (old_ts, old_ts))
+
+    fresh_orphan = cleanup_worker.storage.mock_r2_dir / "clips" / "clip_orphan_new.mp4"
+    fresh_orphan.write_bytes(b"new")
+
+    with patch("workers.cleanup_worker.AsyncSessionLocal", return_value=db_session):
+        res = await cleanup_worker.execute_retention_sweep()
+
+    assert not old_orphan.exists()
+    assert fresh_orphan.exists()
+    assert res["r2_reconciled_deleted_count"] >= 1
+    assert res["r2_deleted_count"] >= 1
 
 
 @pytest.mark.asyncio

@@ -10,6 +10,8 @@ SESSION_SECRET=REPLACE_WITH_STRONG_RANDOM_VALUE
 TWITCH_CLIENT_ID=
 TWITCH_CLIENT_SECRET=
 YOUTUBE_API_KEY=
+# Optional: YouTube cookie (name=value; name2=value2) for cloud IPs that get a bot check.
+YOUTUBE_COOKIE=
 DEEPGRAM_API_KEY=
 # Base STT language (en captures Nigerian Pidgin best; no Pidgin model exists).
 DEEPGRAM_LANGUAGE=en

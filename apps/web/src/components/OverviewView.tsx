@@ -17,7 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import { Streamer, Clip, Candidate, SystemMetrics, CostReport, StorageUsage, UserProfile } from '../types';
-import { PageHeader, StatCard, Badge, SectionTitle, cardCls, btnPrimary, btnGhost } from '../ui';
+import { PageHeader, StatCard, Badge, SectionTitle, cardCls, btnPrimary, btnGhost, platformTone } from '../ui';
 import { scoreTone } from '../score';
 import { relativeTime, timeLeft } from '../format';
 
@@ -246,10 +246,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                       })()}
                     </p>
                     <div className="relative mt-4 flex items-center justify-between border-t border-line pt-3 text-xs">
-                      <span className="capitalize text-faint">{s.platform}</span>
+                      <span className="text-faint">{platformTone(s.platform).label}</span>
                       <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
                         <Eye className="h-3.5 w-3.5 text-tally" />
-                        {s.platform === 'tiktok' && s.viewer_count === 0
+                        {s.viewer_count === 0
                           ? 'Viewers n/a'
                           : `${s.viewer_count.toLocaleString()} watching`}
                       </span>

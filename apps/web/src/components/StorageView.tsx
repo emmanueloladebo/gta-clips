@@ -70,7 +70,7 @@ export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerClea
         <StatCard
           label="Cloudflare R2 archive"
           value={`${r2UsedGb} GiB`}
-          hint={`${r2Percent}% of ${r2HardGb} GiB hard cap`}
+          hint={`${r2Percent}% of ${r2HardGb} GiB included tier · overage billed by Cloudflare`}
           icon={HardDrive}
           tone={
             storage?.r2_hard_limit_exceeded
@@ -94,7 +94,7 @@ export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerClea
         <SectionTitle
           right={
             <span className="font-mono text-sm font-bold text-white">
-              {r2UsedGb} / {r2HardGb} GiB
+              {r2UsedGb} / {r2HardGb} GiB included
             </span>
           }
         >
@@ -106,7 +106,8 @@ export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerClea
 
         <div className={`${cardCls} space-y-4 p-6`}>
           <p className="text-xs leading-relaxed text-dim">
-            10 GiB hard application ceiling with an 8 GiB soft warning threshold.
+            Cloudflare R2 includes 10 GiB per month. Uploads are never blocked — usage above 10 GiB
+            continues and is billed by Cloudflare. 8 GiB is the warning threshold.
           </p>
 
           {/* Multi-tier progress bar */}
@@ -131,17 +132,25 @@ export const StorageView: React.FC<StorageViewProps> = ({ storage, onTriggerClea
             </div>
             <div className="flex justify-between pt-1 text-[11px] text-faint">
               <span>0 GiB</span>
-              <span className="font-semibold text-amber-400">8 GiB Soft Threshold</span>
-              <span className="font-semibold text-rose-400">10 GiB Hard Cap</span>
+              <span className="font-semibold text-amber-400">8 GiB Warning</span>
+              <span className="font-semibold text-rose-400">10 GiB Included Tier</span>
             </div>
           </div>
 
-          {storage?.r2_soft_limit_exceeded && (
+          {storage?.r2_hard_limit_exceeded ? (
+            <div className="flex items-center gap-2 rounded-xl border border-rose-500/25 bg-rose-500/10 p-3 text-xs font-medium text-rose-300">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>
+                Above the 10 GiB included tier. Uploads continue normally; Cloudflare bills the extra
+                storage. Older clips are still purged after {mediaTtlHours} hours.
+              </span>
+            </div>
+          ) : storage?.r2_soft_limit_exceeded ? (
             <div className="flex items-center gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-xs font-medium text-amber-300">
               <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>Storage has reached the 8 GiB warning limit. Older clips will be prioritized for cleanup.</span>
+              <span>Storage is above the 8 GiB warning threshold. Uploads continue normally.</span>
             </div>
-          )}
+          ) : null}
         </div>
       </section>
 

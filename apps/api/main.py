@@ -48,7 +48,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=settings.APP_NAME,
-    description="Automated livestream capture (TikTok / Twitch IRL), AI highlight detection, vertical video editing, and publishing.",
+    description="Automated livestream capture (TikTok / Twitch / YouTube), AI highlight detection, vertical video editing, and publishing.",
     version="1.0.0",
     lifespan=lifespan
 )

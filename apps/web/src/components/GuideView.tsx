@@ -31,7 +31,7 @@ const SECTIONS: GuideSection[] = [
   {
     id: 'clip-layouts',
     title: 'Choose a clip layout',
-    lead: 'Every clip can be cut in more than one layout. Twitch clips arrive as a straight cut of the live frame. TikTok clips keep the vertical default.',
+    lead: 'Every clip can be cut in more than one layout. Twitch and YouTube clips arrive as a straight cut of the live frame. TikTok clips keep the vertical default.',
     body: [
       'Open a clip in Review to preview the other layouts and apply the one that suits the moment. Your choice is saved with that clip.',
     ],

@@ -1,9 +1,10 @@
 """
-Acceptance Test 7: Cloudflare R2 Storage Quotas and Presigned URLs.
-Verifies soft 8 GiB threshold alerts and hard 10 GiB upload blockage.
+Acceptance Test 7: Cloudflare R2 Storage thresholds and Presigned URLs.
+Verifies soft 8 GiB / 10 GiB threshold reporting while uploads continue above
+the included tier (Cloudflare bills the overage).
 """
 import pytest
-from packages.shared.storage import StorageManager, QuotaExceededError
+from packages.shared.storage import StorageManager
 
 
 def test_r2_upload_and_presigned_url(tmp_path):
@@ -69,14 +70,34 @@ def test_r2_quota_enforcement(tmp_path):
     assert quota["soft_limit_exceeded"]
     assert not quota["hard_limit_exceeded"]
 
-    # 3. Try to upload 1.5 MB: total 2.7 MB -> exceeds hard limit (2 MB) -> must raise QuotaExceededError!
+    # 3. Upload 1.5 MB: total 2.7 MB -> exceeds the 2 MB threshold, but uploads
+    #    continue and Cloudflare bills the overage.
     file_1500kb = tmp_path / "file_1500k.mp4"
     file_1500kb.write_bytes(b"\x00" * (1500 * 1024))
+    mgr.upload_to_r2(str(file_1500kb), "file3_above_tier.mp4")
+    assert (mgr.mock_r2_dir / "file3_above_tier.mp4").exists()
 
-    with pytest.raises(QuotaExceededError) as exc_info:
-        mgr.upload_to_r2(str(file_1500kb), "file3_too_large.mp4")
+    quota = mgr.check_r2_quota()
+    assert quota["hard_limit_exceeded"]
+    assert quota["current_used_bytes"] > mgr.hard_limit
 
-    assert "Hard storage limit" in str(exc_info.value)
+
+def test_r2_batch_delete_and_list(tmp_path):
+    mgr = StorageManager()
+    mgr.mock_mode = True
+    mgr.mock_r2_dir = tmp_path / "mock_r2"
+    (mgr.mock_r2_dir / "clips").mkdir(parents=True)
+    (mgr.mock_r2_dir / "clips" / "a.mp4").write_bytes(b"a")
+    (mgr.mock_r2_dir / "clips" / "b.mp4").write_bytes(b"b")
+
+    listed = mgr.list_r2_objects()
+    assert {item["key"] for item in listed} == {"clips/a.mp4", "clips/b.mp4"}
+
+    deleted, failed = mgr.delete_many_from_r2(["clips/a.mp4", "clips/missing.mp4"])
+    assert deleted == {"clips/a.mp4", "clips/missing.mp4"}
+    assert failed == set()
+    assert not (mgr.mock_r2_dir / "clips" / "a.mp4").exists()
+    assert (mgr.mock_r2_dir / "clips" / "b.mp4").exists()
 
 
 class _FakePaginator:

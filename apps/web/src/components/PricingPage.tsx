@@ -228,7 +228,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-dim">
                   Default Switch keeps the live frame exactly as it aired. Eight portrait layouts reframe
-                  it for vertical — TikTok battles get a live score bar.
+                  it for vertical — TikTok battles get a live score bar. Works with TikTok, Twitch and YouTube live streams.
                 </p>
               </div>
               <div className="flex items-center gap-2 rounded-xl border border-line bg-ink px-3 py-2.5 text-xs text-dim">
@@ -256,7 +256,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                 n: '01',
                 icon: Radio,
                 title: 'We record',
-                desc: 'Monitored streamers are recorded the moment they go live — TikTok and Twitch.',
+                desc: 'Monitored streamers are recorded the moment they go live — TikTok, Twitch and YouTube.',
               },
               {
                 n: '02',

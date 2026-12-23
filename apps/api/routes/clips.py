@@ -575,7 +575,7 @@ async def get_clip_posting_prompt(
 ) -> Dict[str, Any]:
     """
     Build a copy-paste AI posting prompt for a clip, including:
-    - Master persona prompt (Nigerian TikTok & Twitch clipper style)
+    - Master persona prompt (Nigerian TikTok, Twitch & YouTube clipper style)
     - Context ~5-8s before the clip starts and ~5-8s after it ends
     - Timestamped clip transcript with resolved speaker names
     - Clear instructions for 3 headlines + 1 hashtag-free caption
@@ -746,7 +746,7 @@ async def get_clip_posting_prompt(
 
     prompt = f"""MASTER PROMPT — NIGERIAN STREAM CLIPPER (VIRAL HEADLINES & CAPTION)
 
-Think like a top live-stream clipper who clips TikTok Live and Twitch streams every day — especially Nigerian streamers — with hundreds of viral videos pulling millions of views.
+Think like a top live-stream clipper who clips TikTok Live, Twitch and YouTube streams every day — especially Nigerian streamers — with hundreds of viral videos pulling millions of views.
 
 You understand Nigerian stream culture, Pidgin, slang, banter, relationship drama, co-host shade, funny comebacks, and story-time hooks that stop people scrolling on TikTok, Reels, and Shorts.
 
