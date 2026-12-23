@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy import select
 
 from packages.shared.enums import SegmentStatus, SessionStatus
 from packages.shared.models import Segment, Streamer, StreamSession, SystemConfig, Transcript
@@ -133,6 +134,70 @@ async def test_disabled_primary_falls_back_to_fast_groq_before_openrouter(
 
     assert len(highlights) == 1
     assert calls == ["Groq/GPT-OSS"]
+
+
+@pytest.mark.asyncio
+async def test_groq_failure_falls_back_to_fastrouter_before_openrouter(
+    db_session, mock_session_factory, monkeypatch
+):
+    settings_rows = {
+        "router_enabled": "false",
+        "primary_provider": "groq",
+        "groq_enabled": "true",
+        "fastrouter_enabled": "true",
+        "openrouter_enabled": "true",
+    }
+    for key, value in settings_rows.items():
+        row = (await db_session.execute(select(SystemConfig).where(SystemConfig.key == key))).scalar_one_or_none()
+        if row:
+            row.value = value
+        else:
+            db_session.add(SystemConfig(key=key, value=value))
+    await db_session.commit()
+
+    monkeypatch.setattr("workers.candidate_worker.AsyncSessionLocal", mock_session_factory)
+    worker = GroqCandidateWorker()
+    worker.router_api_key = "test-router"
+    worker.router_base_url = "https://router.invalid/v1"
+    worker.groq_api_key = "test-groq"
+    worker.groq_base_url = "https://groq.invalid/v1"
+    worker.fastrouter_api_key = "test-fastrouter"
+    worker.fastrouter_base_url = "https://api.fastrouter.ai/api/v1"
+    worker.fastrouter_model_id = "deepseek/deepseek-v4.1-flash-1214"
+    worker.openrouter_api_key = "test-openrouter"
+    worker.openrouter_base_url = "https://openrouter.invalid/v1"
+
+    calls = []
+
+    async def fake_call_llm(base_url, api_key, model_id, prompt, provider_name="LLM"):
+        calls.append((provider_name, model_id))
+        if provider_name == "Groq/GPT-OSS":
+            raise candidate_worker.ProviderRejected("Groq/GPT-OSS rate limited (429)")
+        return GroqScoringPayload(
+            highlights=[
+                HighlightCandidateScoring(
+                    hook_summary="fastrouter moment",
+                    start_second=10.0,
+                    end_second=40.0,
+                    duration_seconds=30.0,
+                    score=91.0,
+                    excitement_score=89.0,
+                    clarity_score=92.0,
+                    why_highlight="A standout moment.",
+                    evidence_quote="That was wild.",
+                )
+            ]
+        )
+
+    monkeypatch.setattr(worker, "_call_llm", fake_call_llm)
+
+    highlights = await worker.score_transcript("(Speaker 0): That was wild.", 60.0)
+
+    assert len(highlights) == 1
+    assert calls == [
+        ("Groq/GPT-OSS", "openai/gpt-oss-120b"),
+        ("FastRouter", "deepseek/deepseek-v4.1-flash-1214"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -421,6 +486,27 @@ async def test_groq_gpt_oss_uses_low_reasoning_and_room_for_the_answer(monkeypat
     body = _CapturingClient.bodies[0]
     assert body["reasoning_effort"] == "low"
     assert body["max_tokens"] >= 4096
+
+
+@pytest.mark.asyncio
+async def test_fastrouter_deepseek_request_fits_model_output_limit(monkeypatch):
+    _CapturingClient.bodies = []
+    monkeypatch.setattr("workers.candidate_worker.httpx.AsyncClient", _CapturingClient)
+
+    worker = GroqCandidateWorker()
+    await worker._call_llm(
+        base_url="https://api.fastrouter.ai/api/v1",
+        api_key="test-key",
+        model_id="deepseek/deepseek-v4.1-flash-1214",
+        prompt="score this",
+        provider_name="FastRouter",
+    )
+
+    body = _CapturingClient.bodies[0]
+    assert body["model"] == "deepseek/deepseek-v4.1-flash-1214"
+    assert body["response_format"] == {"type": "json_object"}
+    assert body["max_tokens"] <= 4096
+    assert body["thinking"] is False
 
 
 @pytest.mark.asyncio

@@ -305,13 +305,16 @@ export interface HealthStatus {
 export interface AiModelSettings {
   router_enabled: boolean;
   groq_enabled?: boolean;
+  fastrouter_enabled?: boolean;
   openrouter_enabled?: boolean;
-  primary_provider: '9router' | 'groq' | 'openrouter';
+  primary_provider: '9router' | 'groq' | 'fastrouter' | 'openrouter';
   router_model_id: string;
   groq_model_id: string;
+  fastrouter_model_id?: string;
   openrouter_model_id?: string;
   router_available: boolean;
   groq_available: boolean;
+  fastrouter_available?: boolean;
   openrouter_available?: boolean;
 }
 

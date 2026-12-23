@@ -26,12 +26,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const feedback = useFeedback();
   const [toggling, setToggling] = useState(false);
   const [openrouterModelDraft, setOpenrouterModelDraft] = useState(
-    aiSettings?.openrouter_model_id || 'nvidia/nemotron-3-ultra-550b-a55b:free',
+    aiSettings?.openrouter_model_id || 'nvidia/nemotron-3.5-lightning:free',
   );
   const [savingOrModel, setSavingOrModel] = useState(false);
+  const [fastrouterModelDraft, setFastrouterModelDraft] = useState(
+    aiSettings?.fastrouter_model_id || 'deepseek/deepseek-v4.1-flash-1214',
+  );
+  const [savingFrModel, setSavingFrModel] = useState(false);
 
   const isRouterActive = aiSettings ? aiSettings.router_enabled : true;
   const isGroqActive = aiSettings?.groq_enabled ?? true;
+  const isFastRouterActive = aiSettings?.fastrouter_enabled ?? true;
   const isOpenRouterActive = aiSettings?.openrouter_enabled ?? true;
   const primaryProvider = aiSettings?.primary_provider ?? '9router';
 
@@ -72,6 +77,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const handleSaveFastRouterModel = async () => {
+    if (!onUpdateAiSettings || !fastrouterModelDraft.trim()) return;
+    setSavingFrModel(true);
+    try {
+      await onUpdateAiSettings({ fastrouter_model_id: fastrouterModelDraft.trim() });
+      feedback.success('FastRouter model saved.');
+    } catch (err: any) {
+      feedback.error(err.message || 'Failed to save FastRouter model');
+    } finally {
+      setSavingFrModel(false);
+    }
+  };
+
   return (
     <div className="space-y-7">
       <PageHeader
@@ -97,7 +115,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-dim">Primary:</span>
-              {(['9router', 'groq', 'openrouter'] as const).map((prov) => (
+              {(['9router', 'groq', 'fastrouter', 'openrouter'] as const).map((prov) => (
                 <button
                   key={prov}
                   type="button"
@@ -109,14 +127,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       : 'border-line bg-ink text-dim hover:text-white'
                   }`}
                 >
-                  {prov === '9router' ? '9router' : prov === 'groq' ? 'Groq' : 'OpenRouter'}
+                  {prov === '9router' ? '9router' : prov === 'groq' ? 'Groq' : prov === 'fastrouter' ? 'FastRouter' : 'OpenRouter'}
                 </button>
               ))}
             </div>
           </div>
 
           {/* 3-Engine Status Comparison Cards */}
-          <div className="grid grid-cols-1 gap-4 pt-1 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 pt-1 md:grid-cols-2 xl:grid-cols-4">
             {/* 9router Card */}
             <div
               className={`space-y-3 rounded-xl border p-4 transition-colors ${
@@ -179,6 +197,58 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
+            {/* FastRouter Card */}
+            <div
+              className={`space-y-3 rounded-xl border p-4 transition-colors ${
+                isFastRouterActive ? 'border-tally/40 bg-ink' : 'border-line bg-ink opacity-60'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-white">FastRouter</div>
+                  <span className="mt-1 inline-block max-w-full truncate rounded-md border border-line bg-ink px-2 py-0.5 font-mono text-[10px] text-dim">
+                    {aiSettings?.fastrouter_model_id || 'deepseek/deepseek-v4.1-flash-1214'}
+                  </span>
+                </div>
+                <Toggle
+                  checked={isFastRouterActive}
+                  onChange={() => handleUpdateAi({ fastrouter_enabled: !isFastRouterActive })}
+                  disabled={toggling}
+                  label="Toggle FastRouter"
+                />
+              </div>
+              <p className="text-xs leading-relaxed text-dim">
+                Fast paid fallback through FastRouter. Steps in right after Groq before the slower free OpenRouter models.
+              </p>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={fastrouterModelDraft}
+                  onChange={(e) => setFastrouterModelDraft(e.target.value)}
+                  placeholder="deepseek/deepseek-v4.1-flash-1214"
+                  className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-2.5 py-1 font-mono text-[11px] text-white focus:border-accent focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveFastRouterModel}
+                  disabled={savingFrModel}
+                  className="rounded-lg border border-line bg-panel2 px-2.5 py-1 text-[11px] font-semibold text-white hover:border-lineS disabled:opacity-50"
+                >
+                  {savingFrModel ? '...' : 'Save'}
+                </button>
+              </div>
+              <div className="flex items-center justify-between border-t border-line pt-2 text-[11px] text-dim">
+                <span>{primaryProvider === 'fastrouter' ? 'Primary engine' : 'Fallback'}</span>
+                <span className={aiSettings?.fastrouter_available ? 'font-semibold text-emerald-400' : 'text-amber-400'}>
+                  {aiSettings?.fastrouter_available
+                    ? isFastRouterActive
+                      ? 'Key ready'
+                      : 'Paused'
+                    : 'Add FASTROUTER_API_KEY'}
+                </span>
+              </div>
+            </div>
+
             {/* OpenRouter Free Card */}
             <div
               className={`space-y-3 rounded-xl border p-4 transition-colors ${
@@ -189,7 +259,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="min-w-0">
                   <div className="text-sm font-semibold text-white">OpenRouter (Free)</div>
                   <span className="mt-1 inline-block truncate rounded-md border border-line bg-ink px-2 py-0.5 font-mono text-[10px] text-dim">
-                    {aiSettings?.openrouter_model_id || 'nvidia/nemotron-3-ultra-550b-a55b:free'}
+                    {aiSettings?.openrouter_model_id || 'nvidia/nemotron-3.5-lightning:free'}
                   </span>
                 </div>
                 <Toggle
@@ -200,12 +270,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
               </div>
               <p className="text-xs leading-relaxed text-dim">
-                Uses free OpenRouter models (Nemotron 3 Ultra 550B or Nano Omni 30B) with zero per-token cost.
+                Uses free OpenRouter models (Nemotron 3.5 Lightning, OpenRouter Free, or Particle) with zero per-token cost.
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {[
-                  { label: 'Nemotron 3 Ultra 550B', id: 'nvidia/nemotron-3-ultra-550b-a55b:free' },
-                  { label: 'Nemotron 3 Nano Omni 30B', id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free' },
+                  { label: 'Nemotron 3.5 Lightning', id: 'nvidia/nemotron-3.5-lightning:free' },
+                  { label: 'OpenRouter Free', id: 'openrouter/free' },
+                  { label: 'Particle 1', id: 'particle-ai/particle-1:free' },
                 ].map((preset) => (
                   <button
                     key={preset.id}
@@ -229,7 +300,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="text"
                   value={openrouterModelDraft}
                   onChange={(e) => setOpenrouterModelDraft(e.target.value)}
-                  placeholder="nvidia/nemotron-3-ultra-550b-a55b:free"
+                  placeholder="nvidia/nemotron-3.5-lightning:free"
                   className="min-w-0 flex-1 rounded-lg border border-line bg-panel px-2.5 py-1 font-mono text-[11px] text-white focus:border-accent focus:outline-none"
                 />
                 <button
@@ -259,7 +330,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <Zap className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
             <p className="leading-relaxed text-dim">
               <strong className="text-white">Smart Failover: </strong>
-              If your primary engine hits a rate limit (429) or runs out of credits, the worker automatically tries the next enabled engine (OpenRouter, Groq, or 9router) without throwing away your recorded segments.
+              If your primary engine hits a rate limit (429) or runs out of credits, the worker automatically tries the next enabled engine (Groq, FastRouter, OpenRouter, or 9router) without throwing away your recorded segments.
             </p>
           </div>
         </div>

@@ -34,6 +34,12 @@ export const SystemView: React.FC<SystemViewProps> = ({ health, aiSettings, onRe
       envVar: 'GROQ_API_KEY',
     },
     {
+      name: 'FastRouter',
+      description: `Fast paid fallback (${aiSettings?.fastrouter_model_id || 'deepseek/deepseek-v4.1-flash-1214'})`,
+      ready: Boolean(aiSettings?.fastrouter_available),
+      envVar: 'FASTROUTER_API_KEY',
+    },
+    {
       name: 'OpenRouter',
       description: `Free model runner (${aiSettings?.openrouter_model_id || '—'})`,
       ready: Boolean(aiSettings?.openrouter_available),

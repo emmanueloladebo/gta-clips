@@ -65,11 +65,16 @@ class Settings(BaseSettings):
     GROQ_MODEL_ID: str = "openai/gpt-oss-120b"
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
 
+    # Fast AI Highlight Scorer (FastRouter)
+    FASTROUTER_API_KEY: str = ""
+    FASTROUTER_MODEL_ID: str = "deepseek/deepseek-v4.1-flash-1214"
+    FASTROUTER_BASE_URL: str = "https://api.fastrouter.ai/api/v1"
+
     # Free / Third AI Highlight Scorer (OpenRouter)
     # The paid balance is spent, so the default is the free reasoner that still
     # answers. Paid models stay reachable through the panel and the fallback chain.
     OPENROUTER_API_KEY: str = ""
-    OPENROUTER_MODEL_ID: str = "nvidia/nemotron-3-ultra-550b-a55b:free"
+    OPENROUTER_MODEL_ID: str = "nvidia/nemotron-3.5-lightning:free"
     OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
 
     # Fallback LLM Provider

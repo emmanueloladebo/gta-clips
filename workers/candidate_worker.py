@@ -507,10 +507,15 @@ class GroqCandidateWorker:
         self.groq_base_url = settings.GROQ_BASE_URL.rstrip("/")
         self.groq_model_id = settings.GROQ_MODEL_ID or "openai/gpt-oss-120b"
 
+        # Fast paid fallback: FastRouter (DeepSeek V4.1 Flash)
+        self.fastrouter_api_key = settings.FASTROUTER_API_KEY
+        self.fastrouter_base_url = settings.FASTROUTER_BASE_URL.rstrip("/")
+        self.fastrouter_model_id = settings.FASTROUTER_MODEL_ID or "deepseek/deepseek-v4.1-flash-1214"
+
         # Third / Free: OpenRouter
         self.openrouter_api_key = settings.OPENROUTER_API_KEY
         self.openrouter_base_url = settings.OPENROUTER_BASE_URL.rstrip("/")
-        self.openrouter_model_id = settings.OPENROUTER_MODEL_ID or "nvidia/nemotron-3-ultra-550b-a55b:free"
+        self.openrouter_model_id = settings.OPENROUTER_MODEL_ID or "nvidia/nemotron-3.5-lightning:free"
 
         self.vision_enabled = settings.VISION_MODEL_ENABLED
         self.vision_model_id = settings.VISION_MODEL_ID
@@ -704,6 +709,7 @@ Respond with valid JSON only."""
             headers["HTTP-Referer"] = "https://klypa.app"
             headers["X-Title"] = settings.APP_NAME or "Klypa"
         is_openrouter = "openrouter.ai" in base_url
+        is_fastrouter = "fastrouter.ai" in base_url
         is_groq = "groq.com" in base_url or "groq" in provider_name.lower()
         body: Dict[str, Any] = {
             "model": model_id,
@@ -719,6 +725,13 @@ Respond with valid JSON only."""
         }
         if is_openrouter:
             body["reasoning"] = {"enabled": False}
+        elif is_fastrouter:
+            # DeepSeek V4.1 Flash accepts at most 4096 output tokens on
+            # FastRouter. Thinking off keeps the JSON answer inside that
+            # budget and returns in a few seconds instead of a minute.
+            body["max_tokens"] = min(body.get("max_tokens", 4096), 4096)
+            if "deepseek" in model_id.lower():
+                body["thinking"] = False
         elif is_groq:
             # Groq's gpt-oss models spend hidden reasoning tokens out of the
             # same max_tokens budget. The default effort burns past 2048 before
@@ -853,10 +866,12 @@ Respond with valid JSON only."""
         # Query dynamic AI engine settings from system configuration
         router_enabled = True
         groq_enabled = True
+        fastrouter_enabled = True
         openrouter_enabled = True
         primary_provider = "9router"
         router_model = self.router_model_id
         groq_model = self.groq_model_id
+        fastrouter_model = self.fastrouter_model_id
         openrouter_model = self.openrouter_model_id
         self.last_score_failed = False
 
@@ -868,6 +883,8 @@ Respond with valid JSON only."""
                         router_enabled = (c.value.lower() == "true")
                     elif c.key == "groq_enabled":
                         groq_enabled = (c.value.lower() == "true")
+                    elif c.key == "fastrouter_enabled":
+                        fastrouter_enabled = (c.value.lower() == "true")
                     elif c.key == "openrouter_enabled":
                         openrouter_enabled = (c.value.lower() == "true")
                     elif c.key == "primary_provider":
@@ -876,6 +893,8 @@ Respond with valid JSON only."""
                         router_model = c.value.strip()
                     elif c.key == "groq_model_id" and c.value.strip():
                         groq_model = c.value.strip()
+                    elif c.key == "fastrouter_model_id" and c.value.strip():
+                        fastrouter_model = c.value.strip()
                     elif c.key == "openrouter_model_id" and c.value.strip():
                         openrouter_model = c.value.strip()
         except Exception as e:
@@ -928,6 +947,26 @@ Respond with valid JSON only."""
                 # model be the second opinion instead.
                 return GroqScoringPayload()
 
+        async def call_fastrouter() -> GroqScoringPayload:
+            nonlocal attempted, succeeded
+            if not self.fastrouter_api_key or not fastrouter_enabled:
+                return GroqScoringPayload()
+            attempted += 1
+            try:
+                res = await self._call_llm(
+                    base_url=self.fastrouter_base_url,
+                    api_key=self.fastrouter_api_key,
+                    model_id=fastrouter_model,
+                    prompt=prompt,
+                    provider_name="FastRouter"
+                )
+                if res.highlights:
+                    succeeded += 1
+                return res
+            except Exception as e:
+                logger.error(f"FastRouter ({fastrouter_model}) failed: {e}")
+                return GroqScoringPayload()
+
         async def call_openrouter() -> GroqScoringPayload:
             nonlocal attempted, succeeded
             if not self.openrouter_api_key or not openrouter_enabled:
@@ -959,7 +998,7 @@ Respond with valid JSON only."""
                 return True
             return False
 
-        order = [primary_provider, "groq", "openrouter", "9router"]
+        order = [primary_provider, "groq", "fastrouter", "openrouter", "9router"]
         seen_providers = []
         for p in order:
             if p not in seen_providers:
@@ -976,6 +1015,11 @@ Respond with valid JSON only."""
                 payload = await call_groq()
                 if _accept(payload):
                     return payload.highlights
+            elif prov == "fastrouter" and fastrouter_enabled and self.fastrouter_api_key:
+                logger.info(f"{'Evaluating' if idx == 0 else 'Falling back to'} FastRouter ({fastrouter_model})")
+                payload = await call_fastrouter()
+                if _accept(payload):
+                    return payload.highlights
             elif prov == "openrouter" and openrouter_enabled and self.openrouter_api_key:
                 logger.info(f"{'Evaluating' if idx == 0 else 'Falling back to'} OpenRouter ({openrouter_model})")
                 payload = await call_openrouter()
@@ -987,7 +1031,12 @@ Respond with valid JSON only."""
             _mark_provider_outage()
 
         # Do not fabricate highlights for production footage when no scorer is available.
-        if not self.router_api_key and not self.groq_api_key and not self.openrouter_api_key:
+        if (
+            not self.router_api_key
+            and not self.groq_api_key
+            and not self.fastrouter_api_key
+            and not self.openrouter_api_key
+        ):
             logger.warning("No LLM API keys configured.")
         return []
 
