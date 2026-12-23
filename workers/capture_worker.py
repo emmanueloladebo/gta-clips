@@ -23,6 +23,8 @@ from packages.shared.storage import storage_manager
 
 logger = logging.getLogger(__name__)
 
+STREAMLINK_PLUGIN_DIR = Path(__file__).resolve().parent / "streamlink_plugins"
+
 
 def build_streamlink_args(
     platform: str,
@@ -63,6 +65,8 @@ def build_streamlink_args(
         # shell, so unescaped quotes would be stripped and corrupt the header,
         # making TikTok reject every authenticated capture with 403.
         parts += ["--http-header", shlex.quote(f"Cookie={session_cookie}")]
+    if platform_key == PlatformType.YOUTUBE.value and STREAMLINK_PLUGIN_DIR.is_dir():
+        parts += ["--plugin-dirs", shlex.quote(str(STREAMLINK_PLUGIN_DIR))]
     # streamlink syntax is: streamlink [OPTIONS] <URL> [STREAM] -- the stream
     # quality MUST come after the URL, otherwise streamlink treats the quality
     # token as the URL and fails with "No plugin can handle URL".

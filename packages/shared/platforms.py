@@ -6,12 +6,18 @@ Streamlink as a universal capture-capability probe.
 import asyncio
 import json
 import re
+from pathlib import Path
 from typing import Optional, Dict, Any
 from datetime import datetime, timezone
 import httpx
 import streamlink
 from packages.shared.config import settings
 from packages.shared.enums import StreamerStatus, PlatformType
+
+# Sideloaded Streamlink YouTube override: resolves live HLS from the page
+# (which works with cookies from cloud IPs) before falling back to the
+# bundled InnerTube-based plugin.
+_STREAMLINK_PLUGIN_DIR = Path(__file__).resolve().parents[2] / "workers" / "streamlink_plugins"
 
 
 def normalize_tiktok_username(value: str) -> str:
@@ -458,6 +464,11 @@ async def check_streamlink_live(channel_url: str, cookie: Optional[str] = None) 
     try:
         cmd = ["streamlink", "--json"]
         url_lower = channel_url.lower()
+        if (
+            ("youtube.com" in url_lower or "youtu.be" in url_lower)
+            and _STREAMLINK_PLUGIN_DIR.is_dir()
+        ):
+            cmd += ["--plugin-dirs", str(_STREAMLINK_PLUGIN_DIR)]
         if cookie is None:
             if "tiktok.com" in url_lower:
                 session_cookie = settings.TIKTOK_COOKIE

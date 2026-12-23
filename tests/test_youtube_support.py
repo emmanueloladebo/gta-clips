@@ -270,6 +270,7 @@ def test_build_streamlink_args_adds_cookie_for_youtube():
         cookie="yt-cookie",
     )
     assert "Cookie=yt-cookie" in cmd
+    assert "--plugin-dirs" in cmd
     assert cmd.index("--http-header") < cmd.index("https://www.youtube.com/@enzo/live")
 
 
