@@ -726,12 +726,13 @@ Respond with valid JSON only."""
         if is_openrouter:
             body["reasoning"] = {"enabled": False}
         elif is_fastrouter:
-            # DeepSeek V4.1 Flash accepts at most 4096 output tokens on
-            # FastRouter. Thinking off keeps the JSON answer inside that
-            # budget and returns in a few seconds instead of a minute.
-            body["max_tokens"] = min(body.get("max_tokens", 4096), 4096)
+            # DeepSeek V4.1 Flash thinks by default and ignores the `thinking`
+            # flag on FastRouter, burning the whole max_tokens budget in
+            # hidden reasoning and returning empty content. `reasoning_effort`
+            # "none" turns reasoning off and the JSON comes back in ~8s.
+            body["max_tokens"] = max(body.get("max_tokens", 6000), 6000)
             if "deepseek" in model_id.lower():
-                body["thinking"] = False
+                body["reasoning_effort"] = "none"
         elif is_groq:
             # Groq's gpt-oss models spend hidden reasoning tokens out of the
             # same max_tokens budget. The default effort burns past 2048 before

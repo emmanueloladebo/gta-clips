@@ -505,8 +505,9 @@ async def test_fastrouter_deepseek_request_fits_model_output_limit(monkeypatch):
     body = _CapturingClient.bodies[0]
     assert body["model"] == "deepseek/deepseek-v4.1-flash-1214"
     assert body["response_format"] == {"type": "json_object"}
-    assert body["max_tokens"] <= 4096
-    assert body["thinking"] is False
+    assert body["max_tokens"] == 6000
+    assert body["reasoning_effort"] == "none"
+    assert "thinking" not in body
 
 
 @pytest.mark.asyncio
