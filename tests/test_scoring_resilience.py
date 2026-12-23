@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from packages.shared.enums import SegmentStatus, SessionStatus
-from packages.shared.models import Segment, Streamer, StreamSession, Transcript
+from packages.shared.models import Segment, Streamer, StreamSession, SystemConfig, Transcript
+from packages.shared.schemas import GroqScoringPayload, HighlightCandidateScoring
 from workers import candidate_worker
 from workers.candidate_worker import GroqCandidateWorker, parse_scoring_json
 
@@ -83,6 +84,55 @@ def test_parse_scoring_json_strips_markdown_fences():
 def test_parse_scoring_json_raises_when_nothing_complete():
     with pytest.raises(ValueError):
         parse_scoring_json('{"highlights": [{"start": 10, "en')
+
+
+@pytest.mark.asyncio
+async def test_disabled_primary_falls_back_to_fast_groq_before_openrouter(
+    db_session, mock_session_factory, monkeypatch
+):
+    db_session.add_all([
+        SystemConfig(key="router_enabled", value="false"),
+        SystemConfig(key="primary_provider", value="9router"),
+        SystemConfig(key="groq_enabled", value="true"),
+        SystemConfig(key="openrouter_enabled", value="true"),
+    ])
+    await db_session.commit()
+
+    monkeypatch.setattr("workers.candidate_worker.AsyncSessionLocal", mock_session_factory)
+    worker = GroqCandidateWorker()
+    worker.router_api_key = "test-router"
+    worker.router_base_url = "https://router.invalid/v1"
+    worker.groq_api_key = "test-groq"
+    worker.groq_base_url = "https://groq.invalid/v1"
+    worker.openrouter_api_key = "test-openrouter"
+    worker.openrouter_base_url = "https://openrouter.invalid/v1"
+
+    calls = []
+
+    async def fake_call_llm(base_url, api_key, model_id, prompt, provider_name="LLM"):
+        calls.append(provider_name)
+        return GroqScoringPayload(
+            highlights=[
+                HighlightCandidateScoring(
+                    hook_summary="test moment",
+                    start_second=10.0,
+                    end_second=40.0,
+                    duration_seconds=30.0,
+                    score=90.0,
+                    excitement_score=88.0,
+                    clarity_score=92.0,
+                    why_highlight="A standout moment.",
+                    evidence_quote="That was wild.",
+                )
+            ]
+        )
+
+    monkeypatch.setattr(worker, "_call_llm", fake_call_llm)
+
+    highlights = await worker.score_transcript("(Speaker 0): That was wild.", 60.0)
+
+    assert len(highlights) == 1
+    assert calls == ["Groq/GPT-OSS"]
 
 
 @pytest.mark.asyncio

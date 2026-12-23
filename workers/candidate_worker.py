@@ -941,7 +941,7 @@ Respond with valid JSON only."""
                 return True
             return False
 
-        order = [primary_provider, "openrouter", "groq", "9router"]
+        order = [primary_provider, "groq", "openrouter", "9router"]
         seen_providers = []
         for p in order:
             if p not in seen_providers:
