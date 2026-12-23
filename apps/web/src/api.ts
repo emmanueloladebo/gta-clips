@@ -178,10 +178,25 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ action, ...customMeta }),
     }),
-  reRenderClip: (id: number, headline: string, caption?: string, tags?: string, layout?: string, headlineStyle?: string) =>
+  reRenderClip: (
+    id: number,
+    headline: string,
+    caption?: string,
+    tags?: string,
+    layout?: string,
+    headlineStyle?: string,
+    editStyle?: string,
+  ) =>
     request<Clip>(`/clips/${id}/re-render`, {
       method: 'POST',
-      body: JSON.stringify({ headline, caption, tags, layout, headline_style: headlineStyle }),
+      body: JSON.stringify({
+        headline,
+        caption,
+        tags,
+        layout,
+        headline_style: headlineStyle,
+        ...(editStyle !== undefined ? { edit_style: editStyle } : {}),
+      }),
     }),
   bulkReRenderClips: (clipIds: number[], layout: string) =>
     request<{ queued_count: number; clip_ids: number[]; layout: string; message: string }>('/clips/bulk-re-render', {

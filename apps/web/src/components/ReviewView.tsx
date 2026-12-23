@@ -4,6 +4,7 @@ import {
   CheckCheck,
   ChevronLeft,
   ChevronRight,
+  Clapperboard,
   Clock,
   Copy,
   Download,
@@ -26,9 +27,11 @@ import {
   Clip,
   ClipLayout,
   CLIP_LAYOUT_OPTIONS,
+  EditStyle,
   HeadlineStyle,
   clipLayoutLabel,
   clipLayoutAspect,
+  editTemplateLabel,
 } from '../types';
 import { api } from '../api';
 import { useFeedback } from '../feedback';
@@ -38,6 +41,7 @@ import type { Tone } from '../ui';
 import {
   Dropdown,
   DropdownOption,
+  EditTemplatePicker,
   HeadlineStylePicker,
   LayoutPicker,
   ScoreBreakdown,
@@ -55,6 +59,7 @@ interface ReviewViewProps {
     tags?: string,
     layout?: string,
     headlineStyle?: string,
+    editStyle?: string,
   ) => Promise<any>;
   onBulkReRenderClips?: (ids: number[], layout: string) => Promise<{ queued_count: number; message: string }>;
   onDeleteClips: (ids: number[]) => Promise<{ deleted_count: number; deleted_ids: number[]; not_found_ids: number[] }>;
@@ -105,7 +110,7 @@ const DEFAULT_HEADLINE_STYLE: HeadlineStyle = 'white_card';
 
 /** Stable media version per clip: changes when the rendered file changes. */
 const clipMediaVersion = (clip: Clip): string =>
-  `${clip.file_size_bytes || 0}-${clip.clip_layout || 'square'}`;
+  `${clip.file_size_bytes || 0}-${clip.clip_layout || 'square'}-${clip.edit_style || 'clean'}`;
 
 const REJECT_REASONS = [
   'Not a good moment',
@@ -167,6 +172,8 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   const [editLayout, setEditLayout] = useState<ClipLayout>('square');
   const [editHeadlineStyle, setEditHeadlineStyle] = useState<HeadlineStyle>(DEFAULT_HEADLINE_STYLE);
   const [savedHeadlineStyle, setSavedHeadlineStyle] = useState<HeadlineStyle>(DEFAULT_HEADLINE_STYLE);
+  const [editEditStyle, setEditEditStyle] = useState<EditStyle | null>(null);
+  const [savedEditStyle, setSavedEditStyle] = useState<EditStyle | null>(null);
 
   const [bulkLayout, setBulkLayout] = useState<ClipLayout>('square');
   const [isBulkRendering, setIsBulkRendering] = useState(false);
@@ -235,7 +242,10 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
 
   const copyDirty = !!activeClip && editTitle.trim() !== (activeClip.title || '').trim();
   const styleDirty =
-    !!activeClip && (editLayout !== committedLayout || editHeadlineStyle !== savedHeadlineStyle);
+    !!activeClip &&
+    (editLayout !== committedLayout ||
+      editHeadlineStyle !== savedHeadlineStyle ||
+      editEditStyle !== savedEditStyle);
   const hasUnsavedVisualChange = copyDirty || styleDirty;
 
   const readyScore =
@@ -261,12 +271,14 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       setEditDescription(activeClip.description || '');
       setEditTags(activeClip.tags || '');
       setEditLayout((activeClip.clip_layout as ClipLayout) || 'square');
+      setEditEditStyle((activeClip.edit_style as EditStyle | null) || null);
+      setSavedEditStyle((activeClip.edit_style as EditStyle | null) || null);
       setRejectOpen(false);
       setRejectReason('');
       setRejectNote('');
       api.markClipViewed(activeClip.id).catch(() => {});
     }
-  }, [activeClip?.id, activeClip?.title, activeClip?.clip_layout]);
+  }, [activeClip?.id, activeClip?.title, activeClip?.clip_layout, activeClip?.edit_style]);
 
   // Headline template selection is per-clip; reset it when moving to another clip.
   useEffect(() => {
@@ -297,6 +309,8 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
     setEditDescription(clip.description || '');
     setEditTags(clip.tags || '');
     setEditLayout((clip.clip_layout as ClipLayout) || 'square');
+    setEditEditStyle((clip.edit_style as EditStyle | null) || null);
+    setSavedEditStyle((clip.edit_style as EditStyle | null) || null);
     setEditHeadlineStyle(DEFAULT_HEADLINE_STYLE);
     setSavedHeadlineStyle(DEFAULT_HEADLINE_STYLE);
   };
@@ -326,15 +340,20 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
         editTags || activeClip.tags || '',
         editLayout,
         editHeadlineStyle,
+        editEditStyle || 'clean',
       );
       setSavedHeadlineStyle(editHeadlineStyle);
+      setSavedEditStyle(editEditStyle);
       setRefreshNonce(Date.now());
-      feedback.success('Clip re-rendered with your updated headline & style.');
+      feedback.success('Clip re-rendered with your updated headline, framing & finishing edit.');
       if (updated) {
         setEditTitle(updated.title);
         if (updated.description) setEditDescription(updated.description);
         if (updated.tags) setEditTags(updated.tags);
         if (updated.clip_layout) setEditLayout(updated.clip_layout as ClipLayout);
+        const updatedEdit = (updated.edit_style as EditStyle | null) || null;
+        setEditEditStyle(updatedEdit);
+        setSavedEditStyle(updatedEdit);
       }
     } catch (err: any) {
       feedback.error(err.message || 'Failed to re-render clip');
@@ -1307,6 +1326,28 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                         {selectedLayoutOption?.desc}
                       </div>
                     </div>
+
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-2 text-xs font-bold text-white">
+                          <Clapperboard className="h-3.5 w-3.5 text-tally" /> Finishing edits
+                        </span>
+                        <span className="text-[10px] text-faint">Tap to watch demo</span>
+                      </div>
+                      <EditTemplatePicker
+                        value={editEditStyle}
+                        committed={savedEditStyle}
+                        onChange={setEditEditStyle}
+                      />
+                      <div className="rounded-xl border border-line bg-ink/60 px-3 py-2.5 text-[11px] leading-relaxed text-dim">
+                        <span className="font-semibold text-white">
+                          {editTemplateLabel(editEditStyle)}.
+                        </span>{' '}
+                        {editEditStyle
+                          ? 'Adds movement, light and a sound accent on top of your layout and headline. Tap a card to preview the demo, then apply below.'
+                          : 'Clean cut — no extra finishing pass. Pick an edit card to preview its motion and sound.'}
+                      </div>
+                    </div>
                   </>
                 )}
 
@@ -1319,6 +1360,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                         { k: 'Aspect ratio', v: clipLayoutAspect(committedLayout) },
                         { k: 'File size', v: formatSize(activeClip.file_size_bytes) },
                         { k: 'Layout', v: clipLayoutLabel(committedLayout) },
+                        { k: 'Finishing edit', v: editTemplateLabel(activeClip.edit_style) },
                         { k: 'Clip ID', v: `#${activeClip.id}` },
                         { k: 'Added', v: formatDate(activeClip.created_at) },
                       ].map((spec) => (
@@ -1397,7 +1439,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                       <p className="text-[11px] leading-snug text-dim">
                         {hasUnsavedVisualChange
                           ? 'Unsaved visual changes. Re-render to burn them into the clip.'
-                          : 'Headline, template, and framing are up to date.'}
+                          : 'Headline, template, framing, and finishing edit are up to date.'}
                       </p>
                     </div>
                     <button

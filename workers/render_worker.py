@@ -27,6 +27,7 @@ their own tags at publish time.
 """
 import os
 import re
+import shutil
 import hashlib
 import asyncio
 import array
@@ -44,6 +45,12 @@ from packages.shared.database import AsyncSessionLocal
 from packages.shared.models import Candidate, Segment, StreamSession, Streamer, Clip, UsageRecord
 from packages.shared.enums import CandidateStatus, ApprovalStatus, MetricType, ClipLayout, SegmentStatus
 from packages.shared.battle_bar import FrameSource, load_battle_timeline, load_battle_timeline_by_id
+from packages.shared.edit_templates import (
+    EDIT_SPEAKER_SPOTLIGHT,
+    is_clear_edit_value,
+    normalize_edit_style,
+)
+from workers.edit_templates import apply_edit_template
 from workers.facecam_detector import facecam_detector
 
 logger = logging.getLogger("render_worker")
@@ -202,11 +209,23 @@ class FFmpegRenderWorker:
         """Default Switch: the live frame as it aired, with nothing burned on top."""
         return (layout_key or "").lower() == ClipLayout.SWITCH_DEFAULT.value
 
-    def _output_spec(self, layout_key: str) -> tuple:
-        """(resolution, aspect_ratio) written to the Clip row for this layout."""
+    def _output_spec(self, layout_key: str, edit_style: Optional[str] = None) -> tuple:
+        """(resolution, aspect_ratio) written to the Clip row for this layout + edit."""
+        if normalize_edit_style(edit_style) == EDIT_SPEAKER_SPOTLIGHT:
+            return f"{OUTPUT_W}x{OUTPUT_H}", "9:16"
         if self._is_plain_layout(layout_key):
             return f"{LANDSCAPE_W}x{LANDSCAPE_H}", "16:9"
         return f"{OUTPUT_W}x{OUTPUT_H}", "9:16"
+
+    def _input_dimensions(self, layout_key: str) -> tuple:
+        """Native rendered dimensions of a base clip in `layout_key`."""
+        if self._is_plain_layout(layout_key):
+            return LANDSCAPE_W, LANDSCAPE_H
+        return OUTPUT_W, OUTPUT_H
+
+    def _edit_base_cache_path(self, clip_id: int) -> Path:
+        """Unedited base clip kept for switching/clearing finishing edits."""
+        return self.output_dir / f"base_clip_{clip_id}.mp4"
 
     def _bar_geometry(self, layout_key: str) -> tuple:
         """
@@ -1379,14 +1398,18 @@ class FFmpegRenderWorker:
         new_headline: str,
         new_layout: Optional[str] = None,
         headline_style: Optional[str] = None,
+        edit_style: Optional[str] = None,
     ) -> Optional[Clip]:
         """
-        Re-render an existing clip with an updated headline and/or layout.
+        Re-render an existing clip with an updated headline, layout and/or
+        premade finishing edit.
 
         Layout changes are framed from the raw source capture when it is still on
         scratch disk (full quality); otherwise they are re-framed from the
-        already-rendered clip. When the layout is unchanged only the headline is
-        re-burned, which is the fastest path.
+        already-rendered clip. Finishing edits are applied as a short post-render
+        pass so they compose with every layout. A clean base copy is kept at
+        scratch/clips/base_clip_<id>.mp4 so switching or clearing an edit does not
+        stack effects.
         """
         async with AsyncSessionLocal() as db:
             clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
@@ -1410,6 +1433,18 @@ class FFmpegRenderWorker:
                 requested_layout = None
             layout = requested_layout or current_layout
             layout_changed = bool(requested_layout) and requested_layout != (current_layout or "").lower()
+            plain = self._is_plain_layout(layout)
+
+            current_edit = normalize_edit_style(getattr(clip, "edit_style", None))
+            if edit_style is None:
+                target_edit = current_edit
+            elif is_clear_edit_value(edit_style):
+                target_edit = None
+            else:
+                target_edit = normalize_edit_style(edit_style)
+                if target_edit is None:
+                    return None
+            edit_changed = target_edit != current_edit
 
             raw_seg_exists = bool(segment and Path(segment.file_path).exists())
             old_clip_exists = bool(clip.portrait_video_path and Path(clip.portrait_video_path).exists())
@@ -1433,9 +1468,12 @@ class FFmpegRenderWorker:
             cand_id_tag = candidate.id if candidate else clip_id
             new_clip_path = str(self.output_dir / f"clip_cand_{cand_id_tag}_{ts}.mp4")
             new_thumb_path = str(self.output_dir / f"thumb_cand_{cand_id_tag}_{ts}.jpg")
+            base_cache = self._edit_base_cache_path(clip_id)
+            base_w, base_h = self._input_dimensions(layout)
 
             rendered = False
             duration_sec = clip.duration_seconds
+            base_for_edit: Optional[str] = None
 
             if raw_seg_exists and candidate:
                 start_sec = max(0.0, candidate.start_second)
@@ -1447,16 +1485,17 @@ class FFmpegRenderWorker:
                 if not parts:
                     parts = [(segment.file_path, start_sec, duration_sec)]
                 parts = self._guard_silent_tail(parts)
-                if self._is_plain_layout(layout):
+                if plain:
                     battle, battle_start = None, None
                 else:
                     battle, battle_start = await self._battle_for_render(db, clip.streamer_id, segment, parts)
                     if battle is None:
                         battle = await self._battle_from_clip(db, clip)
                         battle_start = clip.clip_start_epoch if battle is not None else None
+                base_target = str(base_cache) if target_edit else new_clip_path
                 rendered = self._render_parts_to_file(
                     parts=parts,
-                    output_file=new_clip_path,
+                    output_file=base_target,
                     headline_text=new_headline,
                     layout=layout,
                     tag=f"re{cand_id_tag}_{ts}",
@@ -1464,9 +1503,11 @@ class FFmpegRenderWorker:
                     clip_start_epoch=battle_start,
                     headline_style=headline_style,
                 )
-                probed = self._probe_duration(new_clip_path)
+                probed = self._probe_duration(base_target) if rendered else 0.0
                 if probed > 0.0:
                     duration_sec = round(probed, 1)
+                if rendered and target_edit:
+                    base_for_edit = base_target
             elif old_clip_exists and layout_changed:
                 # No raw source available: re-frame from the rendered clip, but
                 # first crop off the old headline band so the previously burned
@@ -1475,14 +1516,13 @@ class FFmpegRenderWorker:
                 frame_src = clip.portrait_video_path
                 if self._strip_headline_band(clip.portrait_video_path, clean_src):
                     frame_src = clean_src
-                # The bar was cropped off with the band; redraw it from the same
-                # battle so the re-framed clip still shows the score.
-                battle = None if self._is_plain_layout(layout) else await self._battle_from_clip(db, clip)
+                battle = None if plain else await self._battle_from_clip(db, clip)
+                base_target = str(base_cache) if target_edit else new_clip_path
                 rendered = self.render_clip(
                     input_file=frame_src,
                     start_sec=0.0,
                     duration_sec=clip.duration_seconds,
-                    output_file=new_clip_path,
+                    output_file=base_target,
                     headline_text=new_headline,
                     layout=layout,
                     battle=battle,
@@ -1494,20 +1534,116 @@ class FFmpegRenderWorker:
                         Path(clean_src).unlink()
                     except Exception:
                         pass
-            elif old_clip_exists and self._is_plain_layout(layout):
-                # A straight cut has no headline to re-burn; keep the picture as-is.
-                rendered = self._plain_copy(clip.portrait_video_path, new_clip_path)
+                if rendered and target_edit:
+                    base_for_edit = base_target
+                probed = self._probe_duration(base_target) if rendered else 0.0
+                if probed > 0.0:
+                    duration_sec = round(probed, 1)
+            elif old_clip_exists and edit_changed:
+                # Layout unchanged but the finishing edit was added, switched or
+                # cleared. Prefer the cached clean base so effects never stack.
+                if current_edit is None:
+                    base_source = clip.portrait_video_path
+                elif base_cache.exists() and base_cache.stat().st_size > 50000:
+                    base_source = str(base_cache)
+                else:
+                    base_source = clip.portrait_video_path
+
+                if current_edit is None and base_source != str(base_cache):
+                    try:
+                        shutil.copyfile(base_source, base_cache)
+                        base_source = str(base_cache)
+                    except Exception:
+                        pass
+
+                if target_edit is None:
+                    # Clearing the edit. This needs a clean base; a legacy clip
+                    # with no clean base cannot safely un-bake its old effect.
+                    if current_edit is not None and base_source == clip.portrait_video_path:
+                        return None
+                    if plain:
+                        rendered = self._plain_copy(base_source, new_clip_path)
+                    else:
+                        rendered = self._reburn_headline(
+                            base_source, new_clip_path, new_headline, headline_style
+                        )
+                    probed = self._probe_duration(new_clip_path) if rendered else 0.0
+                    if rendered and probed > 0.0:
+                        duration_sec = round(probed, 1)
+                    if rendered and base_cache.exists():
+                        try:
+                            base_cache.unlink()
+                        except Exception:
+                            pass
+                else:
+                    temp_base = str(self.output_dir / f"edit_base_{clip_id}_{ts}.mp4")
+                    try:
+                        if plain:
+                            try:
+                                shutil.copyfile(base_source, temp_base)
+                                ok_base = True
+                            except Exception:
+                                ok_base = False
+                        else:
+                            ok_base = self._reburn_headline(
+                                base_source, temp_base, new_headline, headline_style
+                            )
+                        if not ok_base:
+                            return None
+                        rendered = apply_edit_template(
+                            temp_base,
+                            new_clip_path,
+                            target_edit,
+                            layout_key=layout,
+                            duration_sec=duration_sec,
+                            width=base_w,
+                            height=base_h,
+                        )
+                    finally:
+                        if Path(temp_base).exists():
+                            try:
+                                Path(temp_base).unlink()
+                            except Exception:
+                                pass
+                    probed = self._probe_duration(new_clip_path) if rendered else 0.0
+                    if rendered and probed > 0.0:
+                        duration_sec = round(probed, 1)
             elif old_clip_exists:
-                # Layout unchanged: fast re-burn of the headline band only.
-                rendered = self._reburn_headline(
-                    clip.portrait_video_path,
+                # No layout/edit change: fast headline-only path. If the clip
+                # already carries a finishing edit, re-burning the headline on
+                # the finished clip preserves that edit.
+                if plain:
+                    rendered = self._plain_copy(clip.portrait_video_path, new_clip_path)
+                else:
+                    rendered = self._reburn_headline(
+                        clip.portrait_video_path,
+                        new_clip_path,
+                        new_headline,
+                        headline_style=headline_style,
+                    )
+
+            if rendered and target_edit and base_for_edit:
+                rendered = apply_edit_template(
+                    base_for_edit,
                     new_clip_path,
-                    new_headline,
-                    headline_style=headline_style,
+                    target_edit,
+                    layout_key=layout,
+                    duration_sec=duration_sec,
+                    width=base_w,
+                    height=base_h,
                 )
+                probed = self._probe_duration(new_clip_path) if rendered else 0.0
+                if rendered and probed > 0.0:
+                    duration_sec = round(probed, 1)
 
             if not rendered or not Path(new_clip_path).exists() or Path(new_clip_path).stat().st_size < 50000:
                 return None
+
+            if target_edit is None and base_cache.exists():
+                try:
+                    base_cache.unlink()
+                except Exception:
+                    pass
 
             self.generate_thumbnail(
                 video_file=new_clip_path,
@@ -1516,7 +1652,7 @@ class FFmpegRenderWorker:
             )
 
             for old_path in (clip.portrait_video_path, clip.thumbnail_path):
-                if old_path and Path(old_path).exists():
+                if old_path and Path(old_path).exists() and Path(old_path) != Path(new_clip_path):
                     try:
                         Path(old_path).unlink()
                     except Exception:
@@ -1528,7 +1664,8 @@ class FFmpegRenderWorker:
             clip.duration_seconds = duration_sec
             clip.file_size_bytes = Path(new_clip_path).stat().st_size
             clip.clip_layout = layout
-            clip.resolution, clip.aspect_ratio = self._output_spec(layout)
+            clip.edit_style = target_edit
+            clip.resolution, clip.aspect_ratio = self._output_spec(layout, target_edit)
             await db.commit()
 
             from workers.storage_worker import storage_worker
@@ -1773,7 +1910,10 @@ class FFmpegRenderWorker:
         if cache.exists() and cache.stat().st_size > 20000:
             return cache
 
-        plain = self._is_plain_layout(clip.clip_layout or "")
+        plain = (
+            self._is_plain_layout(clip.clip_layout or "")
+            and normalize_edit_style(getattr(clip, "edit_style", None)) != EDIT_SPEAKER_SPOTLIGHT
+        )
         width, height = (
             (PLAYBACK_PROXY_LANDSCAPE_W, PLAYBACK_PROXY_LANDSCAPE_H)
             if plain else (PLAYBACK_PROXY_W, PLAYBACK_PROXY_H)

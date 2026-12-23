@@ -348,6 +348,8 @@ class ClipReRenderRequest(BaseModel):
     tags: Optional[str] = None
     layout: Optional[ClipLayout] = None
     headline_style: Optional[str] = None
+    # None = keep the clip's current finishing edit; "clean"/"" clears it.
+    edit_style: Optional[str] = None
 
 
 class ClipUpdate(BaseModel):
@@ -376,6 +378,7 @@ class ClipResponse(BaseModel):
     resolution: str
     aspect_ratio: str
     clip_layout: Optional[str] = None
+    edit_style: Optional[str] = None
     score: Optional[float] = None
     excitement_score: Optional[float] = None
     clarity_score: Optional[float] = None

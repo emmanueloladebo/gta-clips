@@ -48,6 +48,55 @@ export const CLIP_LAYOUT_OPTIONS: { value: ClipLayout; label: string; short: str
 export const clipLayoutLabel = (value?: string): string =>
   CLIP_LAYOUT_OPTIONS.find((o) => o.value === value)?.label.split('—')[0].trim() || 'Square Frame';
 
+export type EditStyle = 'punch_pop' | 'white_flare' | 'speaker_spotlight';
+
+export interface EditTemplateOption {
+  key: EditStyle;
+  name: string;
+  tagline: string;
+  description: string;
+  bestFor: string;
+  demo: string;
+  poster: string;
+}
+
+/** Premade finishing edits shown in Review Station. */
+export const EDIT_TEMPLATES: EditTemplateOption[] = [
+  {
+    key: 'punch_pop',
+    name: 'Punch Pop',
+    tagline: 'Beat-synced bounce, flashes and a low thump',
+    description:
+      'A rhythmic camera punch with a subtle shake, sharper colour, quick white flashes and a soft bass hit. Built for hooks, reactions and punchlines that need to land immediately.',
+    bestFor: 'Hooks, reactions, funny moments',
+    demo: '/demos/punch-pop.mp4',
+    poster: '/demos/punch-pop.jpg',
+  },
+  {
+    key: 'white_flare',
+    name: 'White Flare',
+    tagline: 'Bloom, glossy grade and timed light bursts',
+    description:
+      'A dreamy bloom grade with lifted contrast, fine film grain, a soft vignette and double white light bursts on the beat. Adds polish and movement without hiding the moment.',
+    bestFor: 'Emotional beats, reveals, aesthetic clips',
+    demo: '/demos/white-flare.mp4',
+    poster: '/demos/white-flare.jpg',
+  },
+  {
+    key: 'speaker_spotlight',
+    name: 'Speaker Spotlight',
+    tagline: 'Live active-speaker window above both guests',
+    description:
+      'A dedicated top spotlight shows the active guest while the main screen keeps both speakers visible. Every three seconds the spotlight slides to the other guest with a white flare and a soft pop-whoosh.',
+    bestFor: 'Two-guest lives, co-host banter, square frames',
+    demo: '/demos/speaker-spotlight.mp4',
+    poster: '/demos/speaker-spotlight.jpg',
+  },
+];
+
+export const editTemplateLabel = (value?: EditStyle | null): string =>
+  EDIT_TEMPLATES.find((t) => t.key === value)?.name || 'Clean';
+
 /** Default Switch is the only landscape delivery; every other layout is 9:16. */
 export const clipLayoutAspect = (value?: string): '16:9' | '9:16' =>
   value === 'switch_default' ? '16:9' : '9:16';
@@ -60,6 +109,7 @@ export interface Streamer {
   display_name: string;
   avatar_url?: string;
   clip_layout: ClipLayout;
+  edit_style?: EditStyle | null;
   content_focus?: string;
   gender?: 'auto' | 'male' | 'female' | string;
   is_monitored: boolean;
@@ -107,6 +157,7 @@ export interface Clip {
   resolution: string;
   aspect_ratio: string;
   clip_layout?: ClipLayout;
+  edit_style?: EditStyle | null;
   score?: number;
   excitement_score?: number;
   clarity_score?: number;

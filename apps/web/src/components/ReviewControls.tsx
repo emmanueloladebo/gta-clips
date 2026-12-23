@@ -1,10 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Gauge, LayoutTemplate, Loader2 } from 'lucide-react';
+import { Check, ChevronDown, Clapperboard, Gauge, LayoutTemplate, Loader2, Play, RotateCcw } from 'lucide-react';
 import { api } from '../api';
+import { Modal } from '../ui';
 import {
   Clip,
   ClipLayout,
   CLIP_LAYOUT_OPTIONS,
+  EDIT_TEMPLATES,
+  EditStyle,
+  EditTemplateOption,
   HeadlineStyle,
   HEADLINE_STYLE_OPTIONS,
   clipLayoutAspect,
@@ -269,6 +273,177 @@ export const LayoutPicker: React.FC<{
     })}
   </div>
 );
+
+/* ─────────────────────────────────────────────────────────────
+   Finishing edits picker (premade visual + sound edits)
+   ───────────────────────────────────────────────────────────── */
+
+export const EditTemplatePicker: React.FC<{
+  value: EditStyle | null;
+  committed?: EditStyle | null;
+  onChange: (value: EditStyle | null) => void;
+}> = ({ value, committed, onChange }) => {
+  const [preview, setPreview] = useState<EditTemplateOption | null>(null);
+
+  return (
+    <div className="space-y-2.5">
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        {EDIT_TEMPLATES.map((tpl) => {
+          const selected = value === tpl.key;
+          return (
+            <button
+              key={tpl.key}
+              type="button"
+              title={`${tpl.name} — ${tpl.tagline}`}
+              aria-pressed={selected}
+              onClick={() => {
+                onChange(tpl.key);
+                setPreview(tpl);
+              }}
+              className={`group relative overflow-hidden rounded-2xl border text-left transition-all ${
+                selected
+                  ? 'border-tally ring-2 ring-tally/25'
+                  : 'border-line bg-ink/50 hover:border-lineS'
+              }`}
+            >
+              <div className="relative aspect-[9/14] overflow-hidden bg-ink">
+                <img
+                  src={tpl.poster}
+                  alt=""
+                  loading="lazy"
+                  className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
+                />
+                <span className="media-contrast absolute inset-0 flex items-center justify-center bg-black/20 transition-colors group-hover:bg-black/35">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white ring-1 ring-white/30">
+                    <Play className="ml-0.5 h-4 w-4 fill-current" />
+                  </span>
+                </span>
+                <span className="media-contrast absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white">
+                  <Clapperboard className="h-2.5 w-2.5" />
+                  Edit
+                </span>
+                {selected && (
+                  <span className="button-contrast absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-tally shadow">
+                    <Check className="h-3 w-3" />
+                  </span>
+                )}
+              </div>
+              <div
+                className={`space-y-0.5 border-t px-2.5 py-2 ${
+                  selected ? 'border-tally/25 bg-tally/[0.06]' : 'border-line bg-panel2/40'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="truncate text-[11px] font-bold leading-tight text-white">
+                    {tpl.name}
+                  </span>
+                  {committed === tpl.key && (
+                    <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wide text-faint">
+                      Current
+                    </span>
+                  )}
+                </div>
+                <p className="line-clamp-2 text-[10px] leading-snug text-faint">{tpl.tagline}</p>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      <button
+        type="button"
+        onClick={() => onChange(null)}
+        aria-pressed={value === null}
+        className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-[11px] font-semibold transition-colors ${
+          value === null
+            ? 'border-lineS bg-panel2 text-white'
+            : 'border-line bg-ink/40 text-dim hover:border-lineS hover:text-white'
+        }`}
+      >
+        <RotateCcw className="h-3 w-3" />
+        No finishing edit (clean)
+      </button>
+
+      <Modal
+        open={!!preview}
+        onClose={() => setPreview(null)}
+        title={preview ? `${preview.name} — edit preview` : 'Edit preview'}
+        description={
+          preview
+            ? 'Sample clip showing the finishing pass. Sound effects are included; unmute the player to hear them.'
+            : undefined
+        }
+        width="max-w-2xl"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setPreview(null)}
+              className="rounded-xl border border-line bg-panel px-4 py-2 text-xs font-semibold text-dim hover:text-white"
+            >
+              Close
+            </button>
+            {preview && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(preview.key);
+                  setPreview(null);
+                }}
+                className="button-contrast inline-flex items-center gap-1.5 rounded-xl bg-tally px-4 py-2 text-xs font-bold text-white hover:bg-tally-dim"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Use {preview.name}
+              </button>
+            )}
+          </>
+        }
+      >
+        {preview && (
+          <div className="grid gap-5 sm:grid-cols-[230px_minmax(0,1fr)]">
+            <div className="overflow-hidden rounded-2xl border border-line bg-black">
+              <video
+                key={preview.demo}
+                src={preview.demo}
+                poster={preview.poster}
+                controls
+                autoPlay
+                loop
+                playsInline
+                muted
+                className="aspect-[9/16] w-full object-cover"
+              />
+            </div>
+            <div className="min-w-0 space-y-4">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-tally/25 bg-tally/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-tally">
+                  <Clapperboard className="h-3 w-3" />
+                  {preview.name}
+                </span>
+                <h3 className="mt-3 font-display text-lg font-bold tracking-tight text-white">
+                  {preview.tagline}
+                </h3>
+                <p className="mt-2 text-xs leading-relaxed text-dim">{preview.description}</p>
+              </div>
+              <div className="rounded-xl border border-line bg-ink/60 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">Best for</p>
+                <p className="mt-1 text-xs font-medium text-white">{preview.bestFor}</p>
+              </div>
+              <div className="rounded-xl border border-line bg-ink/60 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-faint">How to apply</p>
+                <p className="mt-1 text-xs leading-relaxed text-dim">
+                  Keep this edit selected, close the preview, then press{' '}
+                  <span className="font-semibold text-white">Apply &amp; re-render</span> to render it
+                  onto the active clip.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+};
 
 /* ─────────────────────────────────────────────────────────────
    Ready-to-post score breakdown

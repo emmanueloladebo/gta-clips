@@ -112,6 +112,11 @@ class MediaRetentionWorker:
                         proxy.unlink(missing_ok=True)
                 except OSError:
                     pass
+                # Unedited base copy kept for switching finishing edits.
+                try:
+                    (self.storage.scratch_dir / "clips" / f"base_clip_{clip.id}.mp4").unlink(missing_ok=True)
+                except OSError:
+                    pass
 
                 clip_changed = False
                 for key_attr, url_attr in (

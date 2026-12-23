@@ -981,13 +981,23 @@ async def re_render_clip_endpoint(
     old_title = existing_clip.title or ""
     old_caption = existing_clip.description or ""
 
+    from packages.shared.edit_templates import is_clear_edit_value, normalize_edit_style
     from workers.render_worker import render_worker
     layout_value = payload.layout.value if payload.layout else None
+    edit_value = payload.edit_style
+    if edit_value is not None:
+        if is_clear_edit_value(edit_value):
+            edit_value = "clean"
+        else:
+            edit_value = normalize_edit_style(edit_value)
+            if edit_value is None:
+                raise HTTPException(status_code=400, detail="Unknown finishing edit template.")
     re_rendered = await render_worker.re_render_clip(
         clip_id,
         payload.headline,
         layout_value,
         headline_style=payload.headline_style,
+        edit_style=edit_value,
     )
     if not re_rendered:
         raise HTTPException(
@@ -1024,7 +1034,7 @@ async def re_render_clip_endpoint(
         action="re_render_clip",
         target_type="clip",
         target_id=str(clip.id),
-        details_json={"headline": payload.headline, "layout": layout_value}
+        details_json={"headline": payload.headline, "layout": layout_value, "edit_style": edit_value}
     ))
 
     await db.commit()
