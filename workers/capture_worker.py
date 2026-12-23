@@ -49,11 +49,14 @@ def build_streamlink_args(
     session_cookie = (cookie if cookie is not None else settings.TIKTOK_COOKIE) or ""
     session_cookie = session_cookie.strip()
     if session_cookie and (platform or "").lower() == PlatformType.TIKTOK.value:
-        parts += ["--http-header", f'"Cookie={session_cookie}"']
+        # Browser cookies contain double quotes. The command runs through a
+        # shell, so unescaped quotes would be stripped and corrupt the header,
+        # making TikTok reject every authenticated capture with 403.
+        parts += ["--http-header", shlex.quote(f"Cookie={session_cookie}")]
     # streamlink syntax is: streamlink [OPTIONS] <URL> [STREAM] -- the stream
     # quality MUST come after the URL, otherwise streamlink treats the quality
     # token as the URL and fails with "No plugin can handle URL".
-    parts.append(channel_url)
+    parts.append(shlex.quote(channel_url))
     parts.append(quality)
     return " ".join(parts)
 
@@ -179,7 +182,14 @@ class CaptureWorker:
         lines = [line.strip() for line in raw.splitlines() if line.strip()]
         if not lines:
             return ""
-        text = " | ".join(lines[-2:])
+        # Prefer streamlink's own error over FFmpeg's follow-on pipe errors.
+        key_lines = [
+            line for line in lines
+            if line.lower().startswith("error:")
+            or "unable to open url" in line.lower()
+            or "stream ended" in line.lower()
+        ]
+        text = " | ".join(key_lines[-2:] if key_lines else lines[-2:])
         for cookie in settings.tiktok_cookie_pool:
             if cookie:
                 text = text.replace(cookie, "REDACTED")
@@ -379,9 +389,10 @@ class CaptureWorker:
             pass
         log_arg = shlex.quote(str(log_path))
         # Keep stderr for both halves of the pipe so a failure explains itself
-        # in the worker log instead of disappearing into /dev/null.
+        # in the worker log instead of disappearing into /dev/null. Overwrite
+        # on the streamlink half so the tail always describes the latest try.
         cmd = (
-            f"{sl} 2>>{log_arg} | ffmpeg -y -fflags +discardcorrupt+genpts -err_detect ignore_err "
+            f"{sl} 2>{log_arg} | ffmpeg -y -fflags +discardcorrupt+genpts -err_detect ignore_err "
             f"-i pipe:0 -c copy -f segment "
             f"-segment_time {duration} -segment_start_number {max(0, int(start_number))} "
             f"-reset_timestamps 1 -avoid_negative_ts make_zero {seg_pattern} 2>>{log_arg}"

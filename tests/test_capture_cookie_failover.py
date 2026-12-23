@@ -1,5 +1,6 @@
 """A stale TikTok cookie must not crash-loop every capture on the worker."""
 from datetime import datetime, timedelta, timezone
+import shlex
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -9,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.shared.config import settings
 from packages.shared.enums import SessionStatus, StreamerStatus
 from packages.shared.models import Streamer, StreamSession
-from workers.capture_worker import capture_worker
+from workers.capture_worker import build_streamlink_args, capture_worker
 
 
 class _DeadProc:
@@ -147,12 +148,27 @@ def test_capture_error_tail_redacts_cookies(tmp_path, monkeypatch):
     try:
         log_path = capture_worker._capture_log_path(999)
         log_path.write_text(
-            "error: Unable to open URL with Cookie=super-secret-cookie (403 Forbidden)\n",
+            "error: Unable to open URL with Cookie=super-secret-cookie (403 Forbidden)\n"
+            "Error opening input file pipe:0.\n"
+            "Error opening input files: Invalid data found when processing input\n",
             encoding="utf-8",
         )
         tail = capture_worker._capture_error_tail(999)
         assert "super-secret-cookie" not in tail
         assert "REDACTED" in tail
         assert "403 Forbidden" in tail
+        assert "Invalid data" not in tail
     finally:
         capture_worker.scratch_dir = old_scratch
+
+
+def test_streamlink_command_preserves_quoted_cookie_for_shell():
+    # Real browser cookie headers can contain double quotes. The pipeline runs
+    # through a shell, which strips unescaped quotes and breaks the header.
+    cookie = 'sessionid="abc;def"; ttwid="xyz"'
+    command = build_streamlink_args(
+        "tiktok", "https://www.tiktok.com/@x/live", cookie=cookie
+    )
+    args = shlex.split(command)
+    assert f"Cookie={cookie}" in args
+    assert "https://www.tiktok.com/@x/live" in args
