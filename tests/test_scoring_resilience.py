@@ -179,15 +179,15 @@ def test_openrouter_chain_tries_the_configured_model_first():
     chain = candidate_worker.openrouter_model_chain("deepseek/deepseek-v4.1-flash")
 
     assert chain[0] == "deepseek/deepseek-v4.1-flash"
-    assert "nvidia/nemotron-3-ultra-550b-a55b:free" in chain
+    assert "nvidia/nemotron-3.5-lightning:free" in chain
     assert len(chain) == len(set(chain))
     assert len(chain) <= 3
 
 
 def test_openrouter_chain_does_not_repeat_a_free_model():
-    chain = candidate_worker.openrouter_model_chain("nvidia/nemotron-3-ultra-550b-a55b:free")
+    chain = candidate_worker.openrouter_model_chain("nvidia/nemotron-3.5-lightning:free")
 
-    assert chain.count("nvidia/nemotron-3-ultra-550b-a55b:free") == 1
+    assert chain.count("nvidia/nemotron-3.5-lightning:free") == 1
 
 
 class _NoCreditsResponse:
@@ -272,6 +272,135 @@ class _ProseClient:
                 return None
 
         return _Resp()
+
+
+class _StatusClient:
+    """Returns the same error response every call and counts attempts."""
+
+    calls = 0
+    status_code = 400
+    text = '{"error":{"message":"Failed to validate JSON","code":"json_validate_failed"}}'
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def post(self, *args, **kwargs):
+        type(self).calls += 1
+
+        class _Resp:
+            status_code = type(self).status_code
+            text = type(self).text
+
+            def json(self):
+                return {}
+
+            def raise_for_status(self):
+                raise AssertionError("non-2xx should go through ProviderRejected")
+
+        return _Resp()
+
+
+@pytest.mark.asyncio
+async def test_groq_json_validation_error_is_not_retried(monkeypatch):
+    _StatusClient.calls = 0
+    _StatusClient.status_code = 400
+    _StatusClient.text = '{"error":{"message":"Failed to validate JSON","code":"json_validate_failed"}}'
+    monkeypatch.setattr("workers.candidate_worker.httpx.AsyncClient", _StatusClient)
+
+    worker = GroqCandidateWorker()
+    with pytest.raises(candidate_worker.ProviderRejected):
+        await worker._call_llm(
+            base_url="https://api.groq.com/openai/v1",
+            api_key="test-key",
+            model_id="openai/gpt-oss-120b",
+            prompt="score this",
+            provider_name="Groq/GPT-OSS",
+        )
+
+    assert _StatusClient.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_groq_rate_limit_is_not_retried(monkeypatch):
+    _StatusClient.calls = 0
+    _StatusClient.status_code = 429
+    _StatusClient.text = '{"error":{"message":"Rate limit reached"}}'
+    monkeypatch.setattr("workers.candidate_worker.httpx.AsyncClient", _StatusClient)
+
+    worker = GroqCandidateWorker()
+    with pytest.raises(candidate_worker.ProviderRejected):
+        await worker._call_llm(
+            base_url="https://api.groq.com/openai/v1",
+            api_key="test-key",
+            model_id="openai/gpt-oss-120b",
+            prompt="score this",
+            provider_name="Groq/GPT-OSS",
+        )
+
+    assert _StatusClient.calls == 1
+
+
+class _CapturingClient:
+    """Answers 200 with valid JSON and records the request body."""
+
+    bodies = []
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def post(self, *args, **kwargs):
+        type(self).bodies.append(kwargs.get("json") or {})
+
+        class _Resp:
+            status_code = 200
+            text = ""
+
+            def json(self):
+                return {
+                    "choices": [
+                        {
+                            "message": {"content": '{"highlights": [], "speakers": []}'},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120},
+                }
+
+            def raise_for_status(self):
+                return None
+
+        return _Resp()
+
+
+@pytest.mark.asyncio
+async def test_groq_gpt_oss_uses_low_reasoning_and_room_for_the_answer(monkeypatch):
+    _CapturingClient.bodies = []
+    monkeypatch.setattr("workers.candidate_worker.httpx.AsyncClient", _CapturingClient)
+
+    worker = GroqCandidateWorker()
+    await worker._call_llm(
+        base_url="https://api.groq.com/openai/v1",
+        api_key="test-key",
+        model_id="openai/gpt-oss-120b",
+        prompt="score this",
+        provider_name="Groq/GPT-OSS",
+    )
+
+    body = _CapturingClient.bodies[0]
+    assert body["reasoning_effort"] == "low"
+    assert body["max_tokens"] >= 4096
 
 
 @pytest.mark.asyncio

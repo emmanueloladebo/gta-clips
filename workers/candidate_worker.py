@@ -41,8 +41,9 @@ class ProviderRejected(RuntimeError):
 # balance ran out. Tried after whatever model the operator configured, so the
 # pipeline keeps scoring at zero cost instead of stalling on 402.
 OPENROUTER_FREE_FALLBACKS = (
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "google/gemma-4-31b-it:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "openrouter/free",
+    "particle-ai/particle-1:free",
 )
 
 
@@ -702,6 +703,8 @@ Respond with valid JSON only."""
         if "openrouter.ai" in base_url:
             headers["HTTP-Referer"] = "https://klypa.app"
             headers["X-Title"] = settings.APP_NAME or "Klypa"
+        is_openrouter = "openrouter.ai" in base_url
+        is_groq = "groq.com" in base_url or "groq" in provider_name.lower()
         body: Dict[str, Any] = {
             "model": model_id,
             "messages": [
@@ -714,8 +717,17 @@ Respond with valid JSON only."""
             # half-written JSON object. Off, the same model answers in ~26s.
             "max_tokens": 6000 if ("deepseek" in model_id.lower() or "gemini" in model_id.lower() or "9router" in provider_name.lower()) else (2500 if "openrouter.ai" in base_url else 2048),
         }
-        if "openrouter.ai" in base_url:
+        if is_openrouter:
             body["reasoning"] = {"enabled": False}
+        elif is_groq:
+            # Groq's gpt-oss models spend hidden reasoning tokens out of the
+            # same max_tokens budget. The default effort burns past 2048 before
+            # the JSON closes (json_validate_failed) and is slow enough to hit
+            # TPM. Low effort finishes in ~2s and fits the prompt + answer in
+            # the 8k TPM bucket.
+            body["max_tokens"] = 4096
+            if "gpt-oss" in model_id.lower():
+                body["reasoning_effort"] = "low"
         # Models like luna and o1 only support default temperature
         if "luna" not in model_id.lower() and "o1" not in model_id.lower():
             body["temperature"] = 0.2
@@ -758,11 +770,24 @@ Respond with valid JSON only."""
                             "provider": provider_name,
                         }
                         return payload
-                    elif resp.status_code == 400 and "response_format" in body and "openrouter" in provider_name.lower():
+                    elif resp.status_code == 400 and "response_format" in body and is_openrouter:
                         logger.warning(f"{provider_name} rejected response_format=json_object, retrying without it...")
                         body.pop("response_format", None)
                         continue
-                    elif resp.status_code in [429, 500, 502, 503]:
+                    elif resp.status_code == 400:
+                        # json_validate_failed (answer cut off or bad JSON shape)
+                        # fails the same way on retry and still burns TPM quota.
+                        raise ProviderRejected(
+                            f"{provider_name} returned status 400: {resp.text[:240]}"
+                        )
+                    elif resp.status_code == 429:
+                        # Retrying a rate-limited model seconds later only burns
+                        # the request budget. Move straight to the next model or
+                        # provider so the queue keeps moving.
+                        raise ProviderRejected(
+                            f"{provider_name} rate limited (429): {resp.text[:200]}"
+                        )
+                    elif resp.status_code in [500, 502, 503]:
                         logger.warning(f"{provider_name} returned status {resp.status_code}, retrying...")
                         if attempt == self.max_retries - 1:
                             raise RuntimeError(f"{provider_name} returned status {resp.status_code} after {self.max_retries} attempts")
@@ -893,22 +918,10 @@ Respond with valid JSON only."""
                 return res
             except Exception as e:
                 logger.error(f"Groq ({groq_model}) failed: {e}")
-                # gpt-oss-20b sits in a separate, cheaper rate-limit bucket than
-                # gpt-oss-120b, so it is a real fallback on a 429 day.
-                if groq_model != "openai/gpt-oss-20b":
-                    try:
-                        logger.info("Trying secondary Groq model (openai/gpt-oss-20b)...")
-                        res = await self._call_llm(
-                            base_url=self.groq_base_url,
-                            api_key=self.groq_api_key,
-                            model_id="openai/gpt-oss-20b",
-                            prompt=prompt,
-                            provider_name="Groq/GPT-OSS-20B"
-                        )
-                        succeeded += 1
-                        return res
-                    except Exception as e2:
-                        logger.error(f"Groq (openai/gpt-oss-20b) failed: {e2}")
+                # Do not fall to gpt-oss-20b here: on the real prompt it
+                # answers with an empty highlights list, which would retire the
+                # segment without producing any clip. Let OpenRouter's free
+                # model be the second opinion instead.
                 return GroqScoringPayload()
 
         async def call_openrouter() -> GroqScoringPayload:
