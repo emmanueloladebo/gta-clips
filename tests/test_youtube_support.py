@@ -258,9 +258,10 @@ def test_build_streamlink_args_supports_youtube_without_cookie(monkeypatch):
         "https://www.youtube.com/@enzo/live",
         cookie="",
     )
-    assert "--stdout" in cmd
-    assert "Cookie=" not in cmd
-    assert cmd.index("https://www.youtube.com/@enzo/live") < cmd.index("720p60,720p,best")
+    assert cmd.startswith("yt-dlp ")
+    assert "-o -" in cmd
+    assert "Cookie:" not in cmd
+    assert cmd.index("https://www.youtube.com/@enzo/live") > cmd.index("-f")
 
 
 def test_build_streamlink_args_adds_cookie_for_youtube():
@@ -269,9 +270,8 @@ def test_build_streamlink_args_adds_cookie_for_youtube():
         "https://www.youtube.com/@enzo/live",
         cookie="yt-cookie",
     )
-    assert "Cookie=yt-cookie" in cmd
-    assert "--plugin-dirs" in cmd
-    assert cmd.index("--http-header") < cmd.index("https://www.youtube.com/@enzo/live")
+    assert "Cookie: yt-cookie" in cmd
+    assert "--js-runtimes" in cmd
 
 
 def test_youtube_cookie_used_by_capture_worker(monkeypatch):
@@ -280,7 +280,7 @@ def test_youtube_cookie_used_by_capture_worker(monkeypatch):
     monkeypatch.setattr(settings, "YOUTUBE_COOKIE", "yt-session-cookie")
     assert capture_worker._next_cookie("youtube") == "yt-session-cookie"
     command = build_streamlink_args("youtube", "https://www.youtube.com/@enzo/live")
-    assert "Cookie=yt-session-cookie" in command
+    assert "Cookie: yt-session-cookie" in command
 
 
 def test_youtube_uses_ten_minute_segments():

@@ -44,12 +44,6 @@ def build_streamlink_args(
     # that selects it produces zero segments. Prefer TikTok's H.264 renditions,
     # which remux cleanly; streamlink skips any name that is not offered.
     platform_key = (platform or "").lower()
-    quality = "h264_origin,h264_hd,h264_sd,best" if platform_key == PlatformType.TIKTOK.value else "720p60,720p,best"
-    parts = ["streamlink"]
-    if capture:
-        parts.append("--stdout")
-    else:
-        parts.append("--json")
     effective_cookie = cookie
     if effective_cookie is None:
         if platform_key == PlatformType.TIKTOK.value:
@@ -57,16 +51,33 @@ def build_streamlink_args(
         elif platform_key == PlatformType.YOUTUBE.value:
             effective_cookie = settings.YOUTUBE_COOKIE
     session_cookie = (effective_cookie or "").strip()
-    if session_cookie and platform_key in (
-        PlatformType.TIKTOK.value,
-        PlatformType.YOUTUBE.value,
-    ):
+
+    # YouTube live: Streamlink's bundled plugin cannot solve YouTube's
+    # n-signature JS challenge and its InnerTube API is bot-checked from cloud
+    # IPs. yt-dlp with the QuickJS runtime resolves the authenticated page's
+    # formats and streams the live video to stdout for the same ffmpeg pipe.
+    if platform_key == PlatformType.YOUTUBE.value:
+        parts = ["yt-dlp", "--no-warnings", "--no-playlist", "--js-runtimes", "quickjs:/usr/bin/qjs"]
+        if session_cookie:
+            parts += ["--add-header", shlex.quote(f"Cookie: {session_cookie}")]
+        if capture:
+            parts += ["-f", shlex.quote("best[height<=720]/best"), "-o", "-"]
+        else:
+            parts += ["--dump-single-json"]
+        parts.append(shlex.quote(channel_url))
+        return " ".join(parts)
+
+    quality = "h264_origin,h264_hd,h264_sd,best" if platform_key == PlatformType.TIKTOK.value else "720p60,720p,best"
+    parts = ["streamlink"]
+    if capture:
+        parts.append("--stdout")
+    else:
+        parts.append("--json")
+    if session_cookie and platform_key == PlatformType.TIKTOK.value:
         # Browser cookies contain double quotes. The command runs through a
         # shell, so unescaped quotes would be stripped and corrupt the header,
         # making TikTok reject every authenticated capture with 403.
         parts += ["--http-header", shlex.quote(f"Cookie={session_cookie}")]
-    if platform_key == PlatformType.YOUTUBE.value and STREAMLINK_PLUGIN_DIR.is_dir():
-        parts += ["--plugin-dirs", shlex.quote(str(STREAMLINK_PLUGIN_DIR))]
     # streamlink syntax is: streamlink [OPTIONS] <URL> [STREAM] -- the stream
     # quality MUST come after the URL, otherwise streamlink treats the quality
     # token as the URL and fails with "No plugin can handle URL".
