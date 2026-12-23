@@ -134,6 +134,7 @@ def test_speaker_spotlight_tracks_mouth_motion_and_centers_face(tmp_path, monkey
     assert track is not None
     assert track["crop_w"] % 2 == 0 and track["crop_h"] % 2 == 0
     assert track["crop_w"] <= 1080 and track["crop_h"] <= 480
+    assert track["crop_w"] < 1080, "crop must be narrower than the frame so it can move"
     assert track["switch_times"], "expected a switch to the moving-mouth guest"
     # Crop x expression should move toward the right guest's x region after switching.
     assert "t" in track["x_expr"]

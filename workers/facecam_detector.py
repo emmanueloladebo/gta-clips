@@ -433,12 +433,18 @@ class FacecamDetector:
 
         median_h_frac = sorted(f["h_frac"] for f in all_faces)[len(all_faces) // 2]
         face_h_px = median_h_frac * H
-        crop_h = int(round(face_h_px * 4.2))
-        crop_h = max(int(H * 0.16), min(int(H * 0.42), crop_h))
-        crop_w = int(round(crop_h * panel_ratio))
-        if crop_w > W:
-            crop_w = W
-            crop_h = int(round(crop_w / panel_ratio))
+        # Keep the spotlight crop to a focused facecam window. Capping the width
+        # below the full frame guarantees room for the crop to travel between
+        # the left and right guests instead of showing both at once.
+        raw_crop_h = int(round(face_h_px * 4.2))
+        raw_crop_w = int(round(raw_crop_h * panel_ratio))
+        min_crop_w = int(round(W * 0.42))
+        max_crop_w = int(round(W * 0.62))
+        crop_w = max(min_crop_w, min(max_crop_w, raw_crop_w, W))
+        crop_h = int(round(crop_w / panel_ratio))
+        if crop_h > H:
+            crop_h = H
+            crop_w = int(round(crop_h * panel_ratio))
         crop_w -= crop_w % 2
         crop_h -= crop_h % 2
         crop_w = max(2, min(W, crop_w))
@@ -485,10 +491,11 @@ class FacecamDetector:
                         pending_count = 0
 
                 active_face = next((f for f in faces if f["track_id"] == active_tid), None)
-                if active_face is None:
-                    active_face = best
-                last_cx = active_face["cx"] * W
-                last_cy = active_face["cy"] * H
+                if active_face is not None:
+                    last_cx = active_face["cx"] * W
+                    last_cy = active_face["cy"] * H
+                # If the active face was missed on this sample, hold the last
+                # known position instead of snapping to whoever else was found.
 
             target_xs.append(int(round(last_cx)))
             target_ys.append(int(round(last_cy)))
@@ -507,7 +514,7 @@ class FacecamDetector:
             smooth_y.append(int(round(sy)))
 
         crop_xs = [max(0, min(W - crop_w, x - crop_w // 2)) for x in smooth_x]
-        crop_ys = [max(0, min(H - crop_h, y - int(crop_h * 0.46))) for y in smooth_y]
+        crop_ys = [max(0, min(H - crop_h, y - int(crop_h * 0.52))) for y in smooth_y]
         crop_xs = [v - (v % 2) for v in crop_xs]
         crop_ys = [v - (v % 2) for v in crop_ys]
 
