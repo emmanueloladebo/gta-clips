@@ -793,8 +793,10 @@ Respond with valid JSON only."""
                             raise RuntimeError(f"{provider_name} returned status {resp.status_code} after {self.max_retries} attempts")
                         await asyncio.sleep(delay)
                         delay *= 2
-                    elif resp.status_code in [401, 402, 403, 404, 422]:
-                        # Bad key, empty balance, unknown model: retrying is pointless.
+                    elif resp.status_code in [401, 402, 403, 404, 413, 422]:
+                        # Bad key, empty balance, unknown model, or a prompt
+                        # bigger than the model's token budget: retrying the
+                        # same request is pointless. Let the next provider try.
                         raise ProviderRejected(
                             f"{provider_name} returned status {resp.status_code}: {resp.text[:200]}"
                         )
@@ -895,7 +897,8 @@ Respond with valid JSON only."""
                     prompt=prompt,
                     provider_name="9router"
                 )
-                succeeded += 1
+                if res.highlights:
+                    succeeded += 1
                 return res
             except Exception as e:
                 logger.warning(f"9router ({router_model}) failed: {e}")
@@ -914,7 +917,8 @@ Respond with valid JSON only."""
                     prompt=prompt,
                     provider_name="Groq/GPT-OSS"
                 )
-                succeeded += 1
+                if res.highlights:
+                    succeeded += 1
                 return res
             except Exception as e:
                 logger.error(f"Groq ({groq_model}) failed: {e}")
@@ -938,7 +942,8 @@ Respond with valid JSON only."""
                         prompt=prompt,
                         provider_name=f"OpenRouter/{model.split('/')[-1]}"
                     )
-                    succeeded += 1
+                    if res.highlights:
+                        succeeded += 1
                     return res
                 except ProviderRejected as e:
                     # Keep walking the chain: a paid model can be rejected for

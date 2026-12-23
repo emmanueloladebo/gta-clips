@@ -346,6 +346,26 @@ async def test_groq_rate_limit_is_not_retried(monkeypatch):
     assert _StatusClient.calls == 1
 
 
+@pytest.mark.asyncio
+async def test_groq_payload_too_large_is_not_retried(monkeypatch):
+    _StatusClient.calls = 0
+    _StatusClient.status_code = 413
+    _StatusClient.text = '{"error":{"message":"Request too large","code":"rate_limit_exceeded"}}'
+    monkeypatch.setattr("workers.candidate_worker.httpx.AsyncClient", _StatusClient)
+
+    worker = GroqCandidateWorker()
+    with pytest.raises(candidate_worker.ProviderRejected):
+        await worker._call_llm(
+            base_url="https://api.groq.com/openai/v1",
+            api_key="test-key",
+            model_id="openai/gpt-oss-120b",
+            prompt="score this",
+            provider_name="Groq/GPT-OSS",
+        )
+
+    assert _StatusClient.calls == 1
+
+
 class _CapturingClient:
     """Answers 200 with valid JSON and records the request body."""
 
