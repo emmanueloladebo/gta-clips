@@ -47,7 +47,8 @@ async def capture_loop():
             await capture_worker.check_and_capture_streamers()
         except Exception as e:
             logger.error(f"Error in capture loop: {e}")
-        await asyncio.sleep(30)
+        # Poll every 2 minutes to avoid hammering TikTok's live-status endpoint.
+        await asyncio.sleep(120)
 
 
 async def segment_clock_loop():
