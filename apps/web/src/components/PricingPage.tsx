@@ -68,7 +68,6 @@ interface PricingPageProps {
 export const PricingPage: React.FC<PricingPageProps> = ({
   isAuthenticated,
   onSignIn,
-  onChoosePlan,
   theme,
   onToggleTheme,
 }) => {
@@ -76,7 +75,6 @@ export const PricingPage: React.FC<PricingPageProps> = ({
   const [plans, setPlans] = useState<BillingPlan[]>([]);
   const [periodDays, setPeriodDays] = useState(30);
   const [loading, setLoading] = useState(true);
-  const [busyPlan, setBusyPlan] = useState<string | null>(null);
   const [faqOpen, setFaqOpen] = useState<string | null>('retention');
 
   useEffect(() => {
@@ -99,24 +97,12 @@ export const PricingPage: React.FC<PricingPageProps> = ({
     };
   }, []);
 
-  const choose = async (plan: BillingPlan) => {
-    if (!isAuthenticated) {
-      onSignIn();
+  const choose = (plan: BillingPlan) => {
+    if (!plan.payment_link) {
+      feedback.error(`${plan.name} is not available for purchase yet.`);
       return;
     }
-    if (onChoosePlan) {
-      onChoosePlan(plan.code);
-      return;
-    }
-    setBusyPlan(plan.code);
-    try {
-      const { checkout_url } = await api.startCheckout(plan.code);
-      if (checkout_url) window.location.href = checkout_url;
-    } catch (err: any) {
-      feedback.error(err?.message || 'Could not start checkout');
-    } finally {
-      setBusyPlan(null);
-    }
+    window.location.href = plan.payment_link;
   };
 
   const scrollTo = (id: string) => {
@@ -319,7 +305,8 @@ export const PricingPage: React.FC<PricingPageProps> = ({
           </h2>
           <p className="mx-auto mt-2 max-w-2xl text-sm leading-relaxed text-dim">
             One payment, no auto-renewal. Need more streamers? Add one for ₦5,500 for the same period.
-            Prices below come live from the server.
+            Prices below come live from the server. After paying on Bachs, submit your transaction
+            reference and receipt so we can activate your plan.
           </p>
         </div>
 
@@ -373,19 +360,15 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                   <button
                     type="button"
                     onClick={() => choose(plan)}
-                    disabled={!plan.purchasable || busyPlan === plan.code}
+                    disabled={!plan.purchasable}
                     className={`mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                       highlight
                         ? 'bg-tally text-[#150a12] shadow-glow hover:bg-tally-dim'
                         : 'border border-line bg-panel2 text-white hover:border-tally/40 hover:text-white'
                     }`}
                   >
-                    {busyPlan === plan.code ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <ArrowRight className="h-4 w-4" />
-                    )}
-                    {plan.purchasable ? (isAuthenticated ? `Get ${plan.name}` : 'Sign in to buy') : 'Coming soon'}
+                    <ArrowRight className="h-4 w-4" />
+                    {plan.purchasable ? `Get ${plan.name}` : 'Coming soon'}
                   </button>
                 </div>
               );

@@ -13,18 +13,21 @@ Security posture:
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
 import json
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
+from urllib.parse import urlencode, urlsplit
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import require_admin_user, require_billing_user, require_current_user
@@ -32,9 +35,11 @@ from packages.shared import billing, billing_service
 from packages.shared.bachs import ProviderNotConfigured, ProviderNotSupported, bachs
 from packages.shared.config import settings
 from packages.shared.database import get_db
-from packages.shared.enums import SubscriptionStatus, TransactionStatus
+from packages.shared.enums import PaymentProofStatus, SubscriptionStatus, TransactionStatus
 from packages.shared.models import (
+    Addon,
     BillingAudit,
+    PaymentProof,
     Plan,
     PlanVersion,
     Subscription,
@@ -42,9 +47,101 @@ from packages.shared.models import (
     User,
     WebhookEvent,
 )
+from packages.shared.storage import storage_manager
 
 logger = logging.getLogger("api.billing")
 router = APIRouter(prefix="/api/billing", tags=["billing"])
+
+PROOF_SCREENSHOT_MAX_BYTES = 5 * 1024 * 1024
+PROOF_SCREENSHOT_TYPES = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+    "image/gif": "gif",
+}
+
+
+def _validate_payment_link(raw: Optional[str]) -> Optional[str]:
+    """Return a safe https payment URL, None for blank, or raise ValueError."""
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 1024:
+        raise ValueError("Payment link is too long (maximum 1024 characters)")
+    if any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
+        raise ValueError("Payment link cannot contain spaces or line breaks")
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        raise ValueError("Payment link must be a full https:// address")
+    if parsed.username or parsed.password:
+        raise ValueError("Payment link cannot include a username or password")
+    return cleaned
+
+
+def _safe_payment_link(raw: Optional[str]) -> Optional[str]:
+    """Never expose a malformed stored link to customers."""
+    try:
+        return _validate_payment_link(raw)
+    except ValueError:
+        return None
+
+
+def _sniff_image_type(data: bytes) -> Optional[tuple[str, str]]:
+    """Return (content_type, extension) from the file signature, or None."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png", "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg", "jpg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif", "gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp", "webp"
+    return None
+
+
+def _callback_urls(item_type: str, code: str) -> tuple[str, str]:
+    base = settings.PUBLIC_BASE_URL.rstrip("/")
+    success = urlencode({"billing": "success", "item": item_type, "code": code})
+    failure = urlencode({"billing": "failed", "item": item_type, "code": code})
+    return f"{base}/?{success}", f"{base}/?{failure}"
+
+
+def _serialize_proof(
+    proof: PaymentProof,
+    *,
+    username: Optional[str] = None,
+    email: Optional[str] = None,
+    include_admin_fields: bool = False,
+) -> dict:
+    data = {
+        "id": proof.id,
+        "user_id": proof.user_id,
+        "item_type": proof.item_type,
+        "item_code": proof.item_code,
+        "item_name": proof.item_name,
+        "amount": str(proof.amount),
+        "currency": proof.currency,
+        "transaction_ref": proof.transaction_ref,
+        "note": proof.note,
+        "has_screenshot": bool(proof.proof_key),
+        "proof_filename": proof.proof_filename,
+        "status": proof.status,
+        "admin_note": proof.admin_note,
+        "reviewed_by": proof.reviewed_by,
+        "reviewed_at": proof.reviewed_at,
+        "subscription_id": proof.subscription_id,
+        "created_at": proof.created_at,
+    }
+    if include_admin_fields:
+        data.update({
+            "username": username,
+            "email": email,
+            "screenshot_url": (
+                f"/api/billing/admin/proofs/{proof.id}/screenshot"
+                if proof.proof_key else None
+            ),
+        })
+    return data
 
 
 # --------------------------------------------------------------------------- #
@@ -75,6 +172,7 @@ async def list_plans(db: AsyncSession = Depends(get_db)):
         ).scalar_one_or_none()
         if version is None:
             continue
+        payment_link = _safe_payment_link(version.payment_link)
         out.append({
             "code": plan.code,
             "name": plan.name,
@@ -82,9 +180,10 @@ async def list_plans(db: AsyncSession = Depends(get_db)):
             "currency": version.currency,
             "included_streamers": version.included_streamers,
             "streamer_changes_per_month": version.streamer_changes_per_month,
-            # Prepaid model: every plan is a one-time purchase, so a linked
-            # product is the only requirement.
-            "purchasable": bool(version.provider_product_id),
+            # Direct payment links are the public purchase path. A plan is only
+            # purchasable once an admin has pasted its valid Bachs link.
+            "payment_link": payment_link,
+            "purchasable": bool(payment_link),
             "billing": "prepaid" if version.interval == "one_time" else "recurring",
             "period_days": settings.PREPAID_PERIOD_DAYS,
         })
@@ -194,7 +293,6 @@ async def start_checkout(
     if not bachs.configured:
         raise HTTPException(status_code=503, detail="Payments are not configured on this server")
 
-    base = settings.PUBLIC_BASE_URL.rstrip("/")
     transaction = await billing_service.record_transaction(
         db,
         user_id=user.id,
@@ -206,13 +304,14 @@ async def start_checkout(
 
     # Deterministic per transaction, so a retried request cannot double-charge.
     idempotency = hashlib.sha256(f"checkout:{transaction.id}".encode()).hexdigest()[:40]
+    success_url, failure_url = _callback_urls("plan", payload.plan_code)
 
     try:
         session = await bachs.create_checkout_session(
             product_ids=[version.provider_product_id],
             customer={"email": user.email, "name": user.username},
-            success_url=f"{base}/?billing=success",
-            cancel_url=f"{base}/?billing=cancelled",
+            success_url=success_url,
+            cancel_url=failure_url,
             metadata={"user_id": str(user.id), "transaction_id": str(transaction.id)},
             idempotency_key=idempotency,
             billing_currency=version.currency,
@@ -263,6 +362,172 @@ async def my_transactions(
 
 
 # --------------------------------------------------------------------------- #
+# Payment proofs (customer-facing)
+# --------------------------------------------------------------------------- #
+@router.post("/proofs")
+async def submit_payment_proof(
+    item_type: str = Form(...),
+    item_code: str = Form(...),
+    transaction_ref: str = Form(...),
+    note: Optional[str] = Form(None),
+    screenshot: Optional[UploadFile] = File(None),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_billing_user),
+):
+    """Submit proof of a direct payment-link purchase.
+
+    This records the claim only. It never grants access, creates a
+    subscription, or marks anything paid — an admin must approve it.
+    """
+    kind = (item_type or "").strip().lower()
+    code = (item_code or "").strip()
+    reference = (transaction_ref or "").strip()
+    note_clean = (note or "").strip()
+    if kind not in ("plan", "addon"):
+        raise HTTPException(status_code=400, detail="Choose a plan or an add-on")
+    if not code:
+        raise HTTPException(status_code=400, detail="Choose what you paid for")
+    if not reference:
+        raise HTTPException(status_code=400, detail="Enter the transaction reference from your payment receipt")
+    if len(reference) > 128:
+        raise HTTPException(status_code=400, detail="Transaction reference is too long")
+    if len(note_clean) > 1000:
+        raise HTTPException(status_code=400, detail="Note is too long (maximum 1000 characters)")
+
+    if kind == "plan":
+        plan = (await db.execute(select(Plan).where(Plan.code == code))).scalar_one_or_none()
+        if plan is None:
+            raise HTTPException(status_code=404, detail="That plan does not exist")
+        if not plan.is_active:
+            raise HTTPException(status_code=409, detail="That plan is not available")
+        version = await billing_service.current_plan_version(db, code)
+        if version is None:
+            raise HTTPException(status_code=409, detail="That plan has no configured version")
+        item_name = plan.name
+        plan_version_id: Optional[int] = version.id
+        addon_id: Optional[int] = None
+        amount = version.amount
+        currency = version.currency
+    else:
+        addon = (await db.execute(select(Addon).where(Addon.code == code))).scalar_one_or_none()
+        if addon is None:
+            raise HTTPException(status_code=404, detail="That add-on does not exist")
+        if not addon.is_active:
+            raise HTTPException(status_code=409, detail="That add-on is not available yet")
+        item_name = addon.name
+        plan_version_id = None
+        addon_id = addon.id
+        amount = addon.amount
+        currency = addon.currency
+
+    duplicate = (
+        await db.execute(
+            select(PaymentProof.id).where(
+                func.lower(PaymentProof.transaction_ref) == reference.lower(),
+                PaymentProof.status.in_(
+                    (PaymentProofStatus.PENDING.value, PaymentProofStatus.APPROVED.value)
+                ),
+            ).limit(1)
+        )
+    ).scalar_one_or_none()
+    if duplicate is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="A payment proof with that transaction reference was already submitted.",
+        )
+
+    proof_key = None
+    proof_content_type = None
+    proof_filename = None
+    if screenshot is not None and (screenshot.filename or "").strip():
+        content_type = (screenshot.content_type or "").lower().split(";")[0].strip()
+        ext = PROOF_SCREENSHOT_TYPES.get(content_type)
+        if not ext:
+            raise HTTPException(
+                status_code=400,
+                detail="Screenshot must be a PNG, JPG, WebP or GIF image",
+            )
+        data = await screenshot.read(PROOF_SCREENSHOT_MAX_BYTES + 1)
+        if not data:
+            raise HTTPException(status_code=400, detail="The screenshot file is empty")
+        if len(data) > PROOF_SCREENSHOT_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="Screenshot must be 5 MB or smaller")
+        detected = _sniff_image_type(data)
+        if detected is None or detected[1] != ext:
+            raise HTTPException(
+                status_code=400,
+                detail="Screenshot must be a real PNG, JPG, WebP or GIF image",
+            )
+        proof_content_type, _ = detected
+        proof_key = f"payment-proofs/{user.id}/{uuid.uuid4().hex}.{ext}"
+        try:
+            await asyncio.to_thread(
+                storage_manager.upload_bytes_to_r2, data, proof_key, proof_content_type
+            )
+        except Exception as exc:
+            logger.exception("Failed to store payment proof screenshot")
+            raise HTTPException(
+                status_code=502, detail="Could not store the screenshot. Please try again."
+            ) from exc
+        proof_filename = (screenshot.filename or "")[:255] or None
+
+    proof = PaymentProof(
+        user_id=user.id,
+        item_type=kind,
+        item_code=code,
+        item_name=item_name,
+        plan_version_id=plan_version_id,
+        addon_id=addon_id,
+        amount=amount,
+        currency=currency,
+        transaction_ref=reference,
+        note=note_clean or None,
+        proof_key=proof_key,
+        proof_content_type=proof_content_type,
+        proof_filename=proof_filename,
+        status=PaymentProofStatus.PENDING.value,
+    )
+    db.add(proof)
+    await db.flush()
+    db.add(BillingAudit(
+        actor=user.username,
+        action="payment_proof_submitted",
+        target_type="payment_proof",
+        target_id=str(proof.id),
+        after_json={
+            "user_id": user.id,
+            "item_type": kind,
+            "item_code": code,
+            "amount": str(amount),
+            "currency": currency,
+            "transaction_ref": reference,
+            "has_screenshot": bool(proof_key),
+        },
+        reason=f"Payment proof submitted for {kind}: {code}",
+    ))
+    await db.commit()
+    await db.refresh(proof)
+    return _serialize_proof(proof)
+
+
+@router.get("/proofs")
+async def my_payment_proofs(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_billing_user),
+):
+    """The customer's own submitted proofs and their review status."""
+    rows = (
+        await db.execute(
+            select(PaymentProof)
+            .where(PaymentProof.user_id == user.id)
+            .order_by(PaymentProof.id.desc())
+            .limit(50)
+        )
+    ).scalars().all()
+    return [_serialize_proof(row) for row in rows]
+
+
+# --------------------------------------------------------------------------- #
 # Referrals
 # --------------------------------------------------------------------------- #
 @router.get("/referrals")
@@ -277,24 +542,24 @@ async def my_referrals(
 
 @router.get("/addons")
 async def list_addons(db: AsyncSession = Depends(get_db)):
-    """Purchasable extras. Only add-ons linked to a provider product are sold."""
-    from packages.shared.models import Addon
-
+    """Purchasable extras. Only add-ons with an admin-configured link are sold."""
     rows = (
         await db.execute(select(Addon).where(Addon.is_active == True))  # noqa: E712
     ).scalars().all()
-    return [
-        {
+    out = []
+    for row in rows:
+        payment_link = _safe_payment_link(row.payment_link)
+        out.append({
             "code": row.code,
             "name": row.name,
             "price": str(row.amount),
             "currency": row.currency,
             "interval": row.interval,
             "period_days": settings.PREPAID_PERIOD_DAYS if row.interval == "one_time" else None,
-            "purchasable": bool(row.provider_product_id),
-        }
-        for row in rows
-    ]
+            "payment_link": payment_link,
+            "purchasable": bool(payment_link),
+        })
+    return out
 
 
 class AddonCheckoutRequest(BaseModel):
@@ -343,7 +608,6 @@ async def start_addon_checkout(
             detail="Choose a plan first, then add extra streamers to it.",
         )
 
-    base = settings.PUBLIC_BASE_URL.rstrip("/")
     transaction = await billing_service.record_transaction(
         db,
         user_id=user.id,
@@ -354,12 +618,13 @@ async def start_addon_checkout(
     await db.commit()
 
     idempotency = hashlib.sha256(f"addon:{transaction.id}".encode()).hexdigest()[:40]
+    success_url, failure_url = _callback_urls("addon", addon.code)
     try:
         session = await bachs.create_checkout_session(
             product_ids=[addon.provider_product_id],
             customer={"email": user.email, "name": user.username},
-            success_url=f"{base}/?billing=success",
-            cancel_url=f"{base}/?billing=cancelled",
+            success_url=success_url,
+            cancel_url=failure_url,
             metadata={"user_id": str(user.id), "transaction_id": str(transaction.id)},
             idempotency_key=idempotency,
             billing_currency=addon.currency,
@@ -786,6 +1051,243 @@ async def bachs_webhook(
 # --------------------------------------------------------------------------- #
 # Admin
 # --------------------------------------------------------------------------- #
+def _admin_plan_link_row(plan: Plan, version: PlanVersion) -> dict:
+    payment_link = _safe_payment_link(version.payment_link)
+    success_url, failure_url = _callback_urls("plan", plan.code)
+    return {
+        "item_type": "plan",
+        "code": plan.code,
+        "name": plan.name,
+        "price": str(version.amount),
+        "currency": version.currency,
+        "included_streamers": version.included_streamers,
+        "streamer_changes_per_month": version.streamer_changes_per_month,
+        "plan_version_id": version.id,
+        "payment_link": payment_link,
+        "purchasable": bool(payment_link),
+        "billing": "prepaid" if version.interval == "one_time" else "recurring",
+        "period_days": settings.PREPAID_PERIOD_DAYS,
+        "success_url": success_url,
+        "failure_url": failure_url,
+    }
+
+
+def _admin_addon_link_row(addon: Addon) -> dict:
+    payment_link = _safe_payment_link(addon.payment_link)
+    success_url, failure_url = _callback_urls("addon", addon.code)
+    return {
+        "item_type": "addon",
+        "code": addon.code,
+        "name": addon.name,
+        "price": str(addon.amount),
+        "currency": addon.currency,
+        "interval": addon.interval,
+        "period_days": settings.PREPAID_PERIOD_DAYS if addon.interval == "one_time" else None,
+        "addon_id": addon.id,
+        "is_active": bool(addon.is_active),
+        "payment_link": payment_link,
+        "purchasable": bool(payment_link),
+        "success_url": success_url,
+        "failure_url": failure_url,
+    }
+
+
+@router.get("/admin/payment-links")
+async def admin_payment_links(
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    """Plans and add-ons with their current payment link and callback URLs."""
+    plans = (
+        await db.execute(
+            select(Plan).where(Plan.is_active == True).order_by(Plan.sort_order.asc())  # noqa: E712
+        )
+    ).scalars().all()
+    plan_rows = []
+    for plan in plans:
+        version = await billing_service.current_plan_version(db, plan.code)
+        if version is None:
+            continue
+        plan_rows.append(_admin_plan_link_row(plan, version))
+
+    addons = (
+        await db.execute(select(Addon).order_by(Addon.id.asc()))
+    ).scalars().all()
+    return {
+        "currency": settings.BILLING_CURRENCY,
+        "period_days": settings.PREPAID_PERIOD_DAYS,
+        "plans": plan_rows,
+        "addons": [_admin_addon_link_row(addon) for addon in addons],
+    }
+
+
+class PaymentLinkRequest(BaseModel):
+    item_type: Literal["plan", "addon"]
+    item_code: str = Field(min_length=1, max_length=64)
+    payment_link: Optional[str] = Field(default=None, max_length=1024)
+
+
+@router.put("/admin/payment-links")
+async def admin_set_payment_link(
+    payload: PaymentLinkRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    """Save or clear the exact Bachs payment link used by the buy buttons."""
+    try:
+        link = _validate_payment_link(payload.payment_link)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    code = payload.item_code.strip()
+    if payload.item_type == "plan":
+        plan = (await db.execute(select(Plan).where(Plan.code == code))).scalar_one_or_none()
+        if plan is None:
+            raise HTTPException(status_code=404, detail="Plan not found")
+        version = await billing_service.current_plan_version(db, code)
+        if version is None:
+            raise HTTPException(status_code=404, detail="That plan has no configured version")
+        before = version.payment_link
+        version.payment_link = link
+        db.add(BillingAudit(
+            actor=admin.username,
+            action="payment_link_updated",
+            target_type="plan",
+            target_id=str(plan.id),
+            before_json={"payment_link": before, "plan_version_id": version.id},
+            after_json={"payment_link": link, "plan_version_id": version.id},
+            reason=f"Payment link for plan {plan.code}",
+        ))
+        await db.commit()
+        return _admin_plan_link_row(plan, version)
+
+    addon = (await db.execute(select(Addon).where(Addon.code == code))).scalar_one_or_none()
+    if addon is None:
+        raise HTTPException(status_code=404, detail="Add-on not found")
+    before = addon.payment_link
+    before_active = bool(addon.is_active)
+    addon.payment_link = link
+    if link:
+        # Setting a real payment link makes the add-on available to customers.
+        addon.is_active = True
+    db.add(BillingAudit(
+        actor=admin.username,
+        action="payment_link_updated",
+        target_type="addon",
+        target_id=str(addon.id),
+        before_json={"payment_link": before, "is_active": before_active},
+        after_json={"payment_link": link, "is_active": bool(addon.is_active)},
+        reason=f"Payment link for add-on {addon.code}",
+    ))
+    await db.commit()
+    return _admin_addon_link_row(addon)
+
+
+@router.get("/admin/proofs")
+async def admin_list_payment_proofs(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    """Admin review queue. Screenshots are served by a separate auth'd endpoint."""
+    if status_filter and status_filter not in ("all", "pending", "approved", "rejected"):
+        raise HTTPException(status_code=400, detail="Invalid proof status filter")
+    stmt = (
+        select(PaymentProof, User.username, User.email)
+        .join(User, User.id == PaymentProof.user_id)
+    )
+    if status_filter and status_filter != "all":
+        stmt = stmt.where(PaymentProof.status == status_filter)
+    rows = (
+        await db.execute(
+            stmt.order_by(PaymentProof.created_at.desc(), PaymentProof.id.desc()).limit(500)
+        )
+    ).all()
+    return [
+        _serialize_proof(
+            proof, username=username, email=email, include_admin_fields=True
+        )
+        for proof, username, email in rows
+    ]
+
+
+@router.get("/admin/proofs/{proof_id}/screenshot")
+async def admin_payment_proof_screenshot(
+    proof_id: int,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    proof = await db.get(PaymentProof, proof_id)
+    if proof is None or not proof.proof_key:
+        raise HTTPException(status_code=404, detail="No screenshot for this payment proof")
+    try:
+        data = await asyncio.to_thread(storage_manager.get_r2_object_bytes, proof.proof_key)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Screenshot file not found") from exc
+    except Exception as exc:
+        logger.exception("Failed to read payment proof screenshot %s", proof.id)
+        raise HTTPException(status_code=502, detail="Could not load the screenshot") from exc
+    return Response(
+        content=data,
+        media_type=proof.proof_content_type or "application/octet-stream",
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+class ProofReviewRequest(BaseModel):
+    action: Literal["approve", "reject"]
+    duration_days: Optional[int] = Field(default=None, ge=1, le=3650)
+    admin_note: Optional[str] = Field(default=None, max_length=1000)
+
+
+@router.post("/admin/proofs/{proof_id}/review")
+async def admin_review_payment_proof(
+    proof_id: int,
+    payload: ProofReviewRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    """Approve a proof into a plan/add-on or reject it. Never auto-approves."""
+    proof = await db.get(PaymentProof, proof_id)
+    if proof is None:
+        raise HTTPException(status_code=404, detail="Payment proof not found")
+    if proof.status != PaymentProofStatus.PENDING.value:
+        raise HTTPException(status_code=409, detail="This payment proof has already been reviewed")
+    user = await db.get(User, proof.user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    if payload.action == "reject":
+        reviewed = await billing_service.reject_payment_proof(
+            db,
+            proof=proof,
+            admin_username=admin.username,
+            note=payload.admin_note,
+        )
+    else:
+        try:
+            reviewed = await billing_service.approve_payment_proof(
+                db,
+                proof=proof,
+                admin_username=admin.username,
+                duration_days=payload.duration_days,
+                note=payload.admin_note,
+            )
+        except ValueError as exc:
+            await db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    return {
+        "proof": _serialize_proof(
+            reviewed,
+            username=user.username,
+            email=user.email,
+            include_admin_fields=True,
+        ),
+        "allowance": await billing.allowance_breakdown(db, user.id),
+    }
+
+
 class PlanVersionRequest(BaseModel):
     plan_code: str
     amount: str
@@ -825,6 +1327,7 @@ async def create_plan_version(
         amount=amount,
         included_streamers=max(1, payload.included_streamers),
         streamer_changes_per_month=max(0, payload.streamer_changes_per_month),
+        interval="one_time",
         provider_product_id=(payload.provider_product_id or "").strip() or None,
         created_by=admin.username,
     )

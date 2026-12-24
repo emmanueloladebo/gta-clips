@@ -9,8 +9,8 @@ Rules this module enforces, all from the PRD:
   never alter an existing customer's amount.
 * A subscription writes *entitlements*, and access itself keeps flowing through
   ``AccessGrant`` so the existing enforcement path is untouched.
-* Nothing is charged until Bachs product ids exist for a version; a version with
-  no ``provider_product_id`` is treated as not sellable.
+* Direct payment links are configured per product; access is attached only
+  after an admin approves the customer's submitted payment proof.
 """
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from packages.shared.config import settings
 from packages.shared.enums import (
     EntitlementSource,
     EntitlementStatus,
+    PaymentProofStatus,
     SubscriptionStatus,
     TransactionStatus,
 )
@@ -119,7 +120,7 @@ async def _seed_streamer_addon(db: AsyncSession) -> None:
         # Purchased once for a 30-day period, not an auto-renewing line item.
         interval="one_time",
         kind="streamer_slot",
-        # Not sellable until its Bachs product id is filled in.
+        # Not sellable until an admin pastes its Bachs payment link.
         is_active=False,
     ))
 
@@ -299,6 +300,7 @@ async def attach_plan_manually(
     duration_days: int,
     actor: str,
     note: Optional[str] = None,
+    commit: bool = True,
 ) -> Subscription:
     """Attach a plan after an off-platform (manual) payment.
 
@@ -412,8 +414,168 @@ async def attach_plan_manually(
         },
         reason=(note or "Manual payment").strip() or "Manual payment",
     ))
-    await db.commit()
+    if commit:
+        await db.commit()
     return subscription
+
+
+async def approve_payment_proof(
+    db: AsyncSession,
+    *,
+    proof,
+    admin_username: str,
+    duration_days: Optional[int] = None,
+    note: Optional[str] = None,
+):
+    """Approve a submitted payment proof and attach what the customer paid for.
+
+    Plans use the same path as a manual attachment (replace trial/old plan,
+    start now, expire after the chosen days). Add-ons add one paid slot for the
+    chosen duration without touching the plan itself. Both are audit-logged.
+    """
+    from packages.shared import billing
+    from packages.shared.models import Addon, PaymentProof
+
+    if not isinstance(proof, PaymentProof):
+        proof = await db.get(PaymentProof, getattr(proof, "id", proof))
+    user = await db.get(User, proof.user_id)
+    if user is None:
+        raise ValueError("User not found")
+
+    now = datetime.now(timezone.utc)
+    days = max(1, int(duration_days or settings.PREPAID_PERIOD_DAYS))
+    reason = (note or "").strip() or f"Payment proof #{proof.id} ({proof.transaction_ref})"
+
+    subscription: Optional[Subscription] = None
+    after: dict = {
+        "user_id": user.id,
+        "item_type": proof.item_type,
+        "item_code": proof.item_code,
+        "amount": str(proof.amount),
+        "currency": proof.currency,
+        "transaction_ref": proof.transaction_ref,
+        "duration_days": days,
+    }
+
+    if proof.item_type == "plan":
+        if user.is_admin:
+            raise ValueError("Plans attach to clipper accounts, not admins")
+        version = (
+            await db.get(PlanVersion, proof.plan_version_id)
+            if proof.plan_version_id
+            else None
+        )
+        if version is None:
+            raise ValueError("The plan version for this proof no longer exists")
+        subscription = await attach_plan_manually(
+            db,
+            user=user,
+            plan_version=version,
+            duration_days=days,
+            actor=admin_username,
+            note=reason,
+            commit=False,
+        )
+        after.update({
+            "plan_version_id": version.id,
+            "included_streamers": version.included_streamers,
+            "subscription_id": subscription.id,
+            "period_end": subscription.current_period_end.isoformat()
+            if subscription.current_period_end else None,
+        })
+    elif proof.item_type == "addon":
+        addon = await db.get(Addon, proof.addon_id) if proof.addon_id else None
+        if addon is None:
+            raise ValueError("The add-on for this proof no longer exists")
+        subscription = (
+            await db.execute(
+                select(Subscription)
+                .where(
+                    Subscription.user_id == user.id,
+                    Subscription.status.in_(
+                        (SubscriptionStatus.ACTIVE.value, SubscriptionStatus.PAST_DUE.value)
+                    ),
+                )
+                .order_by(Subscription.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        expires = now + timedelta(days=days)
+        await billing.grant_entitlement(
+            db,
+            user_id=user.id,
+            source=EntitlementSource.PAID_ADDON.value,
+            quantity=1,
+            subscription_id=subscription.id if subscription else None,
+            expires_at=expires,
+            reason=f"Payment proof #{proof.id}: {addon.name}",
+            created_by=admin_username,
+        )
+        user.is_active = True
+        after.update({
+            "addon_id": addon.id,
+            "slots_added": 1,
+            "subscription_id": subscription.id if subscription else None,
+            "expires_at": expires.isoformat(),
+        })
+    else:
+        raise ValueError("Unknown payment proof item type")
+
+    proof.status = PaymentProofStatus.APPROVED.value
+    proof.admin_note = (note or "").strip() or None
+    proof.reviewed_by = admin_username
+    proof.reviewed_at = now
+    proof.subscription_id = subscription.id if subscription else None
+
+    db.add(BillingAudit(
+        actor=admin_username,
+        action="payment_proof_approved",
+        target_type="payment_proof",
+        target_id=str(proof.id),
+        before_json={"status": PaymentProofStatus.PENDING.value},
+        after_json={"status": PaymentProofStatus.APPROVED.value, **after},
+        reason=reason,
+    ))
+    await db.commit()
+    await db.refresh(proof)
+    return proof
+
+
+async def reject_payment_proof(
+    db: AsyncSession,
+    *,
+    proof,
+    admin_username: str,
+    note: Optional[str] = None,
+):
+    """Mark a payment proof rejected. Grants nothing and keeps the audit trail."""
+    from packages.shared.models import PaymentProof
+
+    if not isinstance(proof, PaymentProof):
+        proof = await db.get(PaymentProof, getattr(proof, "id", proof))
+    note_clean = (note or "").strip() or None
+    proof.status = PaymentProofStatus.REJECTED.value
+    proof.admin_note = note_clean
+    proof.reviewed_by = admin_username
+    proof.reviewed_at = datetime.now(timezone.utc)
+    db.add(BillingAudit(
+        actor=admin_username,
+        action="payment_proof_rejected",
+        target_type="payment_proof",
+        target_id=str(proof.id),
+        before_json={"status": PaymentProofStatus.PENDING.value},
+        after_json={
+            "status": PaymentProofStatus.REJECTED.value,
+            "user_id": proof.user_id,
+            "item_type": proof.item_type,
+            "item_code": proof.item_code,
+            "transaction_ref": proof.transaction_ref,
+        },
+        reason=note_clean or "Payment proof rejected",
+    ))
+    await db.commit()
+    await db.refresh(proof)
+    return proof
 
 
 async def mark_subscription_past_due(

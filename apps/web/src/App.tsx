@@ -37,6 +37,36 @@ const readTheme = (): Theme => {
   }
 };
 
+interface CheckoutCallback {
+  outcome: 'success' | 'failed';
+  itemType: 'plan' | 'addon' | null;
+  itemCode: string | null;
+}
+
+const readCheckoutCallback = (): CheckoutCallback | null => {
+  const params = new URLSearchParams(window.location.search);
+  const value = (params.get('billing') || '').toLowerCase();
+  const outcome: CheckoutCallback['outcome'] | null =
+    value === 'success'
+      ? 'success'
+      : value === 'failed' || value === 'failure' || value === 'cancelled' || value === 'cancel'
+        ? 'failed'
+        : null;
+  if (!outcome) return null;
+  const rawItem = (params.get('item') || '').toLowerCase();
+  const itemType = rawItem === 'plan' || rawItem === 'addon' ? rawItem : null;
+  const itemCode = itemType ? (params.get('code') || '').trim() || null : null;
+  return { outcome, itemType, itemCode };
+};
+
+const clearCheckoutCallbackParams = () => {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('billing');
+  url.searchParams.delete('item');
+  url.searchParams.delete('code');
+  window.history.replaceState({}, '', url.toString());
+};
+
 export const App: React.FC = () => {
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(Boolean(getAuthToken()));
@@ -49,11 +79,8 @@ export const App: React.FC = () => {
     () => new URLSearchParams(window.location.search).get('ref') || ''
   );
   // Set when the payment provider sends the customer back from checkout.
-  const [checkoutOutcome, setCheckoutOutcome] = useState<'success' | 'cancelled' | null>(
-    () => {
-      const value = new URLSearchParams(window.location.search).get('billing');
-      return value === 'success' || value === 'cancelled' ? value : null;
-    }
+  const [checkoutOutcome, setCheckoutOutcome] = useState<CheckoutCallback | null>(
+    readCheckoutCallback,
   );
   const [currentTab, setCurrentTab] = useState<string>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
@@ -224,15 +251,6 @@ export const App: React.FC = () => {
     };
   }, [isAuthenticated]);
 
-  // Drop ?billing= from the address bar once the outcome is captured.
-  useEffect(() => {
-    if (checkoutOutcome) {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('billing');
-      window.history.replaceState({}, '', url.toString());
-    }
-  }, [checkoutOutcome]);
-
   const handleLogin = async (user: string, pass: string) => {
     await api.login(user, pass);
     setIsAuthenticated(true);
@@ -366,6 +384,40 @@ export const App: React.FC = () => {
   };
 
   if (!isAuthenticated) {
+    if (checkoutOutcome) {
+      if (checkoutOutcome.outcome === 'success') {
+        return (
+          <LoginModal
+            onLogin={handleLogin}
+            theme={theme}
+            onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            initialReferral={referralCode}
+            notice="Sign in or create your account to submit your payment proof and activate your purchase."
+            onSignedUp={() => {
+              setReferralCode('');
+              setCurrentTab('billing');
+            }}
+          />
+        );
+      }
+      return (
+        <CheckoutResult
+          outcome="failed"
+          itemType={checkoutOutcome.itemType}
+          itemCode={checkoutOutcome.itemCode}
+          onDone={() => {
+            clearCheckoutCallbackParams();
+            setCheckoutOutcome(null);
+          }}
+          onBuyPlan={() => {
+            clearCheckoutCallbackParams();
+            setCheckoutOutcome(null);
+            setShowPricing(true);
+            setShowLogin(false);
+          }}
+        />
+      );
+    }
     // Public pricing is the first thing a visitor sees; sign-in is one click
     // away and a referral code from the URL is remembered for signup.
     if (showPricing && !showLogin) {
@@ -409,13 +461,17 @@ export const App: React.FC = () => {
   if (checkoutOutcome) {
     return (
       <CheckoutResult
-        outcome={checkoutOutcome}
+        outcome={checkoutOutcome.outcome}
+        itemType={checkoutOutcome.itemType}
+        itemCode={checkoutOutcome.itemCode}
         onDone={() => {
+          clearCheckoutCallbackParams();
           setCheckoutOutcome(null);
           setCurrentTab('billing');
           fetchData();
         }}
         onBuyPlan={() => {
+          clearCheckoutCallbackParams();
           setCheckoutOutcome(null);
           setCurrentTab('billing');
         }}

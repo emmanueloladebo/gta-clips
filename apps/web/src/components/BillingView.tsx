@@ -11,7 +11,7 @@ import {
   Receipt,
   AlertCircle,
 } from 'lucide-react';
-import { BillingPlan, BillingTransaction, MySubscription, ReferralProgress } from '../types';
+import { BillingAddon, BillingPlan, BillingTransaction, MySubscription, PaymentProof, ReferralProgress } from '../types';
 import { api } from '../api';
 import { useFeedback } from '../feedback';
 import { Badge, PageHeader, SectionTitle, cardCls, insetCls, btnPrimary, btnGhost } from '../ui';
@@ -57,21 +57,21 @@ export const BillingView: React.FC = () => {
   const [plans, setPlans] = useState<BillingPlan[]>([]);
   const [transactions, setTransactions] = useState<BillingTransaction[]>([]);
   const [referrals, setReferrals] = useState<ReferralProgress | null>(null);
-  const [addons, setAddons] = useState<
-    { code: string; name: string; price: string; currency: string; interval: string; period_days: number | null; purchasable: boolean }[]
-  >([]);
+  const [addons, setAddons] = useState<BillingAddon[]>([]);
+  const [proofs, setProofs] = useState<PaymentProof[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<string | null>(null);
 
   const load = async () => {
-    const [sub, planData, txns, refs, addonData] = await Promise.allSettled([
+    const [sub, planData, txns, refs, addonData, proofData] = await Promise.allSettled([
       api.getMySubscription(),
       api.getBillingPlans(),
       api.getMyTransactions(),
       api.getMyReferrals(),
       api.getAddons(),
+      api.getMyPaymentProofs(),
     ]);
     if (addonData.status === 'fulfilled') setAddons(addonData.value);
+    if (proofData.status === 'fulfilled') setProofs(proofData.value);
     if (sub.status === 'fulfilled') setSubscription(sub.value);
     if (planData.status === 'fulfilled') setPlans(planData.value.plans);
     if (txns.status === 'fulfilled') setTransactions(txns.value);
@@ -83,29 +83,17 @@ export const BillingView: React.FC = () => {
     load();
   }, []);
 
-  const buyAddon = async (addonCode: string) => {
-    setBusy(`addon:${addonCode}`);
-    try {
-      const { checkout_url } = await api.startAddonCheckout(addonCode);
-      if (checkout_url) window.location.href = checkout_url;
-    } catch (err: any) {
-      feedback.error(err?.message || 'Could not start checkout');
-    } finally {
-      setBusy(null);
+  const openPaymentLink = (name: string, paymentLink: string | null) => {
+    if (!paymentLink) {
+      feedback.error(`${name} is not available for purchase yet.`);
+      return;
     }
+    window.location.href = paymentLink;
   };
 
-  const buy = async (plan: BillingPlan) => {
-    setBusy(plan.code);
-    try {
-      const { checkout_url } = await api.startCheckout(plan.code);
-      if (checkout_url) window.location.href = checkout_url;
-    } catch (err: any) {
-      feedback.error(err?.message || 'Could not start checkout');
-    } finally {
-      setBusy(null);
-    }
-  };
+  const buyAddon = (addon: BillingAddon) => openPaymentLink(addon.name, addon.payment_link);
+
+  const buy = (plan: BillingPlan) => openPaymentLink(plan.name, plan.payment_link);
 
   const copy = async (label: string, value: string) => {
     try {
@@ -246,6 +234,9 @@ export const BillingView: React.FC = () => {
 
       {/* Plans */}
       <SectionTitle>Choose a plan</SectionTitle>
+      <p className="text-xs leading-relaxed text-dim">
+        Pay on Bachs, then submit your transaction reference and receipt so we can activate your plan.
+      </p>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {plans.map((plan) => {
           const isCurrent = subscription?.plan === plan.name;
@@ -263,11 +254,13 @@ export const BillingView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => buy(plan)}
-                disabled={!plan.purchasable || busy === plan.code}
+                disabled={!plan.purchasable}
                 className={`${btnPrimary} mt-4 w-full !py-2 !text-xs`}
               >
-                {busy === plan.code ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowRight className="h-3.5 w-3.5" />}
-                {isCurrent ? 'Renew' : 'Buy'} {plan.name}
+                <ArrowRight className="h-3.5 w-3.5" />
+                {plan.purchasable
+                  ? `${isCurrent ? 'Renew' : 'Buy'} ${plan.name}`
+                  : 'Coming soon'}
               </button>
             </div>
           );
@@ -285,21 +278,48 @@ export const BillingView: React.FC = () => {
                   <p className="text-sm font-semibold text-white">{addon.name}</p>
                   <p className="mt-0.5 text-xs leading-relaxed text-dim">
                     One more creator for {addon.period_days ?? 30} days. Bought once — never renews by itself.
+                    After paying, submit your payment proof on the next screen.
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => buyAddon(addon.code)}
-                  disabled={!addon.purchasable || busy === `addon:${addon.code}`}
+                  onClick={() => buyAddon(addon)}
+                  disabled={!addon.purchasable}
                   className={`${btnPrimary} shrink-0 !py-2.5 !text-xs`}
                 >
-                  {busy === `addon:${addon.code}` ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  )}
-                  Add for {naira(addon.price)}
+                  <ArrowRight className="h-3.5 w-3.5" />
+                  {addon.purchasable ? `Add for ${naira(addon.price)}` : 'Coming soon'}
                 </button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* Payment proofs */}
+      {proofs.length > 0 && (
+        <>
+          <SectionTitle>Payment proofs</SectionTitle>
+          <div className={`${cardCls} divide-y divide-line overflow-hidden`}>
+            {proofs.map((proof) => (
+              <div key={proof.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-white">
+                    {proof.item_name} · {naira(proof.amount)}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-faint">
+                    Ref: <span className="font-mono text-dim">{proof.transaction_ref}</span> · {fmtDate(proof.created_at)}
+                  </p>
+                  {proof.admin_note && (
+                    <p className="mt-1 text-[11px] leading-relaxed text-dim">Admin note: {proof.admin_note}</p>
+                  )}
+                </div>
+                <Badge
+                  tone={proof.status === 'approved' ? 'ok' : proof.status === 'rejected' ? 'danger' : 'warn'}
+                  className="self-start"
+                >
+                  {proof.status}
+                </Badge>
               </div>
             ))}
           </div>

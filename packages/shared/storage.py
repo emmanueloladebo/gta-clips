@@ -207,6 +207,43 @@ class StorageManager:
         except ClientError as e:
             raise RuntimeError(f"Failed to upload to Cloudflare R2: {e}")
 
+    def upload_bytes_to_r2(
+        self, data: bytes, r2_key: str, content_type: str = "application/octet-stream"
+    ) -> str:
+        """Upload raw bytes directly (used for small payment-proof screenshots)."""
+        if self.mock_mode:
+            dest = self.mock_r2_dir / r2_key
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+            self._invalidate_r2_cache()
+            return r2_key
+
+        try:
+            self._s3_client.put_object(
+                Bucket=self.r2_bucket,
+                Key=r2_key,
+                Body=data,
+                ContentType=content_type,
+            )
+            self._invalidate_r2_cache()
+            return r2_key
+        except ClientError as e:
+            raise RuntimeError(f"Failed to upload to Cloudflare R2: {e}")
+
+    def get_r2_object_bytes(self, r2_key: str) -> bytes:
+        """Read one small object back from R2."""
+        if self.mock_mode:
+            source = self.mock_r2_dir / r2_key
+            if not source.exists():
+                raise FileNotFoundError(f"R2 object not found: {r2_key}")
+            return source.read_bytes()
+
+        try:
+            resp = self._s3_client.get_object(Bucket=self.r2_bucket, Key=r2_key)
+            return resp["Body"].read()
+        except ClientError as e:
+            raise RuntimeError(f"Failed to read from Cloudflare R2: {e}")
+
     def download_from_r2(self, r2_key: str, local_path: str) -> str:
         """Download an R2 object back to a local path (for ZIPs and re-renders)."""
         if self.mock_mode:

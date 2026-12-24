@@ -23,6 +23,8 @@ interface LoginModalProps {
   onBackToPricing?: () => void;
   /** Referral code captured from a pricing link, applied at signup. */
   initialReferral?: string;
+  /** Optional message shown above the form, e.g. returning from a payment link. */
+  notice?: string;
   /** Called after a successful signup so the app can refresh its auth state. */
   onSignedUp?: () => void;
 }
@@ -53,6 +55,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   onToggleTheme,
   onBackToPricing,
   initialReferral = '',
+  notice,
   onSignedUp,
 }) => {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
@@ -195,6 +198,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   ? 'Create your login and get a 24-hour trial. Pick one streamer from the catalogue, then choose a plan when you are ready to keep clipping.'
                   : 'Sign in to your clipping workspace.'}
               </p>
+
+              {notice && (
+                <div
+                  role="status"
+                  className="mt-5 rounded-xl border border-tally/30 bg-tally/10 px-3.5 py-2.5 text-xs leading-relaxed text-white"
+                >
+                  {notice}
+                </div>
+              )}
 
               {/* Mode switch */}
               <div

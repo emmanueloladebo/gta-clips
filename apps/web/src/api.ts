@@ -2,8 +2,9 @@ import {
   Streamer, Clip, Candidate, DestinationAccount,
   PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile,
   ActivityEvent, AccessType, SegmentSearchItem, DailyAnalyticsResponse, DeviceSession,
-  ClipperUsageResponse, BillingPlan, BillingPlansResponse, MySubscription,
-  BillingTransaction, ReferralProgress, StreamerCatalogResponse, StreamerRequest
+  ClipperUsageResponse, BillingPlan, BillingAddon, BillingPlansResponse, MySubscription,
+  BillingTransaction, ReferralProgress, StreamerCatalogResponse, StreamerRequest,
+  PaymentProof, AdminPaymentLinksResponse, AdminPaymentLinkPlan, AdminPaymentLinkAddon
 } from './types';
 
 const API_BASE = '/api';
@@ -23,7 +24,10 @@ export function removeAuthToken(): void {
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const token = getAuthToken();
   const headers = new Headers(options.headers || {});
-  headers.set('Content-Type', 'application/json');
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  if (!isFormData) {
+    headers.set('Content-Type', 'application/json');
+  }
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
@@ -35,7 +39,13 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(errorData.detail || 'API request failed');
+    const rawDetail = errorData?.detail;
+    const detail = Array.isArray(rawDetail)
+      ? rawDetail.map((item: any) => item?.msg || String(item)).join('; ')
+      : typeof rawDetail === 'string'
+        ? rawDetail
+        : '';
+    throw new Error(detail || 'API request failed');
   }
 
   return res.json();
@@ -253,13 +263,39 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ plan_code: planCode }),
     }),
-  getAddons: () =>
-    request<{ code: string; name: string; price: string; currency: string; interval: string; period_days: number | null; purchasable: boolean }[]>('/billing/addons'),
+  getAddons: () => request<BillingAddon[]>('/billing/addons'),
   startAddonCheckout: (addonCode: string) =>
     request<{ checkout_url: string; transaction_id: number }>('/billing/checkout/addon', {
       method: 'POST',
       body: JSON.stringify({ addon_code: addonCode }),
     }),
+  submitPaymentProof: (form: FormData) =>
+    request<PaymentProof>('/billing/proofs', { method: 'POST', body: form }),
+  getMyPaymentProofs: () => request<PaymentProof[]>('/billing/proofs'),
+  adminPaymentLinks: () => request<AdminPaymentLinksResponse>('/billing/admin/payment-links'),
+  adminSetPaymentLink: (data: { item_type: 'plan' | 'addon'; item_code: string; payment_link: string | null }) =>
+    request<AdminPaymentLinkPlan | AdminPaymentLinkAddon>('/billing/admin/payment-links', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  adminListPaymentProofs: (status?: PaymentProof['status'] | 'all') =>
+    request<PaymentProof[]>(`/billing/admin/proofs${status && status !== 'all' ? `?status=${status}` : ''}`),
+  adminReviewPaymentProof: (proofId: number, data: { action: 'approve' | 'reject'; duration_days?: number; admin_note?: string }) =>
+    request<{ proof: PaymentProof; allowance: any }>(`/billing/admin/proofs/${proofId}/review`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  adminProofScreenshot: async (proofId: number): Promise<Blob> => {
+    const token = getAuthToken();
+    const res = await fetch(`${API_BASE}/billing/admin/proofs/${proofId}/screenshot`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      const errorData = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error(typeof errorData?.detail === 'string' ? errorData.detail : 'Could not load screenshot');
+    }
+    return res.blob();
+  },
   getMyTransactions: () => request<BillingTransaction[]>('/billing/transactions'),
   adminBillingOverview: () =>
     request<{ active_subscriptions: number; past_due_subscriptions: number; collected_this_month_ngn: number; estimated_mrr_ngn: number; currency: string }>('/billing/admin/overview'),

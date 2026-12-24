@@ -457,14 +457,91 @@ export interface BillingPlan {
   currency: string;
   included_streamers: number;
   streamer_changes_per_month: number;
+  payment_link: string | null;
   purchasable: boolean;
   billing: 'prepaid' | 'recurring';
   period_days: number;
 }
 
+export interface BillingAddon {
+  code: string;
+  name: string;
+  price: string;
+  currency: string;
+  interval: string;
+  period_days: number | null;
+  payment_link: string | null;
+  purchasable: boolean;
+}
+
 export interface BillingPlansResponse {
   currency: string;
   plans: BillingPlan[];
+}
+
+export type PaymentProofStatus = 'pending' | 'approved' | 'rejected';
+
+export interface PaymentProof {
+  id: number;
+  user_id: number;
+  username?: string | null;
+  email?: string | null;
+  item_type: 'plan' | 'addon';
+  item_code: string;
+  item_name: string;
+  amount: string;
+  currency: string;
+  transaction_ref: string;
+  note: string | null;
+  has_screenshot: boolean;
+  proof_filename?: string | null;
+  screenshot_url?: string | null;
+  status: PaymentProofStatus;
+  admin_note: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  subscription_id: number | null;
+  created_at: string;
+}
+
+export interface AdminPaymentLinkPlan {
+  item_type: 'plan';
+  code: string;
+  name: string;
+  price: string;
+  currency: string;
+  included_streamers: number;
+  streamer_changes_per_month: number;
+  plan_version_id: number;
+  payment_link: string | null;
+  purchasable: boolean;
+  billing: 'prepaid' | 'recurring';
+  period_days: number;
+  success_url: string;
+  failure_url: string;
+}
+
+export interface AdminPaymentLinkAddon {
+  item_type: 'addon';
+  code: string;
+  name: string;
+  price: string;
+  currency: string;
+  interval: string;
+  period_days: number | null;
+  addon_id: number;
+  is_active: boolean;
+  payment_link: string | null;
+  purchasable: boolean;
+  success_url: string;
+  failure_url: string;
+}
+
+export interface AdminPaymentLinksResponse {
+  currency: string;
+  period_days: number;
+  plans: AdminPaymentLinkPlan[];
+  addons: AdminPaymentLinkAddon[];
 }
 
 export interface BillingAllowance {

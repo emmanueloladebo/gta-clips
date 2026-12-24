@@ -99,6 +99,14 @@ def _ensure_sqlite_streamer_columns(conn) -> None:
     if score_existing and "scores_json" not in score_existing:
         conn.exec_driver_sql("ALTER TABLE battle_scores ADD COLUMN scores_json JSON")
 
+    plan_version_existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(plan_versions)").fetchall()}
+    if plan_version_existing and "payment_link" not in plan_version_existing:
+        conn.exec_driver_sql("ALTER TABLE plan_versions ADD COLUMN payment_link VARCHAR(1024)")
+
+    addon_existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(addons)").fetchall()}
+    if addon_existing and "payment_link" not in addon_existing:
+        conn.exec_driver_sql("ALTER TABLE addons ADD COLUMN payment_link VARCHAR(1024)")
+
 
 def _ensure_postgres_streamer_columns(conn) -> None:
     """Add columns introduced after the initial schema to an existing PostgreSQL DB."""
@@ -121,6 +129,8 @@ def _ensure_postgres_streamer_columns(conn) -> None:
     conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_generation INTEGER DEFAULT 0")
     conn.exec_driver_sql("ALTER TABLE live_battles ADD COLUMN IF NOT EXISTS participants_json JSON")
     conn.exec_driver_sql("ALTER TABLE battle_scores ADD COLUMN IF NOT EXISTS scores_json JSON")
+    conn.exec_driver_sql("ALTER TABLE plan_versions ADD COLUMN IF NOT EXISTS payment_link VARCHAR(1024)")
+    conn.exec_driver_sql("ALTER TABLE addons ADD COLUMN IF NOT EXISTS payment_link VARCHAR(1024)")
 
 
 def _apply_data_migrations(conn) -> None:

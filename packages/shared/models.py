@@ -549,6 +549,10 @@ class PlanVersion(Base):
     # Bachs product id for this exact price point. Null until the catalogue entry
     # exists; a version without one cannot be sold.
     provider_product_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    # Direct Bachs payment link for this price point. The pricing and billing
+    # buttons open this link; access is granted after an admin approves the
+    # customer's payment proof.
+    payment_link: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     created_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
 
@@ -624,6 +628,7 @@ class Addon(Base):
     kind: Mapped[str] = mapped_column(String(32), default="streamer_slot")
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
     provider_product_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    payment_link: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
@@ -650,6 +655,46 @@ class Transaction(Base):
     # Set only by a verified provider callback, never by an admin edit.
     verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     failure_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+
+class PaymentProof(Base):
+    """A customer-submitted payment reference and optional screenshot.
+
+    Direct payment links carry no account metadata, so the customer submits
+    proof after paying and an admin approves it before access is attached.
+    The screenshot lives in R2; only its key and content type are stored here.
+    """
+
+    __tablename__ = "payment_proofs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    item_type: Mapped[str] = mapped_column(String(16), nullable=False)  # plan | addon
+    item_code: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    item_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    plan_version_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("plan_versions.id", ondelete="SET NULL"), nullable=True
+    )
+    addon_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("addons.id", ondelete="SET NULL"), nullable=True
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), default="NGN")
+    transaction_ref: Mapped[str] = mapped_column(String(128), nullable=False)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    proof_key: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    proof_content_type: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    proof_filename: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    admin_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    subscription_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("subscriptions.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
 
 
