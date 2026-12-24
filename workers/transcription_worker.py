@@ -412,6 +412,50 @@ class DeepgramTranscriptionWorker:
             "sound_events": sound_events
         }
 
+    async def recover_interrupted_transcriptions(self) -> int:
+        """
+        Requeue segments left in TRANSCRIBING when the worker restarts.
+
+        `process_segment` commits TRANSCRIBING before calling Deepgram, so a
+        deploy or crash mid-call would otherwise leave the row parked forever:
+        the worker loop only selects RECORDED rows. If the transcript already
+        landed, move it forward to TRANSCRIBED; if the raw file is still there,
+        put it back in the RECORDED queue; otherwise fail it clearly.
+        """
+        async with AsyncSessionLocal() as db:
+            rows = (
+                await db.execute(
+                    select(Segment).where(
+                        Segment.status == SegmentStatus.TRANSCRIBING.value
+                    )
+                )
+            ).scalars().all()
+            recovered = 0
+            for seg in rows:
+                has_transcript = await db.scalar(
+                    select(Transcript.id).where(Transcript.segment_id == seg.id)
+                )
+                path = Path(seg.file_path) if seg.file_path else None
+                if has_transcript:
+                    seg.status = SegmentStatus.TRANSCRIBED.value
+                    seg.error_message = None
+                elif path is not None and path.exists() and path.stat().st_size > 1024:
+                    seg.status = SegmentStatus.RECORDED.value
+                    seg.error_message = None
+                    recovered += 1
+                else:
+                    seg.status = SegmentStatus.FAILED.value
+                    seg.error_message = (
+                        "Transcription interrupted by server restart; raw capture is missing"
+                    )
+            if rows:
+                await db.commit()
+                logger.info(
+                    f"Recovered {recovered} interrupted transcription segment(s) "
+                    f"out of {len(rows)} stale row(s)"
+                )
+            return recovered
+
     async def process_segment(self, segment_id: int) -> Optional[Transcript]:
         """Transcribe an un-transcribed segment and persist result."""
         async with AsyncSessionLocal() as db:

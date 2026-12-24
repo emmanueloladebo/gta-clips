@@ -299,6 +299,7 @@ async def main():
 
     # Startup reconciliation: check stuck segments and run initial cleanup
     await capture_worker.startup_reconciliation()
+    await transcription_worker.recover_interrupted_transcriptions()
     await cleanup_worker.execute_retention_sweep()
     await cleanup_worker.orphan_reconciliation()
 
