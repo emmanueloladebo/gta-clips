@@ -645,7 +645,7 @@ class FFmpegRenderWorker:
                 f"apad,atrim=0:{duration:.3f}"
             ),
             "-c:v", "libx264",
-            "-preset", "veryfast",
+            "-preset", settings.RENDER_PRESET,
             "-b:v", settings.RENDER_BITRATE,
             # Constant frame rate keeps picture and sound on one clock even when
             # the capture dropped frames during a glitch.
@@ -801,7 +801,7 @@ class FFmpegRenderWorker:
             # Fallback: re-encode when a straight stream copy is rejected.
             cmd = [
                 "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
-                "-c:v", "libx264", "-preset", "veryfast", "-b:v", settings.RENDER_BITRATE,
+                "-c:v", "libx264", "-preset", settings.RENDER_PRESET, "-b:v", settings.RENDER_BITRATE,
                 "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", output_file,
             ]
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
@@ -890,7 +890,7 @@ class FFmpegRenderWorker:
             "-map", "[final_bar]" if bar_frames is not None else "[final_v]",
             "-map", "[final_a]",
             "-c:v", "libx264",
-            "-preset", "veryfast",
+            "-preset", settings.RENDER_PRESET,
             "-b:v", settings.RENDER_BITRATE,
             "-r", "30", "-fps_mode", "cfr",
             "-x264-params", "keyint=30:min-keyint=30:scenecut=0",
@@ -1979,9 +1979,9 @@ class FFmpegRenderWorker:
 
     async def prewarm_recent_clips(self, limit: int = 2) -> int:
         """
-        Backfill thumbnails and playback proxies for recent local clips that
-        are missing them. New clips are pre-generated at render time; this
-        heals older clips and any generation that was interrupted.
+        Backfill thumbnails for recent local clips that are missing them. This
+        heals older clips and any generation that was interrupted. Playback
+        proxies are built lazily on first view, never in the background.
         """
         now = datetime.now(timezone.utc)
         async with AsyncSessionLocal() as db:
@@ -2007,21 +2007,14 @@ class FFmpegRenderWorker:
                 and Path(clip.thumbnail_path).exists()
                 and Path(clip.thumbnail_path).stat().st_size > 1000
             ) and not clip.r2_thumbnail_key
-            needs_proxy = not self._playback_proxy_path(clip.id, str(source)).exists()
 
-            if not needs_thumb and not needs_proxy:
+            if not needs_thumb:
                 continue
 
-            if needs_thumb:
-                try:
-                    await self.ensure_thumbnail(clip.id)
-                except Exception:
-                    pass
-            if needs_proxy:
-                try:
-                    await self.ensure_playback_proxy(clip.id)
-                except Exception:
-                    pass
+            try:
+                await self.ensure_thumbnail(clip.id)
+            except Exception:
+                pass
             warmed += 1
 
         return warmed

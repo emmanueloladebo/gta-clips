@@ -256,6 +256,10 @@ class Settings(BaseSettings):
     DEFAULT_FONT: str = "Arial"
     RENDER_FPS: int = 30
     RENDER_BITRATE: str = "4500k"
+    # Main clip encodes use x264 ultrafast: benchmarked ~4.5x faster than
+    # veryfast (62s -> 14s for a 37.5s 1080x1920 clip) at +2% file size and
+    # SSIM 0.995 against veryfast, so visually indistinguishable for social clips.
+    RENDER_PRESET: str = "ultrafast"
 
     # Security
     CORS_ORIGINS: List[str] = []

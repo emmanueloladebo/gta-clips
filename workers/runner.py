@@ -151,13 +151,9 @@ async def render_loop():
             for cand in candidates:
                 clip = await render_worker.render_candidate_to_clip(cand.id)
                 if clip:
-                    # Build the data-light playback proxy right away so the
-                    # Review player starts instantly instead of waiting on an
-                    # on-demand ffmpeg job during the first click.
-                    try:
-                        await render_worker.ensure_playback_proxy(clip.id)
-                    except Exception as e:
-                        logger.warning(f"Playback proxy failed for clip {clip.id}: {e}")
+                    # The Review player requests /preview, which builds the
+                    # playback proxy lazily on first view. Keeping it out of
+                    # the render loop saves FFmpeg CPU for full renders.
                     # Immediately upload to R2; a quota miss should not abort
                     # the rest of the render batch or hide local playback.
                     try:
@@ -172,7 +168,7 @@ async def render_loop():
 
 
 async def media_prewarm_loop():
-    """Gradually fill missing thumbnails/proxies for recent local clips."""
+    """Gradually fill missing thumbnails for recent local clips."""
     while not _shutdown_event.is_set():
         try:
             warmed = await render_worker.prewarm_recent_clips(limit=2)
