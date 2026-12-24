@@ -1,8 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useFeedback } from '../feedback';
-import { Plus, Radio, Users, RefreshCw, Trash2, CheckCircle2, AlertCircle, Shield, ExternalLink, Flame, Edit3 } from 'lucide-react';
+import {
+  Plus, Radio, Users, RefreshCw, Trash2, CheckCircle2, AlertCircle, Shield, ExternalLink,
+  Flame, Edit3, Search, Repeat, Send, Loader2, UserPlus,
+} from 'lucide-react';
+import { api } from '../api';
 import {
   Streamer, ClipLayout, CLIP_LAYOUT_OPTIONS, clipLayoutAspect, clipLayoutLabel,
+  StreamerCatalogResponse, StreamerRequest, CatalogCreator,
 } from '../types';
 import {
   PageHeader,
@@ -91,9 +96,21 @@ interface StreamersViewProps {
   onDeleteStreamer: (id: number) => Promise<void>;
   onUpdatePermission: (id: number, data: any) => Promise<void>;
   onUpdateStreamer?: (id: number, data: Partial<Streamer>) => Promise<void>;
+  onRefresh?: () => Promise<void>;
   /** Clippers get a read-only view: their streamers, live status, nothing they can break. */
   isAdmin?: boolean;
 }
+
+const creatorKeyOf = (name: string): string =>
+  (name || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+const fmtResetDate = (iso: string | null): string => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isFinite(d.getTime())
+    ? d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+    : '';
+};
 
 export const StreamersView: React.FC<StreamersViewProps> = ({
   streamers,
@@ -104,6 +121,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
   onDeleteStreamer,
   onUpdatePermission,
   onUpdateStreamer,
+  onRefresh,
   isAdmin = true,
 }) => {
   const feedback = useFeedback();
@@ -135,6 +153,124 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
   const [editContentFocus, setEditContentFocus] = useState('');
   const [editGender, setEditGender] = useState<'auto' | 'male' | 'female'>('auto');
   const [isUpdating, setIsUpdating] = useState(false);
+
+  // Clipper catalogue, replacement quota, and unlisted-streamer requests.
+  const [catalog, setCatalog] = useState<StreamerCatalogResponse | null>(null);
+  const [catalogQuery, setCatalogQuery] = useState('');
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogBusy, setCatalogBusy] = useState<string | null>(null);
+  const [replacingTarget, setReplacingTarget] = useState<CatalogCreator | null>(null);
+  const [requests, setRequests] = useState<StreamerRequest[]>([]);
+  const [requestName, setRequestName] = useState('');
+  const [requestPlatform, setRequestPlatform] = useState('');
+  const [requestHint, setRequestHint] = useState('');
+  const [requestNote, setRequestNote] = useState('');
+  const [requestBusy, setRequestBusy] = useState(false);
+
+  const loadCatalog = async (query: string) => {
+    setCatalogLoading(true);
+    try {
+      setCatalog(await api.getStreamerCatalog(query));
+    } catch (err: any) {
+      feedback.error(err?.message || 'Could not load the streamer catalogue');
+    } finally {
+      setCatalogLoading(false);
+    }
+  };
+
+  const loadRequests = async () => {
+    try {
+      setRequests(await api.getMyStreamerRequests());
+    } catch {
+      /* expired or transient: the catalogue still works */
+    }
+  };
+
+  useEffect(() => {
+    if (isAdmin) return;
+    const timer = window.setTimeout(() => {
+      loadCatalog(catalogQuery);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [isAdmin, catalogQuery]);
+
+  useEffect(() => {
+    if (isAdmin) return;
+    loadRequests();
+  }, [isAdmin]);
+
+  const selectedCreators = useMemo(() => {
+    const groups = new Map<string, { key: string; name: string; ids: number[]; platforms: string[] }>();
+    streamers.forEach((s) => {
+      const key = creatorKeyOf(s.display_name) || `streamer${s.id}`;
+      const group = groups.get(key) || { key, name: s.display_name, ids: [], platforms: [] };
+      if (!group.ids.includes(s.id)) group.ids.push(s.id);
+      if (s.platform && !group.platforms.includes(s.platform)) group.platforms.push(s.platform);
+      groups.set(key, group);
+    });
+    return Array.from(groups.values());
+  }, [streamers]);
+
+  const refreshCatalogAndWorkspace = async (query = catalogQuery) => {
+    await loadCatalog(query);
+    if (onRefresh) await onRefresh();
+  };
+
+  const handleSelectCreator = async (creator: CatalogCreator) => {
+    const targetId = creator.streamer_ids[0];
+    if (!targetId) return;
+    setCatalogBusy(creator.creator_key);
+    try {
+      await api.selectCatalogStreamer(targetId);
+      feedback.success(`${creator.display_name} is now on your plan.`);
+      await refreshCatalogAndWorkspace();
+    } catch (err: any) {
+      feedback.error(err?.message || 'Could not select that streamer');
+    } finally {
+      setCatalogBusy(null);
+    }
+  };
+
+  const handleReplaceCreator = async (oldStreamerId: number) => {
+    if (!replacingTarget) return;
+    const targetId = replacingTarget.streamer_ids[0];
+    if (!targetId) return;
+    setCatalogBusy(replacingTarget.creator_key);
+    try {
+      await api.replaceCatalogStreamer(oldStreamerId, targetId);
+      feedback.success(`${replacingTarget.display_name} replaced your old streamer.`);
+      setReplacingTarget(null);
+      await refreshCatalogAndWorkspace();
+    } catch (err: any) {
+      feedback.error(err?.message || 'Could not replace that streamer');
+    } finally {
+      setCatalogBusy(null);
+    }
+  };
+
+  const handleRequestSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!requestName.trim()) return;
+    setRequestBusy(true);
+    try {
+      const created = await api.createStreamerRequest({
+        streamer_name: requestName.trim(),
+        platform: requestPlatform || undefined,
+        channel_hint: requestHint.trim() || undefined,
+        note: requestNote.trim() || undefined,
+      });
+      setRequests((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
+      setRequestName('');
+      setRequestPlatform('');
+      setRequestHint('');
+      setRequestNote('');
+      feedback.success('Request sent to the admin. Once they add the streamer, search for them here.');
+    } catch (err: any) {
+      feedback.error(err?.message || 'Could not send the streamer request');
+    } finally {
+      setRequestBusy(false);
+    }
+  };
 
   const buildChannelUrl = (p: StreamerPlatform, id: string) => {
     const raw = id.trim();
@@ -273,6 +409,258 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
         }
       />
 
+      {!isAdmin && (
+        <>
+          <div className={`${cardCls} space-y-4 p-5`}>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div>
+                <h2 className="font-display text-base font-bold text-white">Streamer catalogue</h2>
+                <p className="mt-1 max-w-xl text-xs leading-relaxed text-dim">
+                  Pick from streamers added by the admin. A creator with the same name on TikTok
+                  and Twitch counts as one slot.
+                </p>
+              </div>
+              {catalog && (
+                <div className="flex shrink-0 flex-wrap gap-2 text-center">
+                  <div className={`${insetCls} px-3 py-1.5`}>
+                    <div className="text-[9px] uppercase tracking-wide text-faint">Creators used</div>
+                    <div className="text-sm font-bold tabular-nums text-white">
+                      {catalog.allowance.used} / {catalog.allowance.total || '∞'}
+                    </div>
+                  </div>
+                  <div className={`${insetCls} px-3 py-1.5`}>
+                    <div className="text-[9px] uppercase tracking-wide text-faint">Replacements left</div>
+                    <div className="text-sm font-bold tabular-nums text-white">
+                      {catalog.replacement.remaining} / {catalog.replacement.limit}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {catalog?.replacement.period_end && (
+              <p className="text-[11px] text-faint">
+                Replacements reset{' '}
+                {catalog.replacement.period === 'subscription' ? 'when your billing period renews' : 'monthly'}{' '}
+                on {fmtResetDate(catalog.replacement.period_end)}.
+              </p>
+            )}
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
+              <input
+                id="streamer-catalog-search"
+                type="text"
+                value={catalogQuery}
+                onChange={(e) => setCatalogQuery(e.target.value)}
+                placeholder="Search admin-added streamers by name or handle"
+                className={`${inputCls} pl-9`}
+              />
+            </div>
+
+            {catalogLoading && !catalog ? (
+              <div className="flex items-center gap-2 py-6 text-xs text-dim">
+                <Loader2 className="h-4 w-4 animate-spin" /> Loading the catalogue…
+              </div>
+            ) : catalog && catalog.creators.length > 0 ? (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {catalog.creators.map((creator) => {
+                  const atLimit =
+                    catalog.allowance.total > 0 && catalog.allowance.remaining <= 0;
+                  const busy = catalogBusy === creator.creator_key;
+                  const canReplace =
+                    !atLimit || catalog.replacement.remaining > 0;
+                  return (
+                    <div key={creator.creator_key} className={`${insetCls} space-y-3 p-3.5`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-white">
+                            {creator.display_name}
+                          </p>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {creator.platforms.map((p) => (
+                              <Badge key={p} tone={platformTone(p).tone}>
+                                {platformTone(p).label}
+                              </Badge>
+                            ))}
+                            {creator.is_live && (
+                              <Badge tone="ok" dot="bg-emerald-400 animate-pulse">
+                                Live
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+                        {creator.selected && <Badge tone="ok">On your plan</Badge>}
+                      </div>
+
+                      <div className="space-y-1">
+                        {creator.channels.map((ch) => (
+                          <a
+                            key={ch.id}
+                            href={ch.channel_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="flex items-center gap-1.5 text-[11px] text-dim hover:text-tally transition-colors"
+                          >
+                            <span>{platformTone(ch.platform).label}</span>
+                            <span className="truncate">@{ch.channel_id}</span>
+                            <ExternalLink className="h-3 w-3 shrink-0" />
+                          </a>
+                        ))}
+                      </div>
+
+                      {!creator.selected && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            atLimit ? setReplacingTarget(creator) : handleSelectCreator(creator)
+                          }
+                          disabled={busy || !canReplace}
+                          className={`${atLimit ? btnGhost : btnPrimary} w-full !py-2 !text-xs`}
+                        >
+                          {busy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : atLimit ? (
+                            <Repeat className="h-3.5 w-3.5" />
+                          ) : (
+                            <UserPlus className="h-3.5 w-3.5" />
+                          )}
+                          {atLimit
+                            ? canReplace
+                              ? 'Replace a streamer'
+                              : 'No replacements left'
+                            : 'Select streamer'}
+                        </button>
+                      )}
+                      {creator.selected &&
+                        creator.selected_streamer_ids.length < creator.streamer_ids.length && (
+                          <button
+                            type="button"
+                            onClick={() => handleSelectCreator(creator)}
+                            disabled={busy}
+                            className={`${btnGhost} w-full !py-2 !text-xs`}
+                          >
+                            {busy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <RefreshCw className="h-3.5 w-3.5" />
+                            )}
+                            Add new channels for this creator
+                          </button>
+                        )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className={`${insetCls} px-4 py-6 text-center text-xs leading-relaxed text-dim`}>
+                {catalogQuery.trim()
+                  ? `No admin-added streamer matches “${catalogQuery.trim()}”.`
+                  : 'No streamers have been added to the catalogue yet.'}{' '}
+                Contact the admin to add them, then search again here.
+              </div>
+            )}
+          </div>
+
+          <div className={`${cardCls} space-y-4 p-5`}>
+            <div>
+              <h2 className="font-display text-base font-bold text-white">
+                Can’t find your streamer?
+              </h2>
+              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-dim">
+                Only streamers added by the admin appear in the catalogue. Send a request with the
+                name and platform. Once the admin adds them, search above and select them.
+              </p>
+            </div>
+            <form onSubmit={handleRequestSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <input
+                type="text"
+                required
+                value={requestName}
+                onChange={(e) => setRequestName(e.target.value)}
+                placeholder="Streamer name"
+                className={inputCls}
+                aria-label="Streamer name"
+              />
+              <select
+                value={requestPlatform}
+                onChange={(e) => setRequestPlatform(e.target.value)}
+                className={`${selectCls} w-full`}
+                aria-label="Platform"
+              >
+                <option value="">Platform (optional)</option>
+                <option value="tiktok">TikTok</option>
+                <option value="twitch">Twitch</option>
+                <option value="youtube">YouTube</option>
+              </select>
+              <input
+                type="text"
+                value={requestHint}
+                onChange={(e) => setRequestHint(e.target.value)}
+                placeholder="Username, handle or channel link (optional)"
+                className={`${inputCls} sm:col-span-2`}
+                aria-label="Channel hint"
+              />
+              <input
+                type="text"
+                value={requestNote}
+                onChange={(e) => setRequestNote(e.target.value)}
+                placeholder="Anything else the admin should know (optional)"
+                className={`${inputCls} sm:col-span-2`}
+                aria-label="Note"
+              />
+              <div className="flex justify-end sm:col-span-2">
+                <button
+                  type="submit"
+                  disabled={requestBusy || !requestName.trim()}
+                  className={btnPrimary}
+                >
+                  {requestBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="h-4 w-4" />
+                  )}
+                  Send request to admin
+                </button>
+              </div>
+            </form>
+
+            {requests.length > 0 && (
+              <div className="space-y-2 border-t border-line pt-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-faint">
+                  Your requests
+                </p>
+                {requests.map((r) => (
+                  <div
+                    key={r.id}
+                    className={`${insetCls} flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs`}
+                  >
+                    <div className="min-w-0">
+                      <span className="font-semibold text-white">{r.streamer_name}</span>
+                      <span className="text-faint"> · {r.platform || 'platform not set'}</span>
+                      {r.admin_note && (
+                        <p className="mt-0.5 text-[11px] text-dim">Admin: {r.admin_note}</p>
+                      )}
+                    </div>
+                    <Badge
+                      tone={
+                        r.status === 'resolved'
+                          ? 'ok'
+                          : r.status === 'rejected'
+                            ? 'danger'
+                            : 'warn'
+                      }
+                    >
+                      {r.status}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
       {/* Virality Modulation Info Banner */}
       <div className={`${cardCls} p-4 flex items-start gap-3 text-xs`}>
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-500/25 bg-amber-500/10">
@@ -290,6 +678,13 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
       </div>
 
       {/* Streamers Table / Card Grid */}
+      {streamers.length === 0 && (
+        <div className={`${cardCls} px-5 py-10 text-center text-xs leading-relaxed text-dim`}>
+          {isAdmin
+            ? 'No streamers yet. Add the first channel to start monitoring.'
+            : 'You haven’t picked a streamer yet. Search the catalogue above and select one.'}
+        </div>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {streamers.map((s) => {
           const perm = s.permissions?.[0];
@@ -385,6 +780,23 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                 </div>
               </div>
 
+              {!isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const input = document.getElementById(
+                      'streamer-catalog-search'
+                    ) as HTMLInputElement | null;
+                    input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    input?.focus();
+                  }}
+                  className={`${btnGhost} w-full !py-2 !text-xs`}
+                >
+                  <Repeat className="h-3.5 w-3.5" />
+                  Change streamer
+                </button>
+              )}
+
               {/* Actions Footer (admin only) */}
               {isAdmin && (
               <div className="flex items-center justify-between pt-2 border-t border-line gap-2">
@@ -441,6 +853,60 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
           );
         })}
       </div>
+
+      {/* Replace streamer modal (clipper) */}
+      <Modal
+        open={!!replacingTarget}
+        onClose={() => setReplacingTarget(null)}
+        title={`Replace a streamer with ${replacingTarget?.display_name ?? ''}`}
+        description="Choosing who to replace removes their access immediately and uses one replacement."
+      >
+        <div className="space-y-3">
+          {selectedCreators.length === 0 ? (
+            <p className="text-xs text-dim">
+              You don’t have a streamer to replace yet. Select this streamer directly instead.
+            </p>
+          ) : (
+            selectedCreators.map((creator) => (
+              <button
+                key={creator.key}
+                type="button"
+                onClick={() => handleReplaceCreator(creator.ids[0])}
+                disabled={catalogBusy !== null || (catalog?.replacement.remaining ?? 0) <= 0}
+                className={`${insetCls} flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition-colors hover:border-lineS disabled:cursor-not-allowed disabled:opacity-40`}
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-white">{creator.name}</p>
+                  <p className="text-[11px] text-faint">
+                    {creator.platforms.map((p) => platformTone(p).label).join(' · ') || 'Channel'}
+                  </p>
+                </div>
+                {catalogBusy ? (
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-dim" />
+                ) : (
+                  <Repeat className="h-4 w-4 shrink-0 text-tally" />
+                )}
+              </button>
+            ))
+          )}
+          {catalog?.replacement && (
+            <p className="text-[11px] text-faint">
+              {catalog.replacement.remaining} of {catalog.replacement.limit} replacement(s) left
+              {catalog.replacement.period_end
+                ? ` · resets ${fmtResetDate(catalog.replacement.period_end)}`
+                : ''}
+              .
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => setReplacingTarget(null)}
+            className={`${btnQuiet} w-full`}
+          >
+            Cancel
+          </button>
+        </div>
+      </Modal>
 
       {/* Add Streamer Modal */}
       <Modal

@@ -230,12 +230,16 @@ async def activate_subscription(
     await db.flush()
 
     # Replace the plan entitlement rather than adding to it: a renewal or plan
-    # change must not stack slots.
+    # change must not stack slots. A trial slot also ends the moment a paid plan
+    # starts, so the customer gets exactly their plan allowance.
     old_plan_rows = (
         await db.execute(
             select(StreamerEntitlement).where(
                 StreamerEntitlement.user_id == user.id,
-                StreamerEntitlement.source == EntitlementSource.PLAN.value,
+                StreamerEntitlement.source.in_(
+                    (EntitlementSource.PLAN.value, EntitlementSource.TRIAL.value)
+                ),
+                StreamerEntitlement.status == EntitlementStatus.ACTIVE.value,
             )
         )
     ).scalars().all()
@@ -284,6 +288,131 @@ async def activate_subscription(
     from packages.shared.referrals import qualify_referral_on_payment
 
     await qualify_referral_on_payment(db, paying_user_id=user.id)
+    return subscription
+
+
+async def attach_plan_manually(
+    db: AsyncSession,
+    *,
+    user: User,
+    plan_version: PlanVersion,
+    duration_days: int,
+    actor: str,
+    note: Optional[str] = None,
+) -> Subscription:
+    """Attach a plan after an off-platform (manual) payment.
+
+    Starts now, replaces any trial immediately, expires the plan grant and its
+    slots after ``duration_days``, and writes an audit row only — no payment
+    transaction is invented because none went through the gateway.
+    """
+    from packages.shared.activity import get_active_grant, replace_grant
+
+    now = datetime.now(timezone.utc)
+    days = max(1, int(duration_days))
+    period_end = now + timedelta(days=days)
+    locked_until = now + timedelta(days=30 * max(0, int(settings.PRICE_LOCK_MONTHS)))
+
+    existing = (
+        await db.execute(
+            select(Subscription)
+            .where(Subscription.user_id == user.id)
+            .order_by(Subscription.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    if existing is not None and existing.status in (
+        SubscriptionStatus.ACTIVE.value,
+        SubscriptionStatus.PAST_DUE.value,
+    ):
+        subscription = existing
+        subscription.plan_version_id = plan_version.id
+        subscription.status = SubscriptionStatus.ACTIVE.value
+        subscription.current_period_start = now
+        subscription.current_period_end = period_end
+        subscription.cancel_at_period_end = False
+        subscription.manual_renewal = True
+    else:
+        subscription = Subscription(
+            user_id=user.id,
+            plan_version_id=plan_version.id,
+            status=SubscriptionStatus.ACTIVE.value,
+            current_period_start=now,
+            current_period_end=period_end,
+            price_locked_until=locked_until,
+            manual_renewal=True,
+        )
+        db.add(subscription)
+    await db.flush()
+
+    previous_grant = await get_active_grant(db, user.id)
+    before = {
+        "grant_access_type": previous_grant.access_type if previous_grant else None,
+        "grant_expires_at": (
+            previous_grant.expires_at.isoformat()
+            if previous_grant and previous_grant.expires_at else None
+        ),
+        "subscription_id": existing.id if existing else None,
+        "subscription_status": existing.status if existing else None,
+        "plan_version_id": existing.plan_version_id if existing else None,
+    }
+
+    # Replace the active plan and trial slots; paid add-ons, referrals and admin
+    # grants stay untouched.
+    old_rows = (
+        await db.execute(
+            select(StreamerEntitlement).where(
+                StreamerEntitlement.user_id == user.id,
+                StreamerEntitlement.source.in_(
+                    (EntitlementSource.PLAN.value, EntitlementSource.TRIAL.value)
+                ),
+                StreamerEntitlement.status == EntitlementStatus.ACTIVE.value,
+            )
+        )
+    ).scalars().all()
+    for row in old_rows:
+        row.status = EntitlementStatus.EXPIRED.value
+
+    db.add(StreamerEntitlement(
+        user_id=user.id,
+        subscription_id=subscription.id,
+        source=EntitlementSource.PLAN.value,
+        quantity=plan_version.included_streamers,
+        status=EntitlementStatus.ACTIVE.value,
+        starts_at=now,
+        expires_at=period_end,
+        reason=f"Manual plan attachment: version {plan_version.id}",
+        created_by=actor,
+    ))
+
+    user.is_active = True
+    await replace_grant(
+        db,
+        user_id=user.id,
+        access_type="standard",
+        expires_at=period_end,
+        created_by=actor,
+        note=(note or f"Manual plan attachment: {days} day(s)"),
+    )
+
+    db.add(BillingAudit(
+        actor=actor,
+        action="manual_plan_attached",
+        target_type="user",
+        target_id=str(user.id),
+        before_json=before,
+        after_json={
+            "subscription_id": subscription.id,
+            "plan_version_id": plan_version.id,
+            "included_streamers": plan_version.included_streamers,
+            "streamer_changes_per_month": plan_version.streamer_changes_per_month,
+            "duration_days": days,
+            "period_end": period_end.isoformat(),
+        },
+        reason=(note or "Manual payment").strip() or "Manual payment",
+    ))
+    await db.commit()
     return subscription
 
 

@@ -4,14 +4,18 @@ Streamer management API endpoints.
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import List
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import func, select
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.database import get_db, AsyncSessionLocal
-from packages.shared.models import Clip, Segment, StreamSession, Streamer, CreatorPermission, AuditEvent, User
+from packages.shared.models import (
+    Clip, Segment, StreamSession, Streamer, CreatorPermission, AuditEvent, User,
+    UserStreamerAccess, StreamerRequest,
+)
 from packages.shared.enums import StreamerStatus, PermissionStatus, SessionStatus, ClipLayout, PlatformType
 from packages.shared.schemas import StreamerCreate, StreamerUpdate, StreamerResponse
 from packages.shared.platforms import check_streamer_live, normalize_youtube_channel
@@ -179,6 +183,402 @@ async def create_streamer(
     stmt = select(Streamer).options(selectinload(Streamer.permissions)).where(Streamer.id == streamer.id)
     streamer_reloaded = (await db.execute(stmt)).scalar_one()
     return streamer_reloaded
+
+
+# --------------------------------------------------------------------------- #
+# Clipper streamer catalogue: search, select, replace, request a missing name
+# --------------------------------------------------------------------------- #
+
+class CatalogSelectRequest(BaseModel):
+    streamer_id: int
+
+
+class CatalogReplaceRequest(BaseModel):
+    old_streamer_id: int
+    new_streamer_id: int
+
+
+class StreamerRequestCreate(BaseModel):
+    streamer_name: str = Field(..., min_length=1, max_length=128)
+    platform: Optional[str] = Field(default=None, max_length=32)
+    channel_hint: Optional[str] = Field(default=None, max_length=512)
+    note: Optional[str] = Field(default=None, max_length=2000)
+
+
+class StreamerRequestAdminUpdate(BaseModel):
+    status: Optional[str] = Field(default=None, pattern="^(pending|resolved|rejected)$")
+    admin_note: Optional[str] = Field(default=None, max_length=2000)
+    resolved_streamer_id: Optional[int] = None
+
+
+def _serialize_streamer_request(row: StreamerRequest, username: Optional[str] = None) -> dict:
+    payload = {
+        "id": row.id,
+        "user_id": row.user_id,
+        "streamer_name": row.streamer_name,
+        "platform": row.platform,
+        "channel_hint": row.channel_hint,
+        "note": row.note,
+        "status": row.status,
+        "admin_note": row.admin_note,
+        "resolved_streamer_id": row.resolved_streamer_id,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    }
+    if username is not None:
+        payload["username"] = username
+    return payload
+
+
+def _serialize_replacement(window: dict) -> dict:
+    return {
+        "limit": window["limit"],
+        "used": window["used"],
+        "remaining": window["remaining"],
+        "period": window["period"],
+        "period_start": window["period_start"],
+        "period_end": window["period_end"],
+    }
+
+
+async def _catalog_state(db: AsyncSession, user: User, query: str = "") -> dict:
+    from packages.shared import billing
+    from packages.shared.streamer_catalog import (
+        assigned_creator_groups, catalog_groups, replacement_window,
+    )
+
+    groups = await catalog_groups(db, query)
+    assigned = await assigned_creator_groups(db, user.id)
+    allowance = await billing.allowance_for_user(db, user.id)
+    replacement = await replacement_window(db, user.id)
+    creators = []
+    for group in groups:
+        assigned_ids = {s.id for s in assigned.get(group["creator_key"], [])}
+        item = dict(group)
+        item["selected"] = bool(assigned_ids)
+        item["selected_streamer_ids"] = sorted(assigned_ids)
+        item["channels"] = [
+            {**channel, "selected": channel["id"] in assigned_ids}
+            for channel in group["channels"]
+        ]
+        creators.append(item)
+    return {
+        "creators": creators,
+        "allowance": {
+            "total": allowance,
+            "used": len(assigned),
+            "remaining": max(0, allowance - len(assigned)),
+        },
+        "replacement": _serialize_replacement(replacement),
+    }
+
+
+async def _creator_group_rows(db: AsyncSession, streamer: Streamer) -> List[Streamer]:
+    from packages.shared.streamer_catalog import group_streamers_by_creator, streamer_creator_key
+
+    key = streamer_creator_key(streamer)
+    rows = (await db.execute(select(Streamer).order_by(Streamer.id.asc()))).scalars().all()
+    return group_streamers_by_creator(rows).get(key, [streamer])
+
+
+@router.get("/catalog")
+async def streamer_catalog(
+    q: str = "",
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+):
+    """Admin-added streamer catalogue, grouped by creator name.
+
+    Clippers can only search names the admin has added. A creator with the same
+    name on multiple platforms appears once and selecting them grants access to
+    every admin-added channel under that name.
+    """
+    return await _catalog_state(db, user, q)
+
+
+@router.post("/catalog/select")
+async def select_catalog_streamer(
+    payload: CatalogSelectRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+):
+    """Pick a creator from the catalogue. First pick does not use a replacement."""
+    from packages.shared import billing
+    from packages.shared.enums import SubscriptionStatus
+    from packages.shared.models import Subscription
+    from packages.shared.streamer_catalog import (
+        assigned_creator_groups, record_streamer_change, streamer_creator_key,
+    )
+
+    streamer = await db.get(Streamer, payload.streamer_id)
+    if streamer is None:
+        raise HTTPException(status_code=404, detail="That streamer is not in the catalogue. Ask the admin to add them.")
+    group = await _creator_group_rows(db, streamer)
+    key = streamer_creator_key(streamer)
+    group_ids = sorted({row.id for row in group})
+
+    assigned = await assigned_creator_groups(db, user.id)
+    already_ids = {row.id for row in assigned.get(key, [])}
+    missing_ids = [sid for sid in group_ids if sid not in already_ids]
+    if missing_ids:
+        # Selecting the creator grants all admin-added same-name channels.
+        need_new_slot = key not in assigned
+        if need_new_slot:
+            allowance = await billing.allowance_for_user(db, user.id)
+            latest_sub = (
+                await db.execute(
+                    select(Subscription)
+                    .where(Subscription.user_id == user.id)
+                    .order_by(Subscription.id.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            on_sub = latest_sub is not None and latest_sub.status in (
+                SubscriptionStatus.ACTIVE.value, SubscriptionStatus.PAST_DUE.value,
+            )
+            has_entitlements = bool(await billing.active_entitlements(db, user.id))
+            if on_sub or has_entitlements:
+                if allowance <= 0:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="This account has no active streamer allowance. Renew your plan or ask the admin for a slot.",
+                    )
+                if len(assigned) >= allowance:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            f"This plan allows {allowance} streamer(s). "
+                            "Replace one of your current streamers to switch."
+                        ),
+                    )
+        for sid in missing_ids:
+            db.add(UserStreamerAccess(user_id=user.id, streamer_id=sid))
+        await db.flush()
+        await record_streamer_change(
+            db,
+            user_id=user.id,
+            action="select" if need_new_slot else "sync_channels",
+            old_keys=[key] if not need_new_slot else None,
+            new_keys=[key],
+            old_streamer_ids=sorted(already_ids),
+            new_streamer_ids=group_ids,
+            source="self",
+            counts_as_replacement=False,
+            created_by=user.username,
+        )
+        db.add(AuditEvent(
+            actor=user.username,
+            action="select_catalogue_streamer",
+            target_type="streamer",
+            target_id=str(streamer.id),
+            details_json={"creator_key": key, "streamer_ids": group_ids},
+        ))
+        await db.commit()
+
+    state = await _catalog_state(db, user)
+    state.update({"selected": True, "creator_key": key, "streamer_ids": group_ids})
+    return state
+
+
+@router.post("/catalog/replace")
+async def replace_catalog_streamer(
+    payload: CatalogReplaceRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+):
+    """Swap one selected creator for another; consumes one monthly replacement."""
+    from packages.shared.streamer_catalog import (
+        assigned_creator_groups, record_streamer_change, replacement_window,
+        streamer_creator_key,
+    )
+
+    old_streamer = await db.get(Streamer, payload.old_streamer_id)
+    new_streamer = await db.get(Streamer, payload.new_streamer_id)
+    if old_streamer is None or new_streamer is None:
+        raise HTTPException(status_code=404, detail="That streamer is not in the catalogue. Ask the admin to add them.")
+    old_key = streamer_creator_key(old_streamer)
+    new_key = streamer_creator_key(new_streamer)
+    if old_key == new_key:
+        raise HTTPException(status_code=400, detail="That creator is already your selected streamer")
+
+    assigned = await assigned_creator_groups(db, user.id)
+    if old_key not in assigned:
+        raise HTTPException(status_code=400, detail="That creator is not currently on your plan")
+    if new_key in assigned:
+        raise HTTPException(status_code=409, detail="That creator is already on your plan")
+
+    window = await replacement_window(db, user.id)
+    if window["remaining"] <= 0:
+        resets = window["period_end"]
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"You have used all {window['limit']} streamer replacements for this period. "
+                f"Your next replacement unlocks on {resets.strftime('%b %d, %Y')}."
+            ),
+        )
+
+    old_group = await _creator_group_rows(db, old_streamer)
+    new_group = await _creator_group_rows(db, new_streamer)
+    old_ids = sorted({row.id for row in old_group})
+    new_ids = sorted({row.id for row in new_group})
+
+    await db.execute(
+        delete(UserStreamerAccess).where(
+            UserStreamerAccess.user_id == user.id,
+            UserStreamerAccess.streamer_id.in_(old_ids),
+        )
+    )
+    await db.flush()
+    for sid in new_ids:
+        db.add(UserStreamerAccess(user_id=user.id, streamer_id=sid))
+    await db.flush()
+
+    await record_streamer_change(
+        db,
+        user_id=user.id,
+        action="replace",
+        old_keys=[old_key],
+        new_keys=[new_key],
+        old_streamer_ids=old_ids,
+        new_streamer_ids=new_ids,
+        source="self",
+        counts_as_replacement=True,
+        created_by=user.username,
+    )
+    db.add(AuditEvent(
+        actor=user.username,
+        action="replace_catalogue_streamer",
+        target_type="streamer",
+        target_id=str(new_streamer.id),
+        details_json={
+            "old_creator_key": old_key,
+            "new_creator_key": new_key,
+            "old_streamer_ids": old_ids,
+            "new_streamer_ids": new_ids,
+        },
+    ))
+    await db.commit()
+
+    state = await _catalog_state(db, user)
+    state.update({
+        "replaced": True,
+        "old_creator_key": old_key,
+        "creator_key": new_key,
+        "streamer_ids": new_ids,
+    })
+    return state
+
+
+@router.get("/requests")
+async def my_streamer_requests(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+):
+    rows = (
+        await db.execute(
+            select(StreamerRequest)
+            .where(StreamerRequest.user_id == user.id)
+            .order_by(StreamerRequest.id.desc())
+        )
+    ).scalars().all()
+    return [_serialize_streamer_request(row) for row in rows]
+
+
+@router.post("/requests", status_code=status.HTTP_201_CREATED)
+async def create_streamer_request(
+    payload: StreamerRequestCreate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_current_user),
+):
+    """Ask the admin to add a streamer that is not in the catalogue."""
+    name = payload.streamer_name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Enter the streamer name")
+    existing = (
+        await db.execute(
+            select(StreamerRequest).where(
+                StreamerRequest.user_id == user.id,
+                StreamerRequest.status == "pending",
+                func.lower(StreamerRequest.streamer_name) == name.lower(),
+            )
+        )
+    ).scalars().first()
+    if existing is not None:
+        return _serialize_streamer_request(existing)
+
+    row = StreamerRequest(
+        user_id=user.id,
+        streamer_name=name,
+        platform=(payload.platform or "").strip().lower() or None,
+        channel_hint=(payload.channel_hint or "").strip() or None,
+        note=(payload.note or "").strip() or None,
+        status="pending",
+    )
+    db.add(row)
+    await db.flush()
+    db.add(AuditEvent(
+        actor=user.username,
+        action="request_streamer",
+        target_type="streamer_request",
+        target_id=str(row.id),
+        details_json={"streamer_name": name, "platform": row.platform},
+    ))
+    await db.commit()
+    await db.refresh(row)
+    return _serialize_streamer_request(row)
+
+
+@router.get("/admin/requests")
+async def admin_list_streamer_requests(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin_user),
+):
+    rows = (
+        await db.execute(
+            select(StreamerRequest, User.username)
+            .join(User, User.id == StreamerRequest.user_id)
+            .order_by(StreamerRequest.id.desc())
+        )
+    ).all()
+    return [_serialize_streamer_request(row, username=username) for row, username in rows]
+
+
+@router.patch("/admin/requests/{request_id}")
+async def admin_update_streamer_request(
+    request_id: int,
+    payload: StreamerRequestAdminUpdate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin_user),
+):
+    row = await db.get(StreamerRequest, request_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Request not found")
+    if payload.status is not None:
+        row.status = payload.status
+    if payload.admin_note is not None:
+        row.admin_note = payload.admin_note.strip() or None
+    if payload.resolved_streamer_id is not None:
+        streamer = await db.get(Streamer, payload.resolved_streamer_id)
+        if streamer is None:
+            raise HTTPException(status_code=404, detail="Resolved streamer not found")
+        row.resolved_streamer_id = payload.resolved_streamer_id
+        if payload.status is None:
+            row.status = "resolved"
+    db.add(AuditEvent(
+        actor=user.username,
+        action="update_streamer_request",
+        target_type="streamer_request",
+        target_id=str(row.id),
+        details_json={
+            "status": row.status,
+            "resolved_streamer_id": row.resolved_streamer_id,
+        },
+    ))
+    await db.commit()
+    await db.refresh(row)
+    owner = await db.get(User, row.user_id)
+    return _serialize_streamer_request(row, username=owner.username if owner else None)
 
 
 @router.get("/{streamer_id}", response_model=StreamerResponse)

@@ -169,28 +169,29 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             </h1>
             <p className="mt-4 max-w-xl text-sm leading-relaxed text-dim sm:text-[15px]">
               Klypa watches your streamers, records every live, finds the moments worth posting and cuts
-              them into ready-to-download clips. Pay for {periodDays} days at a time — nothing renews
-              automatically.
+              them into ready-to-download clips. Create an account and get a free 24-hour trial with one
+              streamer, then pay for {periodDays} days at a time — nothing renews automatically.
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={() => scrollTo('pricing')}
+                onClick={onSignIn}
                 className="inline-flex items-center gap-2 rounded-xl bg-tally px-5 py-3 text-sm font-bold text-[#150a12] shadow-glow transition-colors hover:bg-tally-dim"
               >
-                View plans
+                Start 24-hour trial
                 <ArrowRight className="h-4 w-4" />
               </button>
               <button
                 type="button"
-                onClick={onSignIn}
+                onClick={() => scrollTo('pricing')}
                 className="inline-flex items-center gap-2 rounded-xl border border-line bg-panel px-5 py-3 text-sm font-semibold text-white transition-colors hover:border-lineS"
               >
-                Sign in to buy
+                View plans
               </button>
             </div>
             <p className="mt-3 text-[11px] text-faint">
-              Clips are delivered for review and download. You post them yourself, in your own style.
+              Free 24-hour trial · pick one admin-added streamer · no card needed. Clips are delivered for
+              review and download — you post them yourself, in your own style.
             </p>
           </div>
 
@@ -438,7 +439,17 @@ export const PricingPage: React.FC<PricingPageProps> = ({
               {
                 id: 'changes',
                 q: 'Can I change my streamers mid-period?',
-                a: 'Yes — 2 changes per month are included with every plan. Need more than your plan includes? Add a slot for ₦5,500 for the same period.',
+                a: 'Yes — 2 replacements per month are included with every plan, and the same creator on TikTok and Twitch counts as one streamer. Need more than your plan includes? Add a slot for ₦5,500 for the same period.',
+              },
+              {
+                id: 'trial',
+                q: 'How does the 24-hour trial work?',
+                a: 'Create an account and the trial starts immediately. You can pick one streamer added by the admin and try the workspace for 24 hours. When it ends your streamers, clips and downloads are locked, but you can still sign in and choose a plan.',
+              },
+              {
+                id: 'catalogue',
+                q: 'Why can’t I find a streamer in the catalogue?',
+                a: 'Clippers can only select streamers the admin has added. Send a request from the Streamers page and the admin will add them. Once added, search the catalogue again and select them.',
               },
               {
                 id: 'posting',

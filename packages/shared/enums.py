@@ -132,6 +132,7 @@ class EntitlementSource(str, Enum):
     PAID_ADDON = "paid_addon"
     REFERRAL = "referral"
     ADMIN = "admin"
+    TRIAL = "trial"
 
 
 class EntitlementStatus(str, Enum):

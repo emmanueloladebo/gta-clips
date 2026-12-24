@@ -3,7 +3,7 @@ import {
   PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile,
   ActivityEvent, AccessType, SegmentSearchItem, DailyAnalyticsResponse, DeviceSession,
   ClipperUsageResponse, BillingPlan, BillingPlansResponse, MySubscription,
-  BillingTransaction, ReferralProgress
+  BillingTransaction, ReferralProgress, StreamerCatalogResponse, StreamerRequest
 } from './types';
 
 const API_BASE = '/api';
@@ -139,6 +139,29 @@ export const api = {
   deleteStreamer: (id: number) =>
     request<void>(`/streamers/${id}`, { method: 'DELETE' }),
 
+  // Streamer catalogue (clipper self-service)
+  getStreamerCatalog: (q = '') =>
+    request<StreamerCatalogResponse>(`/streamers/catalog${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`),
+  selectCatalogStreamer: (streamerId: number) =>
+    request<StreamerCatalogResponse>('/streamers/catalog/select', {
+      method: 'POST',
+      body: JSON.stringify({ streamer_id: streamerId }),
+    }),
+  replaceCatalogStreamer: (oldStreamerId: number, newStreamerId: number) =>
+    request<StreamerCatalogResponse>('/streamers/catalog/replace', {
+      method: 'POST',
+      body: JSON.stringify({ old_streamer_id: oldStreamerId, new_streamer_id: newStreamerId }),
+    }),
+  getMyStreamerRequests: () => request<StreamerRequest[]>('/streamers/requests'),
+  createStreamerRequest: (data: { streamer_name: string; platform?: string; channel_hint?: string; note?: string }) =>
+    request<StreamerRequest>('/streamers/requests', { method: 'POST', body: JSON.stringify(data) }),
+  adminGetStreamerRequests: () => request<StreamerRequest[]>('/streamers/admin/requests'),
+  adminUpdateStreamerRequest: (id: number, data: { status?: 'pending' | 'resolved' | 'rejected'; admin_note?: string }) =>
+    request<StreamerRequest>(`/streamers/admin/requests/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+
   // Permissions
   updatePermission: (id: number, data: any) =>
     request<any>(`/permissions/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
@@ -245,6 +268,11 @@ export const api = {
     const params = new URLSearchParams({ quantity: String(data.quantity), days: String(data.days), reason: data.reason });
     return request<{ allowance: any }>(`/billing/admin/users/${userId}/entitlements?${params.toString()}`, { method: 'POST' });
   },
+  adminAttachPlan: (userId: number, data: { plan_code: string; duration_days: number; note?: string }) =>
+    request<any>(`/billing/admin/users/${userId}/attach-plan`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   adminCreatePlanVersion: (data: { plan_code: string; amount: string; included_streamers: number; streamer_changes_per_month?: number }) =>
     request<any>('/billing/admin/plan-versions', { method: 'POST', body: JSON.stringify(data) }),
   getMyReferrals: () => request<ReferralProgress>('/billing/referrals'),

@@ -472,7 +472,17 @@ export interface BillingAllowance {
   paid_addon: number;
   referral: number;
   admin: number;
+  trial?: number;
   total: number;
+}
+
+export interface ReplacementWindow {
+  limit: number;
+  used: number;
+  remaining: number;
+  period: 'month' | 'subscription' | string;
+  period_start: string | null;
+  period_end: string | null;
 }
 
 export interface MySubscription {
@@ -485,6 +495,59 @@ export interface MySubscription {
   manual_renewal: boolean;
   cancel_at_period_end: boolean;
   allowance: BillingAllowance;
+  access_type?: AccessType | null;
+  access_expires_at?: string | null;
+  access_seconds_remaining?: number | null;
+  access_expired?: boolean;
+  replacement?: ReplacementWindow;
+}
+
+export interface CatalogChannel {
+  id: number;
+  platform: 'twitch' | 'tiktok' | 'youtube' | string;
+  channel_id: string;
+  channel_url: string;
+  display_name: string;
+  live_status?: string | null;
+  is_monitored?: boolean;
+  selected: boolean;
+}
+
+export interface CatalogCreator {
+  creator_key: string;
+  display_name: string;
+  avatar_url?: string | null;
+  platforms: string[];
+  channels: CatalogChannel[];
+  streamer_ids: number[];
+  is_live: boolean;
+  selected: boolean;
+  selected_streamer_ids: number[];
+}
+
+export interface StreamerCatalogResponse {
+  creators: CatalogCreator[];
+  allowance: { total: number; used: number; remaining: number };
+  replacement: ReplacementWindow;
+  selected?: boolean;
+  replaced?: boolean;
+  creator_key?: string;
+  streamer_ids?: number[];
+}
+
+export interface StreamerRequest {
+  id: number;
+  user_id: number;
+  username?: string;
+  streamer_name: string;
+  platform: string | null;
+  channel_hint: string | null;
+  note: string | null;
+  status: 'pending' | 'resolved' | 'rejected';
+  admin_note: string | null;
+  resolved_streamer_id: number | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface BillingTransaction {

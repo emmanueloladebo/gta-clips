@@ -1,10 +1,10 @@
 """
 Trial expiry sweep.
 
-Enforcement already happens at login and on every authenticated request, so a
-user with a lapsed grant is blocked even if this sweep never runs. This exists
-so the stored state is also correct: ``is_active`` flips to false and the reason
-is written down, which is what the admin list and the audit trail read.
+Expired grants lock streamers, clips and downloads, but the account stays
+``is_active`` so the clipper can still sign in and open the billing page to pay.
+This sweep records the transition once (audit + activity event) so the admin
+list and audit trail show it without repeatedly writing the same row.
 """
 from __future__ import annotations
 
@@ -16,13 +16,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.shared.activity import TRIAL_EXPIRED, record_event
-from packages.shared.models import AccessGrant, AuditEvent, User
+from packages.shared.models import AccessGrant, AuditEvent, SystemConfig, User
 
 logger = logging.getLogger(__name__)
 
 
 async def expire_due_grants(db: AsyncSession) -> List[Dict[str, str]]:
-    """Deactivate every user whose open grant has run out. Idempotent."""
+    """Record every grant whose date has passed. Idempotent."""
     now = datetime.now(timezone.utc)
 
     rows = (
@@ -33,14 +33,39 @@ async def expire_due_grants(db: AsyncSession) -> List[Dict[str, str]]:
                 AccessGrant.revoked_at.is_(None),
                 AccessGrant.expires_at.is_not(None),
                 AccessGrant.expires_at <= now,
-                User.is_active.is_(True),
             )
         )
     ).all()
 
     expired: List[Dict[str, str]] = []
     for grant, user in rows:
-        user.is_active = False
+        marker = f"grant_expired_notified:{grant.id}"
+        already = (
+            await db.execute(select(SystemConfig.key).where(SystemConfig.key == marker))
+        ).scalar_one_or_none()
+        if already:
+            continue
+
+        # Older builds set is_active=False on expiry, which blocked sign-in
+        # entirely. Reactivate only when that was the last admin action on the
+        # account (an explicit admin pause must stay paused).
+        if not user.is_active and not user.is_admin:
+            last = (
+                await db.execute(
+                    select(AuditEvent.action)
+                    .where(
+                        AuditEvent.target_type == "user",
+                        AuditEvent.target_id == str(user.id),
+                        AuditEvent.action.in_(("trial_expired", "update_clipper_user")),
+                    )
+                    .order_by(AuditEvent.timestamp.desc(), AuditEvent.id.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if last in (None, "trial_expired"):
+                user.is_active = True
+
+        db.add(SystemConfig(key=marker, value=now.isoformat()))
         db.add(
             AuditEvent(
                 actor="system",
@@ -49,6 +74,7 @@ async def expire_due_grants(db: AsyncSession) -> List[Dict[str, str]]:
                 target_id=str(user.id),
                 details_json={
                     "username": user.username,
+                    "grant_id": grant.id,
                     "access_type": grant.access_type,
                     "expires_at": grant.expires_at.isoformat() if grant.expires_at else None,
                 },
@@ -67,7 +93,7 @@ async def expire_due_grants(db: AsyncSession) -> List[Dict[str, str]]:
                 target_id=row["user_id"],
                 metadata={"reason": "grant_expired"},
             )
-        logger.info("Deactivated %d expired trial account(s)", len(expired))
+        logger.info("Recorded %d expired grant(s)", len(expired))
 
     return expired
 

@@ -4,7 +4,7 @@ import {
   Loader2, MonitorSmartphone, Key, BarChart3, Mail, Send,
 } from 'lucide-react';
 import {
-  ActivityEvent, AccessType, ClipperUsageResponse, Streamer, UserProfile,
+  ActivityEvent, AccessType, ClipperUsageResponse, Streamer, StreamerRequest, UserProfile,
 } from '../types';
 import { api } from '../api';
 import { useFeedback } from '../feedback';
@@ -58,6 +58,10 @@ export const TeamView: React.FC<TeamViewProps> = ({ streamers }) => {
 
   const [usage, setUsage] = useState<ClipperUsageResponse | null>(null);
 
+  const [streamerRequests, setStreamerRequests] = useState<StreamerRequest[]>([]);
+  const [requestNotes, setRequestNotes] = useState<Record<number, string>>({});
+  const [resolvingRequest, setResolvingRequest] = useState<number | null>(null);
+
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [emailTarget, setEmailTarget] = useState<'all' | 'single'>('all');
   const [emailUserId, setEmailUserId] = useState<string>('');
@@ -95,12 +99,50 @@ export const TeamView: React.FC<TeamViewProps> = ({ streamers }) => {
     }
   };
 
+  const loadRequests = async () => {
+    try {
+      setStreamerRequests(await api.adminGetStreamerRequests());
+    } catch {
+      /* ignore */
+    }
+  };
+
   useEffect(() => {
     loadUsers();
     loadUsage(30);
-    const interval = setInterval(loadUsers, 60_000);
+    loadRequests();
+    const interval = setInterval(() => {
+      loadUsers();
+      loadRequests();
+    }, 60_000);
     return () => clearInterval(interval);
   }, []);
+
+  const updateRequest = async (req: StreamerRequest, status: 'resolved' | 'rejected') => {
+    setResolvingRequest(req.id);
+    try {
+      const note = requestNotes[req.id];
+      const updated = await api.adminUpdateStreamerRequest(req.id, {
+        status,
+        ...(note !== undefined ? { admin_note: note } : {}),
+      });
+      setStreamerRequests((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      setRequestNotes((prev) => {
+        const next = { ...prev };
+        delete next[req.id];
+        return next;
+      });
+      feedback.success(
+        status === 'resolved'
+          ? `Marked ${req.streamer_name} as resolved.`
+          : `Rejected the request for ${req.streamer_name}.`
+      );
+    } catch (err: any) {
+      feedback.error(err?.message || 'Could not update the streamer request');
+    } finally {
+      setResolvingRequest(null);
+    }
+  };
 
   const toggleNewStreamer = (id: number) => {
     setNewStreamerIds((prev) =>
@@ -462,6 +504,95 @@ export const TeamView: React.FC<TeamViewProps> = ({ streamers }) => {
           </div>
         </div>
       )}
+
+      {/* Streamer requests from clippers */}
+      <SectionTitle
+        right={
+          <span className="text-[11px] text-faint">
+            {streamerRequests.filter((r) => r.status === 'pending').length} pending
+          </span>
+        }
+      >
+        Streamer requests
+      </SectionTitle>
+      <div className={`${cardCls} space-y-3 p-5`}>
+        <p className="text-xs leading-relaxed text-dim">
+          Clippers can ask for a streamer that isn’t in the catalogue. Add the streamer under
+          Streamers first, then mark the request resolved so the clipper can select them.
+        </p>
+        {streamerRequests.length === 0 ? (
+          <p className="py-4 text-center text-xs text-faint">No streamer requests yet.</p>
+        ) : (
+          <div className="space-y-2">
+            {streamerRequests.map((req) => (
+              <div key={req.id} className={`${insetCls} space-y-2 p-3`}>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white">
+                      {req.streamer_name}
+                      {req.platform ? ` · ${req.platform}` : ''}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-faint">
+                      Requested by {req.username || `user #${req.user_id}`} ·{' '}
+                      {relativeTime(req.created_at)}
+                    </p>
+                    {req.channel_hint && (
+                      <p className="mt-0.5 break-all text-[11px] text-dim">{req.channel_hint}</p>
+                    )}
+                    {req.note && <p className="mt-0.5 text-[11px] text-dim">{req.note}</p>}
+                  </div>
+                  <Badge
+                    tone={
+                      req.status === 'resolved'
+                        ? 'ok'
+                        : req.status === 'rejected'
+                          ? 'danger'
+                          : 'warn'
+                    }
+                  >
+                    {req.status}
+                  </Badge>
+                </div>
+                {req.admin_note && (
+                  <p className="text-[11px] text-dim">Admin note: {req.admin_note}</p>
+                )}
+                {req.status === 'pending' && (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2">
+                    <input
+                      type="text"
+                      value={requestNotes[req.id] ?? ''}
+                      onChange={(e) =>
+                        setRequestNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
+                      }
+                      placeholder="Admin note (optional)"
+                      className={`${inputCls} min-w-0 flex-1 !py-1.5 !text-xs`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => updateRequest(req, 'resolved')}
+                      disabled={resolvingRequest === req.id}
+                      className={`${btnGhost} !py-1.5 !text-xs`}
+                    >
+                      {resolvingRequest === req.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : null}
+                      Mark resolved
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateRequest(req, 'rejected')}
+                      disabled={resolvingRequest === req.id}
+                      className="rounded-lg border border-rose-500/25 bg-rose-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/20 disabled:opacity-40"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* List */}
       <SectionTitle right={<span className="text-[11px] text-faint">{clippers.length} account(s)</span>}>

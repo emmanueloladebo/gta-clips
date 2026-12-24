@@ -102,6 +102,26 @@ async def _assert_access_current(db: AsyncSession, user: User) -> None:
         )
 
 
+async def require_billing_user(
+    user: Optional[User] = Depends(get_current_user),
+) -> User:
+    """Signed-in, active account even after its trial/plan grant expired.
+
+    Used only for profile, logout and billing routes so an expired clipper can
+    still sign in, see the billing page, and pay. Streamers, clips and downloads
+    keep using ``require_current_user`` and stay locked.
+    """
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not user.is_active:
+        raise HTTPException(status_code=400, detail="Inactive user account")
+    return user
+
+
 async def require_current_user(
     user: Optional[User] = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -288,7 +308,12 @@ async def require_media_auth(request: Request, db: AsyncSession) -> User:
     if cookie is not None:
         user_id, gen = cookie
         user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
-        if user and user.is_active and gen == (user.token_generation or 0):
+        if (
+            user
+            and user.is_active
+            and gen == (user.token_generation or 0)
+            and await user_has_current_access(db, user)
+        ):
             return user
 
     # Fall back to Bearer header for API clients

@@ -87,7 +87,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           password,
           referral_code: referral.trim() || undefined,
         });
-        // Sign straight in; a new account has no plan until it buys one.
+        // Sign straight in; new accounts start on a 24-hour trial.
         await onLogin(username.trim(), password);
         onSignedUp?.();
       } catch (err: any) {
@@ -192,7 +192,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-dim">
                 {mode === 'signup'
-                  ? 'Create your login, then pick a plan when you are ready to start clipping.'
+                  ? 'Create your login and get a 24-hour trial. Pick one streamer from the catalogue, then choose a plan when you are ready to keep clipping.'
                   : 'Sign in to your clipping workspace.'}
               </p>
 
@@ -331,7 +331,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
               <p className="mt-6 text-center text-[11px] leading-relaxed text-faint">
                 {mode === 'signup'
-                  ? 'Creating an account is free. You only pay when you choose a plan.'
+                  ? 'Your 24-hour trial starts right away. No card needed — you only pay when you choose a plan.'
                   : 'Having trouble signing in? Ask your workspace administrator.'}
               </p>
 

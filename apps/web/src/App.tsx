@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { LogOut } from 'lucide-react';
 import { api, getAuthToken, removeAuthToken } from './api';
 import { Streamer, Clip, Candidate, DestinationAccount, PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile } from './types';
 import { Header } from './components/Header';
@@ -121,6 +122,15 @@ export const App: React.FC = () => {
           return;
         }
         // Transient failure: keep the session, skip this refresh.
+        return;
+      }
+
+      // Expired clippers stay signed in only to see billing and pay. Working
+      // endpoints are locked server-side, so do not call them from here.
+      if (!me.is_admin && me.access_expired) {
+        setStreamers([]);
+        setClips([]);
+        setCandidates([]);
         return;
       }
 
@@ -375,7 +385,10 @@ export const App: React.FC = () => {
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onBackToPricing={() => { setShowLogin(false); setShowPricing(true); }}
         initialReferral={referralCode}
-        onSignedUp={() => setReferralCode('')}
+        onSignedUp={() => {
+          setReferralCode('');
+          setCurrentTab('streamers');
+        }}
       />
     );
   }
@@ -410,9 +423,42 @@ export const App: React.FC = () => {
     );
   }
 
+  const isAdmin = currentUser?.is_admin ?? false;
+  const billingOnly = Boolean(currentUser && !isAdmin && currentUser.access_expired);
+
+  if (billingOnly) {
+    return (
+      <div className="app-canvas relative flex min-h-screen flex-col text-slate-100">
+        <header className="flex h-[72px] shrink-0 items-center justify-between border-b border-line bg-panel px-4 sm:px-8">
+          <div className="flex items-center gap-3">
+            <span className="font-display text-lg font-bold tracking-tight text-white">Klypa</span>
+            <Badge tone="warn">Billing only</Badge>
+          </div>
+          <div className="flex items-center gap-3">
+            <ThemeToggle
+              theme={theme}
+              onToggle={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            />
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel2 px-3 py-1.5 text-xs font-semibold text-dim transition-colors hover:border-lineS hover:text-white"
+            >
+              <LogOut className="h-3.5 w-3.5" /> Sign out
+            </button>
+          </div>
+        </header>
+        <main className="flex-1 px-4 pb-16 pt-6 sm:px-6 lg:px-8 lg:pt-8">
+          <div className="mx-auto w-full max-w-5xl animate-fade-up">
+            <BillingView />
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   const pendingClipsCount = clips.filter((c) => c.approval_status === 'pending_review').length;
   const liveStreamersCount = streamers.filter((s) => s.live_status === 'live').length;
-  const isAdmin = currentUser?.is_admin ?? false;
   const sectionLabels: Record<string, string> = {
     overview: 'Overview',
     streamers: 'Streamers',
@@ -515,6 +561,7 @@ export const App: React.FC = () => {
                 onDeleteStreamer={handleDeleteStreamer}
                 onUpdatePermission={handleUpdatePermission}
                 onUpdateStreamer={handleUpdateStreamer}
+                onRefresh={() => fetchData()}
                 isAdmin={isAdmin}
               />
             )}

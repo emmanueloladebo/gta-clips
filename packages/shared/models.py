@@ -81,6 +81,54 @@ class UserStreamerAccess(Base):
     user: Mapped["User"] = relationship("User", back_populates="streamer_access")
 
 
+class StreamerChange(Base):
+    """One self-service streamer selection or replacement.
+
+    Row per action so the monthly replacement quota can be counted without
+    scanning audit JSON. Admin-initiated changes are stored with
+    ``counts_as_replacement=False`` so they never consume a clipper's quota.
+    """
+    __tablename__ = "streamer_changes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    subscription_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("subscriptions.id", ondelete="SET NULL"), nullable=True
+    )
+    action: Mapped[str] = mapped_column(String(16), default="select")
+    old_creator_key: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    new_creator_key: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    old_streamer_ids_json: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    new_streamer_ids_json: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), default="self")
+    counts_as_replacement: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+
+class StreamerRequest(Base):
+    """A clipper's request for a streamer that is not in the admin catalogue yet."""
+    __tablename__ = "streamer_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    streamer_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    platform: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    channel_hint: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    admin_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    resolved_streamer_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("streamers.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+
 class AccessGrant(Base):
     """
     The terms under which a clipper account may use the platform.

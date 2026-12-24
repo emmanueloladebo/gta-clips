@@ -23,11 +23,11 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import require_admin_user, require_current_user
+from apps.api.auth import require_admin_user, require_billing_user, require_current_user
 from packages.shared import billing, billing_service
 from packages.shared.bachs import ProviderNotConfigured, ProviderNotSupported, bachs
 from packages.shared.config import settings
@@ -97,9 +97,9 @@ async def list_plans(db: AsyncSession = Depends(get_db)):
 @router.get("/subscription")
 async def my_subscription(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user),
+    user: User = Depends(require_billing_user),
 ):
-    """Everything the billing panel shows for the signed-in customer."""
+    """Everything the billing panel shows for the signed-in customer, even after expiry."""
     subscription = (
         await db.execute(
             select(Subscription)
@@ -120,7 +120,12 @@ async def my_subscription(
             plan = await db.get(Plan, version.plan_id)
             plan_name = plan.name if plan else None
 
+    from packages.shared.activity import get_active_grant, serialize_grant
+    from packages.shared.streamer_catalog import replacement_window
+
     breakdown = await billing.allowance_breakdown(db, user.id)
+    access = serialize_grant(await get_active_grant(db, user.id))
+    replacement = await replacement_window(db, user.id)
     return {
         "plan": plan_name,
         "status": subscription.status if subscription else None,
@@ -131,6 +136,18 @@ async def my_subscription(
         "manual_renewal": bool(subscription.manual_renewal) if subscription else False,
         "cancel_at_period_end": bool(subscription.cancel_at_period_end) if subscription else False,
         "allowance": breakdown,
+        "access_type": access["access_type"],
+        "access_expires_at": access["access_expires_at"],
+        "access_seconds_remaining": access["access_seconds_remaining"],
+        "access_expired": access["access_expired"],
+        "replacement": {
+            "limit": replacement["limit"],
+            "used": replacement["used"],
+            "remaining": replacement["remaining"],
+            "period": replacement["period"],
+            "period_start": replacement["period_start"],
+            "period_end": replacement["period_end"],
+        },
     }
 
 
@@ -145,7 +162,7 @@ class CheckoutRequest(BaseModel):
 async def start_checkout(
     payload: CheckoutRequest,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user),
+    user: User = Depends(require_billing_user),
 ):
     """
     Create a hosted checkout for a plan.
@@ -220,7 +237,7 @@ async def start_checkout(
 @router.get("/transactions")
 async def my_transactions(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user),
+    user: User = Depends(require_billing_user),
 ):
     """The customer's own payment history."""
     rows = (
@@ -251,7 +268,7 @@ async def my_transactions(
 @router.get("/referrals")
 async def my_referrals(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user),
+    user: User = Depends(require_billing_user),
 ):
     from packages.shared.referrals import referral_progress
 
@@ -288,7 +305,7 @@ class AddonCheckoutRequest(BaseModel):
 async def start_addon_checkout(
     payload: AddonCheckoutRequest,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_current_user),
+    user: User = Depends(require_billing_user),
 ):
     """
     Buy an extra streamer slot as a one-time purchase.
@@ -848,6 +865,9 @@ async def admin_user_billing(
     user = await db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
+    from packages.shared.activity import get_active_grant, serialize_grant
+    from packages.shared.streamer_catalog import replacement_window
+
     subscription = (
         await db.execute(
             select(Subscription)
@@ -856,17 +876,33 @@ async def admin_user_billing(
             .limit(1)
         )
     ).scalar_one_or_none()
+    access = serialize_grant(await get_active_grant(db, user_id))
+    replacement = await replacement_window(db, user_id)
     return {
         "user_id": user_id,
         "username": user.username,
+        "is_active": bool(user.is_active),
         "allowance": await billing.allowance_breakdown(db, user_id),
         "assigned_streamers": await billing.assigned_streamer_count(db, user_id),
+        "access_type": access["access_type"],
+        "access_expires_at": access["access_expires_at"],
+        "access_expired": access["access_expired"],
+        "replacement": {
+            "limit": replacement["limit"],
+            "used": replacement["used"],
+            "remaining": replacement["remaining"],
+            "period": replacement["period"],
+            "period_start": replacement["period_start"],
+            "period_end": replacement["period_end"],
+        },
         "subscription": {
             "status": subscription.status if subscription else None,
+            "period_start": subscription.current_period_start if subscription else None,
             "period_end": subscription.current_period_end if subscription else None,
             "price_locked_until": subscription.price_locked_until if subscription else None,
             "manual_renewal": bool(subscription.manual_renewal) if subscription else False,
             "is_grandfathered": bool(subscription.is_grandfathered) if subscription else False,
+            "plan_version_id": subscription.plan_version_id if subscription else None,
         } if subscription else None,
     }
 
@@ -907,3 +943,58 @@ async def admin_grant_entitlement(
     ))
     await db.commit()
     return {"allowance": await billing.allowance_breakdown(db, user_id)}
+
+
+class AttachPlanRequest(BaseModel):
+    plan_code: str
+    duration_days: int = Field(ge=1, le=3650)
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+@router.post("/admin/users/{user_id}/attach-plan")
+async def admin_attach_plan(
+    user_id: int,
+    payload: AttachPlanRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin_user),
+):
+    """Attach a plan after a manual payment, with an explicit duration.
+
+    Starts now, replaces a trial immediately, and expires the plan slots and
+    access after ``duration_days``. Audit log only — no payment transaction is
+    created because the payment did not go through the gateway.
+    """
+    user = await db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.is_admin:
+        raise HTTPException(status_code=400, detail="Plans attach to clipper accounts, not admins")
+
+    plan = (await db.execute(select(Plan).where(Plan.code == payload.plan_code))).scalar_one_or_none()
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Plan not found")
+    version = await billing_service.current_plan_version(db, payload.plan_code)
+    if version is None:
+        raise HTTPException(status_code=404, detail="That plan has no configured version")
+
+    subscription = await billing_service.attach_plan_manually(
+        db,
+        user=user,
+        plan_version=version,
+        duration_days=payload.duration_days,
+        actor=admin.username,
+        note=payload.note,
+    )
+    return {
+        "user_id": user.id,
+        "username": user.username,
+        "plan_code": plan.code,
+        "plan_name": plan.name,
+        "included_streamers": version.included_streamers,
+        "duration_days": payload.duration_days,
+        "subscription_id": subscription.id,
+        "status": subscription.status,
+        "period_start": subscription.current_period_start,
+        "period_end": subscription.current_period_end,
+        "allowance": await billing.allowance_breakdown(db, user.id),
+    }

@@ -35,8 +35,8 @@ from apps.api.ratelimit import check_login_rate, check_register_rate
 logger = logging.getLogger("api.auth")
 from apps.api.auth import (
     verify_password, get_password_hash, create_access_token,
-    require_current_user, require_admin_user, get_current_user,
-    set_media_cookie, clear_media_cookie,
+    require_current_user, require_billing_user, require_admin_user, get_current_user,
+    user_has_current_access, set_media_cookie, clear_media_cookie,
     DEVICE_ALLOWED, DEVICE_NEW, DEVICE_LIMIT, DEVICE_REVOKED,
     hash_device_id, register_login_device, set_device_cookie, touch_login_device,
     verify_device_cookie, DEVICE_COOKIE_NAME,
@@ -127,22 +127,32 @@ async def register(
         except Exception:
             logger.warning("Could not attach referral code for new user %s", user.id, exc_info=True)
 
-    # Button up the account: no streamers and no entitlement until a plan is
-    # bought, so registration can never hand out working access.
+    # Every self-registered account starts with a 24-hour trial that can pick
+    # one streamer from the admin catalogue. No streamers are assigned here.
+    trial_expires_at = trial_expiry(24)
     try:
         from packages.shared.billing import grant_entitlement
 
-        has_plan = await get_active_grant(db, user.id)
-        if has_plan is None:
-            await grant_entitlement(
-                db, user_id=user.id, source="admin", quantity=0,
-                reason="Self-registered; awaiting purchase", created_by="system",
-            )
-            await db.commit()
+        await replace_grant(
+            db,
+            user_id=user.id,
+            access_type="trial",
+            expires_at=trial_expires_at,
+            created_by="system",
+            note="24-hour self-registration trial",
+        )
+        await grant_entitlement(
+            db, user_id=user.id, source="trial", quantity=1,
+            expires_at=trial_expires_at,
+            reason="24-hour self-registration trial", created_by="system",
+        )
+        await db.commit()
     except Exception:
-        logger.warning("Post-signup billing setup skipped for user %s", user.id, exc_info=True)
+        await db.rollback()
+        logger.warning("Post-signup trial setup skipped for user %s", user.id, exc_info=True)
 
-    return user
+    grant = await get_active_grant(db, user.id)
+    return _serialize_user(user, grant=grant)
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -176,15 +186,10 @@ async def login(
         )
         raise HTTPException(status_code=400, detail="Inactive user account")
 
+    # An expired trial / plan can still sign in: the dashboard opens on billing
+    # so the customer can pay, while streamers, clips and downloads are locked by
+    # require_current_user and the media auth checks.
     grant = await get_active_grant(db, user.id)
-    if grant_is_expired(grant):
-        await record_event(
-            LOGIN_FAILED, user=user, request=request, metadata={"reason": "trial_expired"}
-        )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="This trial has ended. Ask your administrator for continued access.",
-        )
 
     # Two-device rule for clipper accounts. Admins are exempt so the operator
     # can never lock themselves out while resetting someone else's devices.
@@ -250,7 +255,7 @@ async def login(
 @router.post("/logout")
 async def logout(
     request: Request,
-    user: User = Depends(require_current_user),
+    user: User = Depends(require_billing_user),
     db: AsyncSession = Depends(get_db),
 ):
     # Free this browser's device slot so "sign out on another device" is a real
@@ -277,7 +282,7 @@ async def get_me(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_current_user),
+    current_user: User = Depends(require_billing_user),
 ):
     grant = await get_active_grant(db, current_user.id)
     summary = (await summarize_activity(db, [current_user.id])).get(current_user.id, {})
@@ -289,7 +294,8 @@ async def get_me(
     if device_raw:
         await db.commit()
         set_device_cookie(response, device_raw)
-    set_media_cookie(response, current_user)
+    if await user_has_current_access(db, current_user):
+        set_media_cookie(response, current_user)
     return _serialize_user(current_user, grant=grant, summary=summary)
 
 
@@ -523,9 +529,20 @@ async def create_clipper_user(
     db.add(user)
     await db.flush()
 
-    # Billing ceiling: a paid plan limits how many streamers may be assigned.
-    # Trials and admin-created accounts without billing rows are unaffected
-    # because their allowance comes from an entitlement row too.
+    expires_at = trial_expiry(payload.trial_hours) if payload.access_type == "trial" else None
+    # A trial account gets its one catalogue slot before the ceiling check, so
+    # an admin cannot accidentally create a trial with more than one streamer.
+    # Standard admin-provisioned accounts keep the legacy uncapped behaviour
+    # until a plan is attached.
+    if payload.access_type == "trial":
+        from packages.shared.billing import grant_entitlement
+
+        await grant_entitlement(
+            db, user_id=user.id, source="trial", quantity=1, expires_at=expires_at,
+            reason=f"{payload.trial_hours}-hour trial", created_by=admin.username,
+        )
+
+    # Billing ceiling: a plan/trial limits how many streamers may be assigned.
     from packages.shared.billing import allowance_guard_reason
 
     ceiling = await allowance_guard_reason(db, user.id, sorted(valid_ids))
@@ -536,7 +553,6 @@ async def create_clipper_user(
     for sid in sorted(valid_ids):
         db.add(UserStreamerAccess(user_id=user.id, streamer_id=sid))
 
-    expires_at = trial_expiry(payload.trial_hours) if payload.access_type == "trial" else None
     await replace_grant(
         db,
         user_id=user.id,
@@ -613,9 +629,33 @@ async def update_clipper_user(
         if ceiling:
             raise HTTPException(status_code=409, detail=ceiling)
 
+        from packages.shared.streamer_catalog import (
+            assigned_creator_groups, group_streamers_by_creator, record_streamer_change,
+        )
+
+        old_groups = await assigned_creator_groups(db, user.id)
+        new_rows = (
+            await db.execute(select(Streamer).where(Streamer.id.in_(set(valid_ids))))
+        ).scalars().all() if valid_ids else []
+        new_groups = group_streamers_by_creator(new_rows)
+
         await db.execute(delete(UserStreamerAccess).where(UserStreamerAccess.user_id == user.id))
         for sid in sorted(set(valid_ids)):
             db.add(UserStreamerAccess(user_id=user.id, streamer_id=sid))
+
+        if set(old_groups.keys()) != set(new_groups.keys()):
+            await record_streamer_change(
+                db,
+                user_id=user.id,
+                action="admin_update",
+                old_keys=old_groups.keys(),
+                new_keys=new_groups.keys(),
+                old_streamer_ids=[s.id for rows in old_groups.values() for s in rows],
+                new_streamer_ids=[s.id for rows in new_groups.values() for s in rows],
+                source="admin",
+                counts_as_replacement=False,
+                created_by=admin.username,
+            )
 
     grant_changed = False
     if payload.access_type is not None or payload.trial_hours is not None:
@@ -637,6 +677,27 @@ async def update_clipper_user(
             created_by=admin.username,
             note=payload.note,
         )
+        # Keep the slot allowance in step with the access type: an old trial
+        # slot ends, and a fresh trial gets one catalogue slot.
+        from packages.shared.billing import grant_entitlement
+        from packages.shared.models import StreamerEntitlement
+
+        trial_rows = (
+            await db.execute(
+                select(StreamerEntitlement).where(
+                    StreamerEntitlement.user_id == user.id,
+                    StreamerEntitlement.source == "trial",
+                    StreamerEntitlement.status == "active",
+                )
+            )
+        ).scalars().all()
+        for row in trial_rows:
+            row.status = "expired"
+        if access_type == "trial":
+            await grant_entitlement(
+                db, user_id=user.id, source="trial", quantity=1, expires_at=expires_at,
+                reason=f"{payload.trial_hours or 24}-hour trial", created_by=admin.username,
+            )
         # Re-enabling access is the point of converting a trial, so do it here.
         if access_type == "standard" and payload.is_active is None:
             user.is_active = True

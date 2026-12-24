@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CreditCard, Loader2, Users, TrendingUp, Plus, Save } from 'lucide-react';
+import { CreditCard, Loader2, Users, TrendingUp, Plus, Save, Link2 } from 'lucide-react';
 import { api } from '../api';
 import { useFeedback } from '../feedback';
 import { Badge, PageHeader, SectionTitle, cardCls, insetCls, inputCls, selectCls, btnPrimary, btnGhost } from '../ui';
@@ -42,8 +42,16 @@ export const AdminBillingView: React.FC = () => {
   const [grantQty, setGrantQty] = useState(1);
   const [grantDays, setGrantDays] = useState(30);
 
+  // Manual plan attachment (after an off-platform payment)
+  const [attachDrafts, setAttachDrafts] = useState<
+    Record<number, { plan_code: string; duration_days: string; note: string }>
+  >({});
+  const [attachingFor, setAttachingFor] = useState<number | null>(null);
+
   // Price editor
-  const [plans, setPlans] = useState<{ code: string; name: string; price: string }[]>([]);
+  const [plans, setPlans] = useState<
+    { code: string; name: string; price: string; included_streamers?: number }[]
+  >([]);
   const [newPrice, setNewPrice] = useState('');
   const [pricePlan, setPricePlan] = useState('');
   const [publishing, setPublishing] = useState(false);
@@ -56,8 +64,15 @@ export const AdminBillingView: React.FC = () => {
     ]);
     if (ov.status === 'fulfilled') setOverview(ov.value);
     if (planData.status === 'fulfilled') {
-      setPlans(planData.value.plans.map((p) => ({ code: p.code, name: p.name, price: p.price })));
-      if (!pricePlan && planData.value.plans[0]) setPricePlan(planData.value.plans[0].code);
+      setPlans(
+        planData.value.plans.map((p) => ({
+          code: p.code,
+          name: p.name,
+          price: p.price,
+          included_streamers: p.included_streamers,
+        }))
+      );
+      setPricePlan((prev) => prev || planData.value.plans[0]?.code || '');
     }
     if (userList.status === 'fulfilled') {
       const rows = (userList.value as any[]).filter((u) => !u.is_admin);
@@ -91,6 +106,59 @@ export const AdminBillingView: React.FC = () => {
       feedback.error(err?.message || 'Could not grant slots');
     } finally {
       setGrantingFor(null);
+    }
+  };
+
+  const defaultPlanCode = plans[0]?.code || '';
+
+  const attachDraftFor = (userId: number) =>
+    attachDrafts[userId] || {
+      plan_code: defaultPlanCode,
+      duration_days: '30',
+      note: '',
+    };
+
+  const updateAttachDraft = (
+    userId: number,
+    patch: Partial<{ plan_code: string; duration_days: string; note: string }>
+  ) => {
+    setAttachDrafts((prev) => ({
+      ...prev,
+      [userId]: { ...attachDraftFor(userId), ...patch },
+    }));
+  };
+
+  const attachPlan = async (userId: number) => {
+    const draft = attachDraftFor(userId);
+    const planCode = draft.plan_code || defaultPlanCode;
+    const days = Math.floor(Number(draft.duration_days));
+    if (!planCode) {
+      feedback.error('No plan is available to attach.');
+      return;
+    }
+    if (!Number.isFinite(days) || days < 1 || days > 3650) {
+      feedback.error('Enter a duration between 1 and 3650 days.');
+      return;
+    }
+    setAttachingFor(userId);
+    try {
+      const res = await api.adminAttachPlan(userId, {
+        plan_code: planCode,
+        duration_days: days,
+        note: draft.note.trim() || undefined,
+      });
+      feedback.success(
+        `${res.plan_name} attached for ${res.duration_days} day(s). The trial/old plan was replaced.`
+      );
+      setAttachDrafts((prev) => ({
+        ...prev,
+        [userId]: { plan_code: planCode, duration_days: draft.duration_days, note: '' },
+      }));
+      await load();
+    } catch (err: any) {
+      feedback.error(err?.message || 'Could not attach the plan');
+    } finally {
+      setAttachingFor(null);
     }
   };
 
@@ -188,6 +256,26 @@ export const AdminBillingView: React.FC = () => {
         {users.map((u) => {
           const billing = billingByUser[u.id];
           const allowance = billing?.allowance;
+          const sub = billing?.subscription;
+          const isTrial = billing?.access_type === 'trial' && !sub;
+          const accessExpired = Boolean(billing?.access_expired);
+          const accessLabel = accessExpired
+            ? isTrial
+              ? 'Trial ended'
+              : 'Access ended'
+            : sub?.status === 'active'
+              ? 'Active plan'
+              : isTrial
+                ? 'Trial'
+                : sub?.status || 'no plan';
+          const accessTone = accessExpired
+            ? 'danger'
+            : sub?.status === 'active'
+              ? 'ok'
+              : isTrial
+                ? 'gold'
+                : 'neutral';
+          const attachDraft = attachDraftFor(u.id);
           return (
             <div key={u.id} className={`${cardCls} p-4`}>
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -196,18 +284,18 @@ export const AdminBillingView: React.FC = () => {
                   <p className="truncate text-[11px] text-faint">{u.email}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge tone={billing?.subscription?.status === 'active' ? 'ok' : 'neutral'}>
-                    {billing?.subscription?.status || 'no plan'}
-                  </Badge>
-                  {billing?.subscription?.is_grandfathered && <Badge tone="info">grandfathered</Badge>}
+                  <Badge tone={accessTone}>{accessLabel}</Badge>
+                  {sub?.is_grandfathered && <Badge tone="info">grandfathered</Badge>}
                 </div>
               </div>
 
               <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {[
                   ['Plan slots', allowance?.included_plan ?? 0],
+                  ...(allowance?.trial ? ([['Trial slot', allowance.trial]] as [string, number][]) : []),
                   ['Paid extra', allowance?.paid_addon ?? 0],
                   ['Rewards', allowance?.referral ?? 0],
+                  ['Total', allowance?.total ?? 0],
                   ['Assigned', billing?.assigned_streamers ?? 0],
                 ].map(([label, value]) => (
                   <div key={String(label)} className={`${insetCls} px-3 py-1.5 text-center`}>
@@ -217,9 +305,16 @@ export const AdminBillingView: React.FC = () => {
                 ))}
               </div>
 
-              {billing?.subscription?.period_end && (
+              {(sub?.period_end || billing?.access_expires_at) && (
                 <p className="mt-2 text-[11px] text-faint">
-                  Access until {new Date(billing.subscription.period_end).toLocaleDateString()}
+                  {accessExpired ? 'Access ended' : 'Access until'}{' '}
+                  {new Date(sub?.period_end || billing.access_expires_at).toLocaleString()}
+                </p>
+              )}
+              {billing?.replacement && (
+                <p className="mt-0.5 text-[11px] text-faint">
+                  Streamer replacements this period: {billing.replacement.remaining} of{' '}
+                  {billing.replacement.limit} left
                 </p>
               )}
 
@@ -260,6 +355,64 @@ export const AdminBillingView: React.FC = () => {
                 >
                   <Plus className="h-3.5 w-3.5" /> Grant
                 </button>
+              </div>
+
+              <div className="mt-3 space-y-2 rounded-xl border border-line bg-ink/60 p-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-faint">
+                  Attach plan after manual payment
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={attachDraft.plan_code || defaultPlanCode}
+                    onChange={(e) => updateAttachDraft(u.id, { plan_code: e.target.value })}
+                    className={`${selectCls} !py-1.5 !text-xs`}
+                    aria-label={`Plan for ${u.username}`}
+                  >
+                    {plans.map((p) => (
+                      <option key={p.code} value={p.code}>
+                        {p.name}
+                        {p.included_streamers != null
+                          ? ` · ${p.included_streamers} streamer${p.included_streamers === 1 ? '' : 's'}`
+                          : ''}{' '}
+                        — {naira(p.price)}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    max={3650}
+                    value={attachDraft.duration_days}
+                    onChange={(e) => updateAttachDraft(u.id, { duration_days: e.target.value })}
+                    className={`${inputCls} !w-20 !py-1.5 !text-xs`}
+                    aria-label="Duration in days"
+                  />
+                  <span className="text-[11px] text-faint">days</span>
+                  <input
+                    type="text"
+                    value={attachDraft.note}
+                    onChange={(e) => updateAttachDraft(u.id, { note: e.target.value })}
+                    placeholder="Payment reference / note (optional)"
+                    className={`${inputCls} min-w-0 flex-1 !py-1.5 !text-xs`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => attachPlan(u.id)}
+                    disabled={attachingFor === u.id || plans.length === 0}
+                    className={`${btnPrimary} shrink-0 !py-1.5 !text-xs`}
+                  >
+                    {attachingFor === u.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Link2 className="h-3.5 w-3.5" />
+                    )}
+                    Attach plan
+                  </button>
+                </div>
+                <p className="text-[11px] leading-relaxed text-faint">
+                  Starts now, replaces a trial immediately, and expires after the chosen days.
+                  Audit-logged only — no payment transaction row is created.
+                </p>
               </div>
             </div>
           );

@@ -120,7 +120,7 @@ async def test_admin_creates_trial_clipper_and_sees_login_activity(
 
 
 @pytest.mark.asyncio
-async def test_expired_trial_is_blocked_at_login(client, db_session, auth_headers, mock_session_factory, monkeypatch):
+async def test_expired_trial_is_billing_only(client, db_session, auth_headers, mock_session_factory, monkeypatch):
     monkeypatch.setattr("packages.shared.activity.AsyncSessionLocal", mock_session_factory)
 
     created = await client.post(
@@ -149,19 +149,34 @@ async def test_expired_trial_is_blocked_at_login(client, db_session, auth_header
     grant.expires_at = datetime.now(timezone.utc) - timedelta(minutes=5)
     await db_session.commit()
 
-    blocked = await client.post(
+    # Expired clippers can still sign in and see billing, but working routes
+    # (streamers, clips) stay locked.
+    login = await client.post(
         "/api/auth/login",
         data={"username": "expiredclipper", "password": "secret123"},
     )
-    assert blocked.status_code == 403
-    assert "trial has ended" in blocked.json()["detail"]
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
 
-    # The sweep makes the stored state match reality.
+    me = await client.get("/api/auth/me", headers=headers)
+    assert me.status_code == 200
+    assert me.json()["access_expired"] is True
+
+    billing_resp = await client.get("/api/billing/subscription", headers=headers)
+    assert billing_resp.status_code == 200
+    assert billing_resp.json()["access_expired"] is True
+
+    locked = await client.get("/api/streamers", headers=headers)
+    assert locked.status_code == 403
+    assert "trial has ended" in locked.json()["detail"]
+
+    # The sweep records the expiry once but leaves the account able to sign in
+    # and pay.
     expired = await expire_due_grants(db_session)
     assert any(row["username"] == "expiredclipper" for row in expired)
 
     user = (await db_session.execute(select(User).where(User.id == user_id))).scalar_one()
-    assert user.is_active is False
+    assert user.is_active is True
 
     events = (
         await db_session.execute(

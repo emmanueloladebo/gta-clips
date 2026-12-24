@@ -87,23 +87,19 @@ async def allowance_breakdown(
         "paid_addon": by_source.get(EntitlementSource.PAID_ADDON.value, 0),
         "referral": by_source.get(EntitlementSource.REFERRAL.value, 0),
         "admin": by_source.get(EntitlementSource.ADMIN.value, 0),
+        "trial": by_source.get(EntitlementSource.TRIAL.value, 0),
         "total": sum(by_source.values()),
     }
 
 
 async def assigned_streamer_count(db: AsyncSession, user_id: int) -> int:
-    from packages.shared.models import UserStreamerAccess
+    """Distinct creators assigned to this user.
 
-    return int(
-        (
-            await db.execute(
-                select(func.count(UserStreamerAccess.id)).where(
-                    UserStreamerAccess.user_id == user_id
-                )
-            )
-        ).scalar_one()
-        or 0
-    )
+    Same-name channels across platforms count as one creator / one plan slot.
+    """
+    from packages.shared.streamer_catalog import assigned_creator_groups
+
+    return len(await assigned_creator_groups(db, user_id))
 
 
 async def grant_entitlement(
@@ -170,13 +166,17 @@ async def allowance_guard_reason(
     unchanged assignment never fails. Streamers already assigned remain usable
     even if an entitlement later expires — access is never pulled away abruptly.
 
-    The ceiling only binds accounts that are actually on a subscription. An
-    admin-provisioned account or a trial has no plan to exceed, and the admin is
-    the authority for how many streamers it gets; blocking those would break
-    account creation.
+    The ceiling binds accounts that are on a subscription or have an active
+    entitlement (a trial gets one slot). Legacy admin-provisioned accounts with
+    no subscription and no entitlement rows stay unlimited, so account creation
+    by an admin is never blocked.
+
+    Streamers are counted by creator name: the same creator on TikTok and Twitch
+    is one slot.
     """
     from packages.shared.enums import SubscriptionStatus
-    from packages.shared.models import Subscription, UserStreamerAccess
+    from packages.shared.models import Streamer, Subscription, UserStreamerAccess
+    from packages.shared.streamer_catalog import group_streamers_by_creator
 
     subscription = (
         await db.execute(
@@ -186,12 +186,17 @@ async def allowance_guard_reason(
             .limit(1)
         )
     ).scalar_one_or_none()
-    if subscription is None:
-        return None
-    if subscription.status not in (
+    on_subscription = subscription is not None and subscription.status in (
         SubscriptionStatus.ACTIVE.value,
         SubscriptionStatus.PAST_DUE.value,
-    ):
+    )
+    active_rows = await active_entitlements(db, user_id)
+    # Legacy admin-provisioned accounts only hold admin-source entitlement rows
+    # and no subscription; they stay uncapped as before.
+    counts_toward_ceiling = on_subscription or any(
+        row.source != EntitlementSource.ADMIN.value for row in active_rows
+    )
+    if not counts_toward_ceiling:
         return None
 
     current_ids = set(
@@ -203,8 +208,22 @@ async def allowance_guard_reason(
             )
         ).scalars().all()
     )
-    added = set(requested_streamer_ids) - current_ids
-    if not added:
+    requested = set(requested_streamer_ids)
+    if not (requested - current_ids):
+        return None
+
+    # Group both sides by creator name so cross-platform channels share a slot.
+    all_ids = current_ids | requested
+    streamers = (
+        await db.execute(select(Streamer).where(Streamer.id.in_(all_ids)))
+    ).scalars().all() if all_ids else []
+    by_id = {s.id: s for s in streamers}
+    current_keys = {
+        group_key
+        for group_key in group_streamers_by_creator(s for i, s in by_id.items() if i in current_ids)
+    }
+    requested_keys = set(group_streamers_by_creator(by_id[i] for i in requested if i in by_id).keys())
+    if requested_keys <= current_keys:
         return None
 
     allowance = await allowance_for_user(db, user_id)
@@ -213,13 +232,10 @@ async def allowance_guard_reason(
             "This subscription has no active streamer allowance. Add a streamer "
             "slot or ask an administrator to grant one."
         )
-    # Only count assignments that survive the change, so removing some and
-    # adding others in the same save is judged on the final set.
-    projected = len(set(requested_streamer_ids))
-    if projected > allowance:
+    if len(requested_keys) > allowance:
         return (
             f"This plan allows {allowance} streamer(s); the change would leave "
-            f"{projected} assigned. Add a streamer slot or remove another streamer first."
+            f"{len(requested_keys)} assigned. Add a streamer slot or remove another streamer first."
         )
     return None
 

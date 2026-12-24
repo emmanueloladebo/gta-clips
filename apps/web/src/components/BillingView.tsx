@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Users,
   Receipt,
+  AlertCircle,
 } from 'lucide-react';
 import { BillingPlan, BillingTransaction, MySubscription, ReferralProgress } from '../types';
 import { api } from '../api';
@@ -37,6 +38,17 @@ const fmtDate = (iso: string | null): string => {
   if (!iso) return '—';
   const d = new Date(iso);
   return Number.isFinite(d.getTime()) ? d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+};
+
+const durationLeft = (seconds: number | null | undefined): string => {
+  if (seconds == null) return '';
+  if (seconds <= 0) return 'ended';
+  const days = Math.floor(seconds / 86_400);
+  if (days >= 1) return `${days} day${days === 1 ? '' : 's'}`;
+  const hours = Math.floor(seconds / 3600);
+  const mins = Math.ceil((seconds % 3600) / 60);
+  if (hours > 0) return `${hours}h ${mins}m`;
+  return `${Math.max(1, mins)}m`;
 };
 
 export const BillingView: React.FC = () => {
@@ -123,8 +135,22 @@ export const BillingView: React.FC = () => {
   }
 
   const remaining = daysLeft(subscription?.next_charge_at ?? null);
-  const active = subscription?.status === 'active';
+  const accessExpired = Boolean(subscription?.access_expired);
+  const isTrial = subscription?.access_type === 'trial';
+  const active = subscription?.status === 'active' && !accessExpired;
+  const trialActive = isTrial && !accessExpired;
+  const hasAccess = active || trialActive;
   const allowance = subscription?.allowance;
+  const replacement = subscription?.replacement;
+
+  const allowanceCards: [string, number][] = [
+    ['Plan slots', allowance?.included_plan ?? 0],
+    ...(allowance?.trial ? ([['Trial slot', allowance.trial]] as [string, number][]) : []),
+    ['Paid extra', allowance?.paid_addon ?? 0],
+    ['Rewards', allowance?.referral ?? 0],
+    ...(allowance?.admin ? ([['Admin', allowance.admin]] as [string, number][]) : []),
+    ['Total', allowance?.total ?? 0],
+  ];
 
   return (
     <div className="space-y-6">
@@ -135,39 +161,80 @@ export const BillingView: React.FC = () => {
         subtitle="Pay as you go. Nothing renews automatically — you choose when to top up."
       />
 
+      {accessExpired && (
+        <div className="flex items-start gap-3 rounded-2xl border border-rose-500/25 bg-rose-500/10 p-4 text-xs leading-relaxed text-rose-100">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
+          <div>
+            <p className="font-bold text-white">
+              {isTrial ? 'Your 24-hour trial has ended' : 'Your access has ended'}
+            </p>
+            <p className="mt-0.5">
+              Streamers, clips and downloads are locked until you choose a plan below. Already paid
+              outside the app? Send the admin your receipt so they can attach your plan.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Current access */}
       <div className={`${cardCls} p-5 sm:p-6`}>
         <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-lg font-bold text-white">
-                {subscription?.plan || 'No plan yet'}
+                {subscription?.plan || (isTrial ? '24-hour trial' : 'No plan yet')}
               </h2>
-              <Badge tone={active ? 'ok' : subscription?.status === 'past_due' ? 'warn' : 'neutral'}>
-                {active ? 'Active' : subscription?.status || 'inactive'}
+              <Badge
+                tone={
+                  accessExpired
+                    ? 'danger'
+                    : active
+                      ? 'ok'
+                      : trialActive
+                        ? 'gold'
+                        : subscription?.status === 'past_due'
+                          ? 'warn'
+                          : 'neutral'
+                }
+              >
+                {accessExpired
+                  ? isTrial
+                    ? 'Trial ended'
+                    : 'Access ended'
+                  : active
+                    ? 'Active'
+                    : trialActive
+                      ? 'Trial'
+                      : subscription?.status || 'inactive'}
               </Badge>
             </div>
             <p className="mt-1 text-xs text-dim">
-              {active && remaining !== null
-                ? `${remaining} day${remaining === 1 ? '' : 's'} left · renews never automatically`
-                : 'Buy a plan below to start capturing clips.'}
+              {accessExpired
+                ? 'Buy a plan below to unlock your workspace again.'
+                : active && remaining !== null
+                  ? `${remaining} day${remaining === 1 ? '' : 's'} left · renews never automatically`
+                  : trialActive
+                    ? `Trial access · ${durationLeft(subscription?.access_seconds_remaining)} left · pick 1 streamer from the catalogue`
+                    : 'Buy a plan below to start capturing clips.'}
             </p>
-            {active && (
+            {!accessExpired && (active || trialActive) && (
               <p className="mt-0.5 text-[11px] text-faint">
-                Access until {fmtDate(subscription?.next_charge_at ?? null)}
+                Access until {fmtDate(subscription?.access_expires_at ?? subscription?.next_charge_at ?? null)}
+              </p>
+            )}
+            {replacement && hasAccess && (
+              <p className="mt-1 text-[11px] text-faint">
+                Streamer replacements this {replacement.period === 'subscription' ? 'billing period' : 'month'}:{' '}
+                <span className="font-semibold text-dim">{replacement.remaining} of {replacement.limit} left</span>
+                {replacement.period_end ? ` · resets ${fmtDate(replacement.period_end)}` : ''}
               </p>
             )}
           </div>
 
-          {active && (
-            <div className="flex gap-3">
-              {[
-                ['Plan slots', allowance?.included_plan ?? 0],
-                ['Paid extra', allowance?.paid_addon ?? 0],
-                ['Rewards', allowance?.referral ?? 0],
-                ['Total', allowance?.total ?? 0],
-              ].map(([label, value]) => (
-                <div key={String(label)} className={`${insetCls} px-3 py-2 text-center`}>
+          {hasAccess && (
+            <div className="flex flex-wrap gap-2">
+              {allowanceCards.map(([label, value]) => (
+                <div key={label} className={`${insetCls} px-3 py-2 text-center`}>
                   <div className="text-[9px] uppercase tracking-wide text-faint">{label}</div>
                   <div className="text-base font-bold tabular-nums text-white">{value}</div>
                 </div>
