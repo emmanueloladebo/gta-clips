@@ -121,8 +121,9 @@ class Settings(BaseSettings):
     # 128 GiB data disk: measured raw capture runs 275-704 MB per live hour, so
     # a full day of raw segments stays far below the 110 GiB workspace cap.
     RAW_SEGMENT_TTL_HOURS: int = 24  # Raw scratch segment/temp-audio retention
-    SEGMENT_SECONDS: int = 600  # 10 minutes per segment
+    SEGMENT_SECONDS: int = 600  # 10 minutes per segment (Twitch default)
     TIKTOK_SEGMENT_SECONDS: int = 300  # 5 minutes per TikTok segment
+    YOUTUBE_SEGMENT_SECONDS: int = 300  # 5 minutes per YouTube segment
     MAX_CONCURRENT_STREAMS: int = 10
     AUTO_POST_ENABLED: bool = False  # Review-before-post default
     # Public self-registration is closed by default. Accounts are created by an

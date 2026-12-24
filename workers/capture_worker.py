@@ -112,8 +112,11 @@ class CaptureWorker:
 
     @staticmethod
     def segment_duration_for_platform(platform: str) -> int:
-        if (platform or "").lower() == PlatformType.TIKTOK.value:
+        name = (platform or "").lower()
+        if name == PlatformType.TIKTOK.value:
             return settings.TIKTOK_SEGMENT_SECONDS
+        if name == PlatformType.YOUTUBE.value:
+            return settings.YOUTUBE_SEGMENT_SECONDS
         return settings.SEGMENT_SECONDS
 
     def _is_cookie_quarantined(self, cookie: str) -> bool:

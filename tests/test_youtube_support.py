@@ -283,8 +283,8 @@ def test_youtube_cookie_used_by_capture_worker(monkeypatch):
     assert "Cookie: yt-session-cookie" in command
 
 
-def test_youtube_uses_ten_minute_segments():
-    assert capture_worker.segment_duration_for_platform(PlatformType.YOUTUBE.value) == 600
+def test_youtube_uses_five_minute_segments():
+    assert capture_worker.segment_duration_for_platform(PlatformType.YOUTUBE.value) == 300
 
 
 @pytest.mark.asyncio
