@@ -7,11 +7,11 @@ import logging
 import signal
 import sys
 from typing import NoReturn
-from sqlalchemy import or_, select
+from sqlalchemy import case, func, or_, select
 
 from packages.shared.config import settings
 from packages.shared.database import init_db, AsyncSessionLocal
-from packages.shared.models import Segment, Candidate, Clip
+from packages.shared.models import Segment, Candidate, Clip, StreamSession, Streamer
 from packages.shared.enums import SegmentStatus, CandidateStatus, ApprovalStatus
 from packages.shared import headline_learning, notifications
 from workers.capture_worker import capture_worker
@@ -137,15 +137,43 @@ async def render_loop():
         try:
             async with AsyncSessionLocal() as db:
                 # Render high-scoring candidates and explicit TikTok fallback picks.
-                stmt = select(Candidate).where(
-                    or_(
+                eligible = or_(
+                    (
+                        (Candidate.status == CandidateStatus.DETECTED.value) &
+                        (Candidate.score >= settings.VIRAL_SCORE_THRESHOLD)
+                    ),
+                    Candidate.status == CandidateStatus.SHORTLISTED.value,
+                )
+                priority_names = [
+                    name.strip().lower()
+                    for name in (settings.RENDER_PRIORITY_STREAMERS or "").split(",")
+                    if name.strip()
+                ]
+                if priority_names:
+                    priority_order = case(
                         (
-                            (Candidate.status == CandidateStatus.DETECTED.value) &
-                            (Candidate.score >= settings.VIRAL_SCORE_THRESHOLD)
+                            func.lower(Streamer.display_name).in_(priority_names)
+                            | func.lower(Streamer.channel_id).in_(priority_names),
+                            0,
                         ),
-                        Candidate.status == CandidateStatus.SHORTLISTED.value,
+                        else_=1,
                     )
-                ).order_by(Candidate.id.asc()).limit(3)
+                    stmt = (
+                        select(Candidate)
+                        .join(Segment, Segment.id == Candidate.segment_id)
+                        .join(StreamSession, StreamSession.id == Segment.session_id)
+                        .join(Streamer, Streamer.id == StreamSession.streamer_id)
+                        .where(eligible)
+                        .order_by(priority_order.asc(), Candidate.id.asc())
+                        .limit(3)
+                    )
+                else:
+                    stmt = (
+                        select(Candidate)
+                        .where(eligible)
+                        .order_by(Candidate.id.asc())
+                        .limit(3)
+                    )
                 candidates = (await db.execute(stmt)).scalars().all()
 
             for cand in candidates:

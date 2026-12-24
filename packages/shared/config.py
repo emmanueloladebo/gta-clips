@@ -135,6 +135,9 @@ class Settings(BaseSettings):
     # random password is generated and logged once. There is no fixed default.
     INITIAL_ADMIN_PASSWORD: Optional[str] = None
     VIRAL_SCORE_THRESHOLD: float = 70.0  # Quality threshold: only genuinely funny, insightful, or emotional moments are saved (0-100)
+    # Comma-separated streamer display names or channel IDs whose pending
+    # candidates render ahead of the rest of the queue (case-insensitive).
+    RENDER_PRIORITY_STREAMERS: str = ""
 
     # Clip duration policy (seconds). Every rendered clip must fall inside
     # [MIN, MAX]; the scorer is steered toward PREFERRED_MAX so clips are tight.

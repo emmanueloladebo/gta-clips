@@ -10,9 +10,10 @@ import {
   PenLine,
   Palette,
   Mail,
+  Zap,
 } from 'lucide-react';
 
-export const CHANGELOG_VERSION = '2026-12-22b';
+export const CHANGELOG_VERSION = '2026-12-24a';
 export const CHANGELOG_STORAGE_KEY = 'klypa_changelog_seen';
 export const CHANGELOG_STORAGE_KEY_LEGACY = 'liveclips_changelog_seen';
 
@@ -22,6 +23,14 @@ interface ChangelogModalProps {
 }
 
 const UPDATES = [
+  {
+    icon: Zap,
+    tag: 'Improved',
+    tagTone: 'bg-tally/15 text-tally border-tally/30',
+    title: 'Clip rendering is now ultra fast',
+    description:
+      'Clips now render with the ultrafast encoder preset, cutting render time by about 4.5x while keeping the same visual quality. Playback previews are also built on demand instead of for every clip, so fresh clips reach your review queue much faster.',
+  },
   {
     icon: Palette,
     tag: 'New',
