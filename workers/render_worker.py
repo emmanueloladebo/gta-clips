@@ -330,6 +330,7 @@ class FFmpegRenderWorker:
         duration: float,
         layout_key: str,
         battle=None,
+        fallback_handles: Optional[list] = None,
     ) -> Optional["GuestFrameSource"]:
         """
         Build the guest-tile layer for this clip, or None.
@@ -347,17 +348,22 @@ class FFmpegRenderWorker:
         except Exception:
             return None
 
-        if battle is None or not getattr(battle, "sides", None):
-            return None
-
         # Always draw small TikTok-style bottom-right handle labels on multi-guest
-        # clips (2, 3, or 4 sides) — never on solo streams.
+        # clips (2, 3, or 4 sides) — works for both PK battles and normal co-hosts.
         corner_source = None
-        all_handles = [
-            (getattr(s, "handle", "") or "").strip()
-            for s in battle.sides
-            if (getattr(s, "handle", "") or "").strip()
-        ]
+        all_handles = []
+        if battle is not None and getattr(battle, "sides", None):
+            all_handles = [
+                (getattr(s, "handle", "") or "").strip()
+                for s in battle.sides
+                if (getattr(s, "handle", "") or "").strip()
+            ]
+        elif fallback_handles:
+            all_handles = [
+                str(h).strip()
+                for h in fallback_handles
+                if str(h or "").strip()
+            ]
         if len(all_handles) >= 2:
             corner_source = CornerLabelsFrameSource(
                 all_handles,
@@ -369,6 +375,9 @@ class FFmpegRenderWorker:
             )
             corner_source.duration = duration
             logger.info("Guest corner name tags active for %d participant(s)", len(all_handles))
+
+        if battle is None or not getattr(battle, "sides", None):
+            return corner_source
 
         guests = [s for s in battle.sides if not getattr(s, "own", False)]
         guests = [g for g in guests if getattr(g, "avatar_url", None)]
