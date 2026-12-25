@@ -341,25 +341,46 @@ class FFmpegRenderWorker:
         """
         try:
             from workers.guest_tile import (
-                GuestFrameSource, GuestOverlay, detect_empty_tiles, load_avatar_from_bytes,
-                sample_frame,
+                CornerLabelsFrameSource, GuestFrameSource, GuestOverlay,
+                detect_empty_tiles, load_avatar_from_bytes, sample_frame,
             )
         except Exception:
             return None
 
         if battle is None or not getattr(battle, "sides", None):
             return None
+
+        # Always draw small TikTok-style bottom-right handle labels on multi-guest
+        # clips (2, 3, or 4 sides) — never on solo streams.
+        corner_source = None
+        all_handles = [
+            (getattr(s, "handle", "") or "").strip()
+            for s in battle.sides
+            if (getattr(s, "handle", "") or "").strip()
+        ]
+        if len(all_handles) >= 2:
+            corner_source = CornerLabelsFrameSource(
+                all_handles,
+                canvas_w=OUTPUT_W,
+                canvas_h=OUTPUT_H,
+                square_h=OUTPUT_W,
+                square_y=(OUTPUT_H - OUTPUT_W) // 2,
+                fps=BATTLE_OVERLAY_FPS,
+            )
+            corner_source.duration = duration
+            logger.info("Guest corner name tags active for %d participant(s)", len(all_handles))
+
         guests = [s for s in battle.sides if not getattr(s, "own", False)]
         guests = [g for g in guests if getattr(g, "avatar_url", None)]
         if not guests:
-            return None
+            return corner_source
 
         ctx = getattr(self, "_active_render_ctx", None)
         if not ctx:
-            return None
+            return corner_source
         frame_path = sample_frame(ctx.get("input_file", ""), ctx.get("start_sec", 0.0) + min(1.0, duration / 2))
         if not frame_path:
-            return None
+            return corner_source
         try:
             tiles = detect_empty_tiles(frame_path)
         finally:
@@ -368,7 +389,7 @@ class FFmpegRenderWorker:
             except Exception:
                 pass
         if not tiles:
-            return None
+            return corner_source
 
         overlays = []
         for tile, side in zip(tiles, guests):
@@ -387,10 +408,12 @@ class FFmpegRenderWorker:
             overlays.append(GuestOverlay(tile=tile, handle=getattr(side, "handle", ""), avatar=avatar))
 
         if not overlays:
-            return None
+            return corner_source
         source = GuestFrameSource(overlays, OUTPUT_W, OUTPUT_H, fps=BATTLE_OVERLAY_FPS)
         source.duration = duration
         logger.info("Guest tile overlay active for %d empty tile(s)", len(overlays))
+        if corner_source is not None:
+            return _CombinedFrameSource([source, corner_source])
         return source
 
     def _guest_tail(self, filter_str: str, guest_label: str) -> str:

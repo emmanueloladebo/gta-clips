@@ -466,3 +466,54 @@ def build_corner_labels_png(
     os.makedirs(os.path.dirname(output_png_path) or ".", exist_ok=True)
     canvas.save(output_png_path, "PNG")
     return True
+
+
+class CornerLabelsFrameSource:
+    """
+    Yields a static transparent RGBA overlay with TikTok-style bottom-right
+    guest name tags positioned over the centered video square on a 1080x1920
+    canvas. Shares the same rawvideo pipe as the battle bar.
+    """
+
+    def __init__(
+        self,
+        handles: List[str],
+        canvas_w: int = 1080,
+        canvas_h: int = 1920,
+        square_h: int = 1080,
+        square_y: int = 420,
+        fps: int = 10,
+        font_size: int = 24,
+    ):
+        self.width = canvas_w
+        self.height = canvas_h
+        self.fps = max(1, int(fps))
+        self.duration = 0.0
+        canvas = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+        names = [h for h in (handles or []) if (h or "").strip()]
+        if len(names) == 2:
+            boxes = [
+                (0, square_y, canvas_w // 2, square_h),
+                (canvas_w // 2, square_y, canvas_w // 2, square_h),
+            ]
+        elif len(names) == 3:
+            boxes = [
+                (0, square_y, canvas_w // 2, square_h // 2),
+                (canvas_w // 2, square_y, canvas_w // 2, square_h // 2),
+                (0, square_y + square_h // 2, canvas_w, square_h // 2),
+            ]
+        else:
+            boxes = [
+                (0, square_y, canvas_w // 2, square_h // 2),
+                (canvas_w // 2, square_y, canvas_w // 2, square_h // 2),
+                (0, square_y + square_h // 2, canvas_w // 2, square_h // 2),
+                (canvas_w // 2, square_y + square_h // 2, canvas_w // 2, square_h // 2),
+            ]
+        for handle, box in zip(names[:4], boxes):
+            draw_corner_name_label(canvas, handle, box, font_size=font_size)
+        self._frame_bytes = canvas.tobytes()
+
+    def frames(self, duration: float):
+        count = max(1, int(round(duration * self.fps)))
+        for _ in range(count):
+            yield self._frame_bytes
