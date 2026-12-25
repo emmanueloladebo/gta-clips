@@ -668,12 +668,27 @@ async def delete_streamer(
     if not streamer:
         raise HTTPException(status_code=404, detail="Streamer not found")
 
+    # Clean up all clips from Cloudflare R2 and local scratch BEFORE cascade delete
+    # so deleted streamers never leave orphaned GBs behind.
+    from packages.shared.storage import storage_manager
+    clips = (await db.execute(select(Clip).where(Clip.streamer_id == streamer_id))).scalars().all()
+    cleaned_count = 0
+    for clip in clips:
+        try:
+            await asyncio.to_thread(storage_manager.cleanup_clip_media, clip)
+            cleaned_count += 1
+        except Exception:
+            pass
+
     db.add(AuditEvent(
         actor=user.username,
         action="delete_streamer",
         target_type="streamer",
         target_id=str(streamer_id),
-        details_json={"display_name": streamer.display_name}
+        details_json={
+            "display_name": streamer.display_name,
+            "cleaned_clips": cleaned_count,
+        }
     ))
     await db.delete(streamer)
     await db.commit()
