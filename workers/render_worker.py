@@ -151,11 +151,23 @@ class _CombinedFrameSource:
     rather than adding a second pipe. Mirrors the battle bar source's interface.
     """
 
-    def __init__(self, sources: list):
-        self.sources = [s for s in sources if s is not None]
+    def __init__(self, sources: list, canvas_size: Optional[tuple] = None, offsets: Optional[list] = None):
+        self.sources = []
+        self.offsets = []
+        for idx, s in enumerate(sources):
+            if s is None:
+                continue
+            self.sources.append(s)
+            if offsets and idx < len(offsets):
+                self.offsets.append(offsets[idx])
+            else:
+                self.offsets.append((0, 0))
         first = self.sources[0] if self.sources else None
-        self.width = getattr(first, "width", 1080)
-        self.height = getattr(first, "height", 1920)
+        if canvas_size:
+            self.width, self.height = int(canvas_size[0]), int(canvas_size[1])
+        else:
+            self.width = max((getattr(s, "width", 1080) for s in self.sources), default=1080)
+            self.height = max((getattr(s, "height", 1920) for s in self.sources), default=1920)
         self.fps = getattr(first, "fps", 10)
         self.duration = getattr(first, "duration", 0.0)
 
@@ -170,15 +182,22 @@ class _CombinedFrameSource:
                     return
             if not layers:
                 return
-            if len(layers) == 1:
+            if (
+                len(layers) == 1
+                and getattr(self.sources[0], "width", self.width) == self.width
+                and getattr(self.sources[0], "height", self.height) == self.height
+                and self.offsets[0] == (0, 0)
+            ):
                 yield layers[0]
                 continue
             from PIL import Image
 
-            base = Image.frombytes("RGBA", (self.width, self.height), layers[0])
-            for data in layers[1:]:
-                layer = Image.frombytes("RGBA", (self.width, self.height), data)
-                base.alpha_composite(layer)
+            base = Image.new("RGBA", (self.width, self.height), (0, 0, 0, 0))
+            for src, (ox, oy), data in zip(self.sources, self.offsets, layers):
+                sw = int(getattr(src, "width", self.width))
+                sh = int(getattr(src, "height", self.height))
+                layer = Image.frombytes("RGBA", (sw, sh), data)
+                base.alpha_composite(layer, dest=(int(ox), int(oy)))
             yield base.tobytes()
 
 
@@ -1102,12 +1121,11 @@ class FFmpegRenderWorker:
             filter_str = self._build_filter_for_layout(
                 layout_key, input_file, start_sec, duration_sec, badge_y
             )
-            if bar_frames is not None:
-                filter_str = self._bar_tail(filter_str, "2:v", self._bar_geometry(layout_key))
+            bar_geom = self._bar_geometry(layout_key) if bar_frames is not None else None
 
-            # A guest with no camera leaves a black tile. Fill it with their real
-            # avatar. The layer is composited into the battle bar's frame source
-            # so FFmpeg still sees one rawvideo pipe.
+            # A guest with no camera leaves a black tile, and multi-guest clips
+            # get small bottom-right handle labels. Both share the same rawvideo
+            # pipe as the battle bar on a full OUTPUT_W x OUTPUT_H canvas.
             self._active_render_ctx = {"input_file": input_file, "start_sec": start_sec}
             try:
                 guest_frames = self._guest_overlay_for(
@@ -1116,15 +1134,20 @@ class FFmpegRenderWorker:
             finally:
                 self._active_render_ctx = None
             if guest_frames is not None:
-                # Input numbering: 0 = video, 1 = badge (when present), then one
-                # rawvideo pipe. The guest layer shares that pipe, so its index
-                # follows the badge rather than being fixed.
                 guest_index = 2 if badge_file is not None else 1
                 if bar_frames is None:
                     filter_str = self._guest_tail(filter_str, f"{guest_index}:v")
                     bar_frames = guest_frames
                 else:
-                    bar_frames = _CombinedFrameSource([bar_frames, guest_frames])
+                    bx, by, _bw = bar_geom
+                    filter_str = self._bar_tail(filter_str, f"{guest_index}:v", (0, 0, OUTPUT_W))
+                    bar_frames = _CombinedFrameSource(
+                        [bar_frames, guest_frames],
+                        canvas_size=(OUTPUT_W, OUTPUT_H),
+                        offsets=[(bx, by), (0, 0)],
+                    )
+            elif bar_frames is not None:
+                filter_str = self._bar_tail(filter_str, "2:v", bar_geom)
 
             return self._run_ffmpeg(
                 input_file=input_file,
