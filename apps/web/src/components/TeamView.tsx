@@ -854,7 +854,7 @@ export const TeamView: React.FC<TeamViewProps> = ({ streamers, clips = [], onOpe
                           {clip ? (
                             <div className="h-14 w-9 shrink-0 overflow-hidden rounded-lg border border-line bg-panel2">
                               <img
-                                src={api.clipThumbnailUrl(clip.id, 120)}
+                                src={api.clipThumbUrl(clip.id, 120)}
                                 alt=""
                                 loading="lazy"
                                 className="h-full w-full object-cover"
