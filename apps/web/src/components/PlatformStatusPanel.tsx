@@ -173,52 +173,85 @@ export const PlatformStatusPanel: React.FC<PlatformStatusPanelProps> = ({
       </div>
 
       {showStreamerList && status.streamers.length > 0 && (
-        <div className={`${cardCls} overflow-hidden`}>
-          <div className="divide-y divide-line">
-            {status.streamers.slice(0, 12).map((row) => {
-              const issues =
-                row.failed_captures + row.failed_transcriptions + row.failed_renders;
-              const pt = platformTone(row.platform);
-              return (
-                <div
-                  key={row.streamer_id}
-                  className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-xs"
-                >
-                  <div className="flex min-w-[9rem] flex-1 items-center gap-2">
-                    <span className="truncate font-semibold text-white">{row.display_name}</span>
-                    <span className="text-[10px] text-faint">{pt.label}</span>
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {[...status.streamers]
+              .sort((a, b) => {
+                const rank = (r: typeof a) =>
+                  r.recording ? 0 : r.live_status === 'live' ? 1 : r.stalled ? 2 : 3;
+                return rank(a) - rank(b) || b.clips_ready - a.clips_ready;
+              })
+              .slice(0, 12)
+              .map((row) => {
+                const issues =
+                  row.failed_captures + row.failed_transcriptions + row.failed_renders;
+                const pt = platformTone(row.platform);
+                const isLive = row.live_status === 'live';
+                const cardHighlight = row.recording
+                  ? 'border-emerald-500/35 bg-emerald-500/[0.04]'
+                  : isLive
+                    ? 'border-tally/35 bg-tally/[0.04]'
+                    : row.stalled
+                      ? 'border-amber-500/35 bg-amber-500/[0.04]'
+                      : '';
+                return (
+                  <div
+                    key={row.streamer_id}
+                    className={`${cardCls} ${cardHighlight} flex flex-col justify-between gap-3 p-4 transition-colors hover:border-lineS`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-white leading-tight">
+                          {row.display_name}
+                        </p>
+                        <p className="mt-0.5 text-[11px] font-medium text-faint">{pt.label}</p>
+                      </div>
+                      <Badge
+                        tone={isLive ? 'tally' : 'neutral'}
+                        dot={isLive ? 'bg-tally animate-pulse-soft' : 'bg-faint'}
+                      >
+                        {isLive ? 'Live' : 'Offline'}
+                      </Badge>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {row.recording && <Badge tone="ok">Recording</Badge>}
+                      {row.clips_ready > 0 && (
+                        <Badge tone="violet">{row.clips_ready} ready</Badge>
+                      )}
+                      {row.processing_segments > 0 && (
+                        <Badge tone="info">{row.processing_segments} processing</Badge>
+                      )}
+                      {row.stalled ? (
+                        <Badge tone="warn">Stalled</Badge>
+                      ) : issues > 0 ? (
+                        <Badge tone="warn">{issueLabel(issues)}</Badge>
+                      ) : null}
+                      {!row.recording &&
+                        row.clips_ready === 0 &&
+                        row.processing_segments === 0 &&
+                        !row.stalled &&
+                        issues === 0 && (
+                          <span className="text-[11px] text-faint">Idle</span>
+                        )}
+                    </div>
+
+                    <div className="flex items-center justify-between border-t border-line/70 pt-2.5 text-[10px] text-faint">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Clock className="h-3 w-3" />
+                        Last capture
+                      </span>
+                      <span className="font-semibold text-dim">
+                        {row.last_capture_at ? relativeTime(row.last_capture_at) : 'Never'}
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge
-                      tone={row.live_status === 'live' ? 'tally' : 'neutral'}
-                      dot={row.live_status === 'live' ? 'bg-tally animate-pulse-soft' : 'bg-faint'}
-                    >
-                      {row.live_status === 'live' ? 'Live' : 'Offline'}
-                    </Badge>
-                    {row.recording && <Badge tone="ok">Recording</Badge>}
-                    {row.processing_segments > 0 && (
-                      <Badge tone="info">{row.processing_segments} processing</Badge>
-                    )}
-                    {row.clips_ready > 0 && (
-                      <Badge tone="violet">{row.clips_ready} ready</Badge>
-                    )}
-                    {row.stalled ? (
-                      <Badge tone="warn">Stalled</Badge>
-                    ) : issues > 0 ? (
-                      <Badge tone="warn">{issueLabel(issues)}</Badge>
-                    ) : null}
-                  </div>
-                  <span className="ml-auto whitespace-nowrap text-[10px] text-faint">
-                    Last capture {relativeTime(row.last_capture_at)}
-                  </span>
-                </div>
-              );
-            })}
+                );
+              })}
           </div>
           {status.streamers.length > 12 && (
-            <p className="border-t border-line px-4 py-2.5 text-[10px] text-faint">
-              Showing 12 of {status.streamers.length} streamers. Open operations for the full failure
-              queue.
+            <p className="text-[11px] text-faint">
+              Showing 12 of {status.streamers.length} streamers. Open operations for the full list.
             </p>
           )}
         </div>
