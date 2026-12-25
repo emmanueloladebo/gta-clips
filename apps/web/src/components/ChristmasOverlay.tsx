@@ -232,7 +232,7 @@ export const ChristmasOverlay: React.FC = () => {
 
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-40 overflow-hidden"
+      className="pointer-events-none fixed inset-0 z-[60] overflow-hidden"
       aria-hidden="false"
     >
       {/* Subtle canvas snowfall + Boxing Day ribbon confetti */}
