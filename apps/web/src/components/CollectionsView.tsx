@@ -17,7 +17,15 @@ import {
 import { Clip, Streamer, clipLayoutLabel, clipLayoutAspect } from '../types';
 import { api } from '../api';
 import { useFeedback } from '../feedback';
-import { scoreTone, ScoreFilterKey, SCORE_FILTERS, matchesScoreFilter } from '../score';
+import {
+  scoreTone,
+  ScoreFilterKey,
+  SCORE_FILTERS,
+  matchesScoreFilter,
+  PostingScoreFilterKey,
+  POSTING_SCORE_FILTERS,
+  matchesPostingScoreFilter,
+} from '../score';
 import { PageHeader, Badge, inputCls, selectCls, cardCls, platformTone } from '../ui';
 import type { Tone } from '../ui';
 
@@ -50,6 +58,8 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [scoreFilter, setScoreFilter] = useState<ScoreFilterKey>('all');
+  const [postingScoreFilter, setPostingScoreFilter] = useState<PostingScoreFilterKey>('all');
+  const [sortBy, setSortBy] = useState<'newest' | 'score' | 'posting'>('newest');
   const [playingClipId, setPlayingClipId] = useState<number | null>(null);
   const [selectedClipIds, setSelectedClipIds] = useState<number[]>([]);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -117,9 +127,10 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
   const filteredClips = useMemo(() => {
     if (!activeCollection) return [];
     const q = searchQuery.trim().toLowerCase();
-    return activeCollection.clips.filter((c) => {
+    const list = activeCollection.clips.filter((c) => {
       if (statusFilter !== 'all' && c.approval_status !== statusFilter) return false;
       if (!matchesScoreFilter(c.score, scoreFilter)) return false;
+      if (!matchesPostingScoreFilter(c.ready_to_post_score, postingScoreFilter)) return false;
       if (
         q &&
         !(c.title || '').toLowerCase().includes(q) &&
@@ -130,7 +141,14 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
       }
       return true;
     });
-  }, [activeCollection, searchQuery, statusFilter, scoreFilter]);
+    if (sortBy === 'score') {
+      return [...list].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    }
+    if (sortBy === 'posting') {
+      return [...list].sort((a, b) => (b.ready_to_post_score ?? 0) - (a.ready_to_post_score ?? 0));
+    }
+    return list;
+  }, [activeCollection, searchQuery, statusFilter, scoreFilter, postingScoreFilter, sortBy]);
 
   const visibleClipIds = useMemo(() => filteredClips.map((clip) => clip.id), [filteredClips]);
   const allVisibleSelected =
@@ -275,6 +293,26 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                 {SCORE_FILTERS.map((s) => (
                   <option key={s.key} value={s.key}>{s.label}</option>
                 ))}
+              </select>
+              <select
+                value={postingScoreFilter}
+                onChange={(e) => setPostingScoreFilter(e.target.value as PostingScoreFilterKey)}
+                className={selectCls}
+                title="Filter by Ready to Post score"
+              >
+                {POSTING_SCORE_FILTERS.map((s) => (
+                  <option key={s.key} value={s.key}>{s.label}</option>
+                ))}
+              </select>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as 'newest' | 'score' | 'posting')}
+                className={selectCls}
+                title="Sort clips"
+              >
+                <option value="newest">Newest first</option>
+                <option value="score">Highest AI score</option>
+                <option value="posting">Highest posting score</option>
               </select>
             </>
           }
