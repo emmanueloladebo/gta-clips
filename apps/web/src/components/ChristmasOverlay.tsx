@@ -31,40 +31,55 @@ interface MysteryReward {
   detail: string;
   won: boolean;
   accent: string;
+  weight: number;
 }
 
 const STORAGE_KEY = 'klypa_boxing_day_2026_result';
 
 const REWARDS: MysteryReward[] = [
   {
-    id: 'bonus_day',
-    label: 'Bonus 24h Access Pass',
-    detail: 'Screenshot this and send it to your admin to claim your Boxing Day perk.',
-    won: true,
-    accent: '#fbbf24',
-  },
-  {
-    id: 'priority_clip',
-    label: 'Priority Clip Shoutout',
-    detail: 'Screenshot this to unlock a featured spot for your next viral clip.',
-    won: true,
-    accent: '#34d399',
-  },
-  {
-    id: 'try_again',
-    label: 'Empty Ribbon Box',
-    detail: 'No prize inside this time — better luck next holiday!',
+    id: 'empty_box',
+    label: 'Empty Box',
+    detail: 'Nothing inside this time — better luck next holiday!',
     won: false,
     accent: '#94a3b8',
+    weight: 50,
   },
   {
-    id: 'double_luck',
-    label: 'Holiday Streak Badge',
-    detail: 'You found the hidden Boxing Day gem! Save a screenshot for bragging rights.',
+    id: 'discount_20',
+    label: '20% Off Next Renewal',
+    detail: 'Screenshot this and send it to your admin to claim 20% off your next renewal.',
     won: true,
     accent: '#38bdf8',
+    weight: 30,
+  },
+  {
+    id: 'free_week',
+    label: 'Free Extra 1 Week',
+    detail: 'Rare pull! Screenshot this and send it to your admin to add 7 free days.',
+    won: true,
+    accent: '#34d399',
+    weight: 14,
+  },
+  {
+    id: 'free_streamer_slot',
+    label: '1 Free Streamer Slot',
+    detail: 'Jackpot! Screenshot this and send it to your admin to unlock 1 extra streamer slot.',
+    won: true,
+    accent: '#fbbf24',
+    weight: 6,
   },
 ];
+
+const pickWeightedReward = (): MysteryReward => {
+  const total = REWARDS.reduce((sum, r) => sum + r.weight, 0);
+  let roll = Math.random() * total;
+  for (const r of REWARDS) {
+    roll -= r.weight;
+    if (roll <= 0) return r;
+  }
+  return REWARDS[0];
+};
 
 const LIGHT_COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#f8fafc', '#fb7185', '#fde68a'];
 const RIBBON_COLORS = ['#f59e0b', '#fbbf24', '#ef4444', '#22c55e', '#38bdf8', '#fde68a'];
@@ -200,7 +215,7 @@ export const ChristmasOverlay: React.FC = () => {
       ticks += 1;
       if (ticks >= totalTicks) {
         window.clearInterval(timer);
-        const picked = REWARDS[Math.floor(Math.random() * REWARDS.length)];
+        const picked = pickWeightedReward();
         setResult(picked);
         setSpinText(picked.label);
         setSpinning(false);
