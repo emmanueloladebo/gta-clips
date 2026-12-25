@@ -335,16 +335,16 @@ export const ChristmasOverlay: React.FC = () => {
         </div>
       )}
 
-      {/* Bottom-left clickable Boxing Day gift stack */}
+      {/* Bottom-left clickable Boxing Day gift stack (visible on mobile + desktop) */}
       <button
         type="button"
         onClick={() => setBoxOpen(true)}
-        className="pointer-events-auto fixed bottom-3 left-3 hidden items-end gap-2 transition-transform hover:scale-105 sm:flex focus:outline-none"
+        className="pointer-events-auto fixed bottom-3 left-3 flex items-end gap-2 transition-transform hover:scale-105 focus:outline-none"
         title={result ? 'View your Boxing Day result (locked)' : 'Open the hidden Boxing Day gift box'}
       >
         <div className="relative flex items-end gap-1.5">
           <div className="absolute -inset-2 rounded-full bg-amber-500/20 blur-xl" />
-          <svg width="64" height="64" viewBox="0 0 48 48" fill="none" className="relative drop-shadow-2xl">
+          <svg viewBox="0 0 48 48" fill="none" className="relative h-12 w-12 drop-shadow-2xl sm:h-16 sm:w-16">
             <rect x="6" y="18" width="36" height="24" rx="4" fill="#b91c1c" />
             <rect x="4" y="13" width="40" height="8" rx="2.5" fill="#dc2626" />
             <rect x="21" y="13" width="6" height="29" fill="#fbbf24" />
@@ -352,7 +352,7 @@ export const ChristmasOverlay: React.FC = () => {
             <path d="M24 13C20 6 12 6 14 11C15 13 20 13 24 13Z" fill="#fde68a" />
             <path d="M24 13C28 6 36 6 34 11C33 13 28 13 24 13Z" fill="#f59e0b" />
           </svg>
-          <svg width="46" height="46" viewBox="0 0 48 48" fill="none" className="relative drop-shadow-2xl -ml-3">
+          <svg viewBox="0 0 48 48" fill="none" className="relative -ml-3 h-9 w-9 drop-shadow-2xl sm:h-[46px] sm:w-[46px]">
             <rect x="6" y="18" width="36" height="24" rx="4" fill="#15803d" />
             <rect x="4" y="13" width="40" height="8" rx="2.5" fill="#16a34a" />
             <rect x="21" y="13" width="6" height="29" fill="#f8fafc" opacity="0.95" />
