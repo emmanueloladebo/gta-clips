@@ -19,6 +19,11 @@ import { useFeedback } from '../feedback';
 import { Badge } from '../ui';
 import { Logo } from './Logo';
 import { ThemeToggle, Theme } from './ThemeToggle';
+import {
+  SUPPORT_RESPONSE_COPY,
+  SUPPORT_WHATSAPP_DISPLAY,
+  SUPPORT_WHATSAPP_URL,
+} from '../support';
 
 const FEATURES: Record<string, string[]> = {
   single: [
@@ -125,6 +130,9 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             <button type="button" onClick={() => scrollTo('faq')} className="hover:text-white">
               FAQ
             </button>
+            <a href="#/status" className="hover:text-white">
+              Status
+            </a>
           </nav>
           <div className="flex items-center gap-2">
             {theme && onToggleTheme && <ThemeToggle theme={theme} onToggle={onToggleTheme} />}
@@ -439,6 +447,16 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                 q: 'Do you auto-post to my accounts?',
                 a: 'No. Clips are delivered for you to review and download. You post them yourself, in your own style and on your own schedule.',
               },
+              {
+                id: 'refund',
+                q: 'Can I get a refund?',
+                a: 'If you never downloaded any clip within 24 hours of payment, you can ask for a full refund. Read the Refund policy for the full terms.',
+              },
+              {
+                id: 'support',
+                q: 'How do I reach support?',
+                a: `Message us on WhatsApp at ${SUPPORT_WHATSAPP_DISPLAY}. ${SUPPORT_RESPONSE_COPY}`,
+              },
             ].map((item) => {
               const open = faqOpen === item.id;
               return (
@@ -462,12 +480,33 @@ export const PricingPage: React.FC<PricingPageProps> = ({
       </section>
 
       <footer className="border-t border-line bg-panel">
-        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-6 text-xs text-faint sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <div className="flex items-center gap-3">
-            <Logo className="h-12 w-auto" />
-            <span>© {new Date().getFullYear()} Klypa · Live &amp; VOD Clipping Platform</span>
+        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6 text-xs text-faint sm:px-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-3">
+              <Logo className="h-12 w-auto" />
+              <span>© {new Date().getFullYear()} Klypa · Live &amp; VOD Clipping Platform</span>
+            </div>
+            <nav aria-label="Trust pages" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px]">
+              <a href="#/about" className="hover:text-white">About</a>
+              <a href="#/retention" className="hover:text-white">24-hour retention</a>
+              <a href="#/terms" className="hover:text-white">Terms</a>
+              <a href="#/refunds" className="hover:text-white">Refunds</a>
+              <a href="#/support" className="hover:text-white">Support</a>
+              <a href="#/status" className="hover:text-white">Status</a>
+            </nav>
           </div>
-          <span className="text-[11px]">Questions? Contact your workspace admin.</span>
+          <p className="text-[11px] leading-relaxed">
+            Questions before you pay?{' '}
+            <a
+              href={SUPPORT_WHATSAPP_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="font-semibold text-tally hover:underline"
+            >
+              WhatsApp support · {SUPPORT_WHATSAPP_DISPLAY}
+            </a>
+            . {SUPPORT_RESPONSE_COPY}
+          </p>
         </div>
       </footer>
     </div>

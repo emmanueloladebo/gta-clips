@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { LogOut } from 'lucide-react';
 import { api, getAuthToken, removeAuthToken } from './api';
-import { Streamer, Clip, Candidate, DestinationAccount, PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile } from './types';
+import { Streamer, Clip, Candidate, DestinationAccount, PublishJob, StorageUsage, SystemMetrics, CostReport, HealthStatus, AiModelSettings, UserProfile, PlatformStatus } from './types';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { BillingView } from './components/BillingView';
@@ -17,6 +17,8 @@ import { CollectionsView } from './components/CollectionsView';
 import { ReviewView } from './components/ReviewView';
 import { SegmentsView } from './components/SegmentsView';
 import { GuideView } from './components/GuideView';
+import { OperationsView } from './components/OperationsView';
+import { TrustPage, TrustPageKey, TRUST_PAGE_KEYS } from './components/TrustPages';
 import { PublishingView } from './components/PublishingView';
 import { StorageView } from './components/StorageView';
 import { SettingsView } from './components/SettingsView';
@@ -67,6 +69,21 @@ const clearCheckoutCallbackParams = () => {
   window.history.replaceState({}, '', url.toString());
 };
 
+// Public trust pages use hash routes so the existing static SPA mount can
+// serve them without adding server-side catch-all routing.
+const readTrustPage = (): TrustPageKey | null => {
+  const hash = window.location.hash.split('?')[0].toLowerCase();
+  const key = hash.startsWith('#/') ? hash.slice(2) : '';
+  return (TRUST_PAGE_KEYS as string[]).includes(key) ? (key as TrustPageKey) : null;
+};
+
+const clearTrustHash = () => {
+  const url = new URL(window.location.href);
+  if (!url.hash) return;
+  url.hash = '';
+  window.history.replaceState({}, '', url.toString());
+};
+
 export const App: React.FC = () => {
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(Boolean(getAuthToken()));
@@ -83,6 +100,7 @@ export const App: React.FC = () => {
     readCheckoutCallback,
   );
   const [currentTab, setCurrentTab] = useState<string>('overview');
+  const [trustPage, setTrustPage] = useState<TrustPageKey | null>(readTrustPage);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [reviewClipId, setReviewClipId] = useState<number | null>(null);
   const [changelogOpen, setChangelogOpen] = useState<boolean>(() => {
@@ -113,10 +131,26 @@ export const App: React.FC = () => {
   const [jobs, setJobs] = useState<PublishJob[]>([]);
   const [storage, setStorage] = useState<StorageUsage | null>(null);
   const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [platformStatus, setPlatformStatus] = useState<PlatformStatus | null>(null);
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
   const [costReport, setCostReport] = useState<CostReport | null>(null);
   const [autoPostEnabled, setAutoPostEnabled] = useState<boolean>(false);
   const [aiSettings, setAiSettings] = useState<AiModelSettings | null>(null);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const next = readTrustPage();
+      setTrustPage(next);
+      if (next) window.scrollTo(0, 0);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const closeTrustPage = () => {
+    clearTrustHash();
+    setTrustPage(null);
+  };
 
   useEffect(() => {
     const root = document.documentElement;
@@ -158,6 +192,7 @@ export const App: React.FC = () => {
         setStreamers([]);
         setClips([]);
         setCandidates([]);
+        setPlatformStatus(null);
         return;
       }
 
@@ -166,11 +201,13 @@ export const App: React.FC = () => {
         api.getStreamers(),
         api.getClips(),
         api.getCandidates(),
+        api.getPlatformStatus(),
       ]);
-      const [streamersData, clipsData, candidatesData] = core;
+      const [streamersData, clipsData, candidatesData, statusData] = core;
       if (streamersData.status === 'fulfilled') setStreamers(streamersData.value);
       if (clipsData.status === 'fulfilled') setClips(clipsData.value);
       if (candidatesData.status === 'fulfilled') setCandidates(candidatesData.value);
+      if (statusData.status === 'fulfilled') setPlatformStatus(statusData.value);
 
       // Operator-only data. Skipped entirely for clippers so the browser never
       // fires requests that would be refused.
@@ -262,6 +299,7 @@ export const App: React.FC = () => {
     api.logout().catch(() => undefined);
     removeAuthToken();
     setCurrentUser(null);
+    setPlatformStatus(null);
     setIsAuthenticated(false);
   };
 
@@ -418,6 +456,21 @@ export const App: React.FC = () => {
         />
       );
     }
+    if (trustPage) {
+      return (
+        <TrustPage
+          page={trustPage}
+          isAuthenticated={false}
+          onBack={closeTrustPage}
+          onSignIn={() => {
+            closeTrustPage();
+            setShowLogin(true);
+          }}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        />
+      );
+    }
     // Public pricing is the first thing a visitor sees; sign-in is one click
     // away and a referral code from the URL is remembered for signup.
     if (showPricing && !showLogin) {
@@ -479,6 +532,19 @@ export const App: React.FC = () => {
     );
   }
 
+  if (trustPage) {
+    return (
+      <TrustPage
+        page={trustPage}
+        isAuthenticated
+        onBack={closeTrustPage}
+        onSignIn={() => undefined}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+      />
+    );
+  }
+
   const isAdmin = currentUser?.is_admin ?? false;
   const billingOnly = Boolean(currentUser && !isAdmin && currentUser.access_expired);
 
@@ -522,6 +588,7 @@ export const App: React.FC = () => {
     review: 'Review Station',
     segments: 'Segments',
     guide: 'Platform Guide',
+    operations: 'Operations',
     admin: 'Admin',
     team: 'Team & access',
     system: 'System health',
@@ -601,6 +668,7 @@ export const App: React.FC = () => {
                 streamers={streamers}
                 clips={clips}
                 candidates={candidates}
+                platformStatus={platformStatus}
                 onSelectTab={setCurrentTab}
                 isAdmin={isAdmin}
                 currentUser={currentUser}
@@ -684,6 +752,8 @@ export const App: React.FC = () => {
                 onOpen={setCurrentTab}
               />
             )}
+
+            {isAdmin && currentTab === 'operations' && <OperationsView />}
 
             {isAdmin && currentTab === 'team' && <TeamView streamers={streamers} />}
 

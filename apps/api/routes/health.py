@@ -2,7 +2,7 @@
 System health check and credentials blocker tracking.
 """
 from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,9 +10,14 @@ from packages.shared import notifications
 from packages.shared.config import settings
 from packages.shared.database import get_db
 from packages.shared.models import User
+from packages.shared.platform_status import get_platform_status, get_status_notice
 from packages.shared.schemas import HealthStatusResponse
 from packages.shared.storage import storage_manager
-from apps.api.auth import require_admin_user, get_current_user
+from apps.api.auth import (
+    require_admin_user,
+    get_current_user,
+    get_allowed_streamer_ids,
+)
 
 router = APIRouter(prefix="/api/health", tags=["health"])
 
@@ -64,6 +69,37 @@ async def health_check(
         auto_post_enabled=settings.AUTO_POST_ENABLED,
         blockers=blockers
     )
+
+
+@router.get("/status")
+async def platform_status(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Public platform status, scrubbed of streamer names for anonymous visitors.
+
+    Signed-in clippers see only the streamers assigned to them. Admins see every
+    monitored streamer. The public status page gets aggregate counts and the
+    admin-published notice so a stale token can never lock it out.
+    """
+    auth = request.headers.get("authorization", "")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else None
+    user: Optional[User] = None
+    if token:
+        try:
+            user = await get_current_user(token, db)
+        except Exception:
+            user = None
+
+    if user and not user.is_admin:
+        allowed = await get_allowed_streamer_ids(user, db)
+        status = await get_platform_status(db, allowed)
+    else:
+        status = await get_platform_status(db, None)
+        if not (user and user.is_admin):
+            status["streamers"] = []
+    status["notice"] = await get_status_notice(db)
+    return status
 
 
 @router.get("/blockers")

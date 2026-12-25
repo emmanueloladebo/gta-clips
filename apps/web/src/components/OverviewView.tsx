@@ -16,10 +16,11 @@ import {
   LogIn,
   Users,
 } from 'lucide-react';
-import { Streamer, Clip, Candidate, SystemMetrics, CostReport, StorageUsage, UserProfile } from '../types';
+import { Streamer, Clip, Candidate, SystemMetrics, CostReport, StorageUsage, UserProfile, PlatformStatus } from '../types';
 import { PageHeader, StatCard, Badge, SectionTitle, cardCls, btnPrimary, btnGhost, platformTone } from '../ui';
 import { scoreTone } from '../score';
 import { relativeTime, timeLeft } from '../format';
+import { PlatformStatusPanel } from './PlatformStatusPanel';
 
 interface OverviewViewProps {
   metrics: SystemMetrics | null;
@@ -28,6 +29,7 @@ interface OverviewViewProps {
   streamers: Streamer[];
   clips: Clip[];
   candidates: Candidate[];
+  platformStatus?: PlatformStatus | null;
   onSelectTab: (tab: string) => void;
   isAdmin?: boolean;
   currentUser?: UserProfile | null;
@@ -40,6 +42,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   streamers,
   clips,
   candidates,
+  platformStatus = null,
   onSelectTab,
   isAdmin = true,
   currentUser = null,
@@ -164,6 +167,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </>
         )}
       </div>
+
+      {platformStatus && (
+        <PlatformStatusPanel
+          status={platformStatus}
+          isAdmin={isAdmin}
+          onOpenOperations={isAdmin ? () => onSelectTab('operations') : undefined}
+        />
+      )}
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
         {/* ── Left: live + review ─────────────────────────────── */}

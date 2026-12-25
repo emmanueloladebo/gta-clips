@@ -302,6 +302,129 @@ export interface HealthStatus {
   blockers: string[];
 }
 
+export interface PlatformStreamerStatus {
+  streamer_id: number;
+  display_name: string;
+  platform: 'twitch' | 'tiktok' | 'youtube' | string;
+  live_status: 'live' | 'offline';
+  recording: boolean;
+  recording_since: string | null;
+  processing_segments: number;
+  clips_ready: number;
+  stalled: boolean;
+  failed_captures: number;
+  failed_transcriptions: number;
+  failed_renders: number;
+  failed_or_stalled: boolean;
+  last_capture_at: string | null;
+}
+
+export interface PlatformStatus {
+  generated_at: string;
+  status: 'operational' | 'attention';
+  streamers_total: number;
+  live_streamers: number;
+  offline_streamers: number;
+  recording_streamers: number;
+  processing_segments: number;
+  clips_ready: number;
+  stalled_captures: number;
+  failed_captures: number;
+  failed_transcriptions: number;
+  failed_renders: number;
+  failed_or_stalled: number;
+  last_successful_capture_at: string | null;
+  streamers: PlatformStreamerStatus[];
+  notice: { note: string; updated_at: string | null };
+}
+
+export interface OperationsScorecard {
+  generated_at: string;
+  signups: { total: number; reached_first_clip: number; rate: number | null };
+  payment_proofs: {
+    approved_count: number;
+    pending_count: number;
+    avg_approval_minutes: number | null;
+    median_approval_minutes: number | null;
+  };
+  failures: {
+    failed_captures_7d: number;
+    failed_captures_total: number;
+    failed_transcriptions_7d: number;
+    failed_transcriptions_total: number;
+    failed_renders_7d: number;
+    failed_renders_total: number;
+    legacy_render_errors: number;
+  };
+  trial_conversion: { trial_users: number; converted: number; rate: number | null };
+  support_issues: {
+    total: number;
+    open: number;
+    by_category: { category: string; count: number; open: number }[];
+  };
+  billing: {
+    active_subscriptions: number;
+    past_due_subscriptions: number;
+    collected_this_month_ngn: number;
+    estimated_mrr_ngn: number;
+    currency: string;
+  };
+}
+
+export interface StalledCaptureItem {
+  streamer_id: number;
+  streamer_name: string;
+  platform: string;
+  channel_url: string;
+  live_since: string | null;
+  last_segment_at: string | null;
+  quiet_minutes: number;
+  threshold_minutes: number;
+}
+
+export interface FailedSegmentItem {
+  segment_id: number;
+  session_id: number;
+  streamer_id: number;
+  streamer_name: string;
+  platform: string;
+  error_message: string;
+  created_at: string | null;
+}
+
+export interface FailedRenderItem {
+  candidate_id: number;
+  segment_id: number;
+  status: string;
+  retired: boolean;
+  streamer_id: number;
+  streamer_name: string;
+  platform: string;
+  error_message: string;
+  failed_at: string | null;
+  attempts: number;
+}
+
+export interface OperationsFailureQueue {
+  generated_at: string;
+  stalled_captures: StalledCaptureItem[];
+  failed_captures: FailedSegmentItem[];
+  failed_transcriptions: FailedSegmentItem[];
+  failed_renders: FailedRenderItem[];
+}
+
+export interface SupportIssue {
+  id: number;
+  category: string;
+  summary: string;
+  detail: string | null;
+  user_email: string | null;
+  status: 'open' | 'resolved';
+  created_by: string | null;
+  resolved_at: string | null;
+  created_at: string;
+}
+
 export interface AiModelSettings {
   router_enabled: boolean;
   groq_enabled?: boolean;

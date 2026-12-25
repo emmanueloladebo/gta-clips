@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { ShieldCheck, Users, Wallet, Sliders, ChevronRight, Activity, type LucideIcon } from 'lucide-react';
+import { ShieldCheck, Users, Wallet, Sliders, ChevronRight, Activity, ClipboardList, type LucideIcon } from 'lucide-react';
 import { PageHeader, cardCls, Badge } from '../ui';
 import { api } from '../api';
-import type { UserProfile, HealthStatus } from '../types';
+import type { UserProfile, HealthStatus, OperationsScorecard } from '../types';
 
 /* ─────────────────────────────────────────────────────────────
    Admin home.
@@ -31,6 +31,7 @@ interface SectionCard {
 export const AdminHub: React.FC<AdminHubProps> = ({ user, health, streamerCount, onOpen }) => {
   const [clipperCount, setClipperCount] = useState(0);
   const [trialCount, setTrialCount] = useState(0);
+  const [scorecard, setScorecard] = useState<OperationsScorecard | null>(null);
 
   useEffect(() => {
     api
@@ -43,9 +44,44 @@ export const AdminHub: React.FC<AdminHubProps> = ({ user, health, streamerCount,
       .catch(() => {
         /* non-admin or transient */
       });
+    api
+      .adminScorecard()
+      .then(setScorecard)
+      .catch(() => {
+        /* transient */
+      });
   }, []);
 
+  const failures7d = scorecard
+    ? scorecard.failures.failed_captures_7d +
+      scorecard.failures.failed_transcriptions_7d +
+      scorecard.failures.failed_renders_7d
+    : null;
+
   const sections: SectionCard[] = [
+    {
+      tab: 'operations',
+      title: 'Operations',
+      icon: ClipboardList,
+      description: 'Scorecard, failure queue, support issue log and the public status note.',
+      stats: [
+        {
+          label: 'Failures 7d',
+          value: failures7d === null ? '—' : String(failures7d),
+        },
+        {
+          label: 'First clip',
+          value: scorecard
+            ? `${scorecard.signups.reached_first_clip}/${scorecard.signups.total}`
+            : '—',
+        },
+        {
+          label: 'Open issues',
+          value: scorecard ? String(scorecard.support_issues.open) : '—',
+        },
+      ],
+      tone: 'tally',
+    },
     {
       tab: 'team',
       title: 'Team & access',
@@ -64,9 +100,17 @@ export const AdminHub: React.FC<AdminHubProps> = ({ user, health, streamerCount,
       icon: Wallet,
       description: 'Plans, payments, customer entitlements and prices.',
       stats: [
-        { label: 'Plans live', value: '3' },
-        { label: 'Billing', value: 'Prepaid' },
-        { label: 'Currency', value: 'NGN' },
+        {
+          label: 'Active plans',
+          value: scorecard ? String(scorecard.billing.active_subscriptions) : '—',
+        },
+        {
+          label: 'Collected (month)',
+          value: scorecard
+            ? `₦${Number(scorecard.billing.collected_this_month_ngn || 0).toLocaleString('en-NG')}`
+            : '—',
+        },
+        { label: 'Currency', value: scorecard?.billing.currency || 'NGN' },
       ],
       tone: 'gold',
     },

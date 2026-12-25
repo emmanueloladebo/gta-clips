@@ -107,6 +107,15 @@ def _ensure_sqlite_streamer_columns(conn) -> None:
     if addon_existing and "payment_link" not in addon_existing:
         conn.exec_driver_sql("ALTER TABLE addons ADD COLUMN payment_link VARCHAR(1024)")
 
+    candidate_existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(candidates)").fetchall()}
+    if candidate_existing:
+        if "render_error" not in candidate_existing:
+            conn.exec_driver_sql("ALTER TABLE candidates ADD COLUMN render_error TEXT")
+        if "render_failed_at" not in candidate_existing:
+            conn.exec_driver_sql("ALTER TABLE candidates ADD COLUMN render_failed_at DATETIME")
+        if "render_attempts" not in candidate_existing:
+            conn.exec_driver_sql("ALTER TABLE candidates ADD COLUMN render_attempts INTEGER DEFAULT 0")
+
 
 def _ensure_postgres_streamer_columns(conn) -> None:
     """Add columns introduced after the initial schema to an existing PostgreSQL DB."""
@@ -131,6 +140,9 @@ def _ensure_postgres_streamer_columns(conn) -> None:
     conn.exec_driver_sql("ALTER TABLE battle_scores ADD COLUMN IF NOT EXISTS scores_json JSON")
     conn.exec_driver_sql("ALTER TABLE plan_versions ADD COLUMN IF NOT EXISTS payment_link VARCHAR(1024)")
     conn.exec_driver_sql("ALTER TABLE addons ADD COLUMN IF NOT EXISTS payment_link VARCHAR(1024)")
+    conn.exec_driver_sql("ALTER TABLE candidates ADD COLUMN IF NOT EXISTS render_error TEXT")
+    conn.exec_driver_sql("ALTER TABLE candidates ADD COLUMN IF NOT EXISTS render_failed_at TIMESTAMPTZ")
+    conn.exec_driver_sql("ALTER TABLE candidates ADD COLUMN IF NOT EXISTS render_attempts INTEGER DEFAULT 0")
 
 
 def _apply_data_migrations(conn) -> None:

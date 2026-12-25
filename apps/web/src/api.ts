@@ -4,7 +4,8 @@ import {
   ActivityEvent, AccessType, SegmentSearchItem, DailyAnalyticsResponse, DeviceSession,
   ClipperUsageResponse, BillingPlan, BillingAddon, BillingPlansResponse, MySubscription,
   BillingTransaction, ReferralProgress, StreamerCatalogResponse, StreamerRequest,
-  PaymentProof, AdminPaymentLinksResponse, AdminPaymentLinkPlan, AdminPaymentLinkAddon
+  PaymentProof, AdminPaymentLinksResponse, AdminPaymentLinkPlan, AdminPaymentLinkAddon,
+  PlatformStatus, OperationsScorecard, OperationsFailureQueue, SupportIssue
 } from './types';
 
 const API_BASE = '/api';
@@ -351,6 +352,41 @@ export const api = {
     request<ClipperUsageResponse>(`/metrics/clipper-usage?days=${days}`),
   getCostReport: (days: number = 30) => request<CostReport>(`/metrics/cost?days=${days}`),
   getHealth: () => request<HealthStatus>('/health'),
+  getPlatformStatus: () => request<PlatformStatus>('/health/status'),
+
+  // Admin operations
+  adminScorecard: () => request<OperationsScorecard>('/operations/admin/scorecard'),
+  adminFailureQueue: () => request<OperationsFailureQueue>('/operations/admin/failures'),
+  adminSupportIssues: (status: 'all' | 'open' | 'resolved' = 'all') =>
+    request<SupportIssue[]>(`/operations/admin/issues?status=${status}`),
+  adminCreateSupportIssue: (data: {
+    category: string;
+    summary: string;
+    detail?: string;
+    user_email?: string;
+  }) =>
+    request<SupportIssue>('/operations/admin/issues', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  adminUpdateSupportIssue: (id: number, data: {
+    category?: string;
+    summary?: string;
+    detail?: string;
+    user_email?: string;
+    status?: 'open' | 'resolved';
+  }) =>
+    request<SupportIssue>(`/operations/admin/issues/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  adminGetStatusNotice: () =>
+    request<{ note: string; updated_at: string | null }>('/operations/admin/notice'),
+  adminSetStatusNotice: (note: string) =>
+    request<{ note: string; updated_at: string | null }>('/operations/admin/notice', {
+      method: 'PUT',
+      body: JSON.stringify({ note }),
+    }),
 
   // AI Engines & Model Settings
   getAiModelSettings: () => request<AiModelSettings>('/settings/ai-models'),

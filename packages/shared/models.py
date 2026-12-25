@@ -288,6 +288,10 @@ class Candidate(Base):
     visual_description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(32), default=CandidateStatus.DETECTED.value, index=True)
     dedupe_key: Mapped[Optional[str]] = mapped_column(String(128), index=True, nullable=True)
+    # Last render failure for the admin failure queue. Cleared once a render succeeds.
+    render_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    render_failed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    render_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
     segment: Mapped["Segment"] = relationship("Segment", back_populates="candidates")
@@ -754,4 +758,40 @@ class BillingAudit(Base):
     before_json: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
     after_json: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
     reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+
+class SupportIssue(Base):
+    """A support issue logged by an admin for the operations scorecard."""
+
+    __tablename__ = "support_issues"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    category: Mapped[str] = mapped_column(String(32), default="other", index=True)
+    summary: Mapped[str] = mapped_column(String(255), nullable=False)
+    detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    user_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+
+class RenderFailure(Base):
+    """Append-only record of failed clip renders for the operations scorecard."""
+
+    __tablename__ = "render_failures"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    candidate_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("candidates.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    segment_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("segments.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    streamer_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("streamers.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    error_message: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)

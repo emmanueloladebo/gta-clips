@@ -12,6 +12,7 @@ import {
   BookOpen,
   CreditCard,
   ShieldCheck,
+  ClipboardList,
 } from 'lucide-react';
 import { StorageUsage, UserProfile } from '../types';
 import { Badge } from '../ui';
@@ -90,6 +91,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // the sidebar does not grow a row for every management screen.
   const adminItems: NavItem[] = [
     { id: 'admin', label: 'Admin', icon: ShieldCheck, adminOnly: true },
+    { id: 'operations', label: 'Operations', icon: ClipboardList, adminOnly: true },
   ];
 
   const visibleOperations = operationsItems.filter((i) => isAdmin || !i.adminOnly);
@@ -271,6 +273,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <div className="border-t border-line p-3">
+          <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[10px] font-medium text-faint">
+            <a href="#/status" className="hover:text-white">Status</a>
+            <a href="#/support" className="hover:text-white">Support</a>
+            <a href="#/refunds" className="hover:text-white">Refunds</a>
+            <a href="#/terms" className="hover:text-white">Terms</a>
+            <a href="#/about" className="hover:text-white">About</a>
+          </div>
           <AccountRow onSignOut={onLogout} />
         </div>
       </aside>

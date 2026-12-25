@@ -16,14 +16,70 @@ type GuideSection = {
 
 const SECTIONS: GuideSection[] = [
   {
+    id: 'live-to-clip',
+    title: 'From live stream to ready clip',
+    lead: 'Klypa watches the streamers assigned to you, records them while they are live and turns the moments inside those streams into clips.',
+    steps: [
+      'A monitored streamer goes live. Klypa checks the streamer and starts recording the stream.',
+      'The recording is saved in short segments: 10 minutes per segment on Twitch, and 5 minutes per segment on TikTok and YouTube.',
+      'Each finished segment is transcribed and scored to find moments that could make a good clip.',
+      'A chosen moment is cut into a clip using the streamer’s layout, with a headline and caption you can edit.',
+      'The clip appears in your workspace. Watch it, choose a layout if needed, download it and post it yourself.',
+    ],
+    notes: [
+      {
+        label: 'Important',
+        text: 'Capture, transcription and rendering can fail. Your Overview shows the current platform status, including failed or stalled work, and the team gets a queue of those failures to investigate.',
+        tone: 'important',
+      },
+    ],
+  },
+  {
+    id: 'platform-status',
+    title: 'Reading platform status',
+    lead: 'Your Overview shows what the capture pipeline is doing right now for the streamers assigned to you. It refreshes with the rest of the workspace.',
+    definitions: [
+      {
+        term: 'Streamers live / offline',
+        text: 'How many of your streamers are live or offline at this moment.',
+      },
+      {
+        term: 'Recording in progress',
+        text: 'How many live streams are currently being captured.',
+      },
+      {
+        term: 'Segment processing',
+        text: 'Recorded segments waiting on transcription or scoring before clips can be cut.',
+      },
+      {
+        term: 'Clip ready',
+        text: 'Unexpired clips waiting in the workspace for you to review and download.',
+      },
+      {
+        term: 'Failed or stalled',
+        text: 'Problems seen in the last 24 hours: a live capture that has gone quiet for about 20 minutes, or a capture, transcription or render that failed.',
+      },
+      {
+        term: 'Last successful capture',
+        text: 'The most recent segment that finished recording. If this time keeps getting older while a streamer is live, capture may be stalled.',
+      },
+    ],
+    body: [
+      'If a streamer is live and the last successful capture stops moving, check the Status page or message support with the streamer name and time.',
+    ],
+  },
+  {
     id: 'clip-expiration',
     title: 'Clips expire after 24 hours',
     lead: 'Every generated clip is available for 24 hours before it is deleted automatically. The countdown starts the moment the clip is made.',
-    body: ['Preview and download any clips you want to keep before the timer runs out.'],
+    body: [
+      'Preview and download any clips you want to keep before the timer runs out.',
+      'Raw recordings are also kept for 24 hours from capture. After that, the clip files and raw recordings cannot be recovered.',
+    ],
     notes: [
       {
         label: 'Tip',
-        text: "Don't wait until the last minute to download your favourite clips.",
+        text: "Don't wait until the last minute to download your favourite clips. Check the dashboard after streams you care about.",
         tone: 'tip',
       },
     ],
@@ -31,9 +87,10 @@ const SECTIONS: GuideSection[] = [
   {
     id: 'clip-layouts',
     title: 'Choose a clip layout',
-    lead: 'Every clip can be cut in more than one layout. Twitch and YouTube clips arrive as a straight cut of the live frame. TikTok clips keep the vertical default.',
+    lead: 'Every clip can be cut in more than one layout. Default Switch is a straight 16:9 cut of the live frame. The other layouts reframe the moment for vertical posting, and TikTok clips use the square-card default.',
     body: [
       'Open a clip in Review to preview the other layouts and apply the one that suits the moment. Your choice is saved with that clip.',
+      'Some layouts can show a live score bar on TikTok battle clips when score data was recorded.',
     ],
   },
   {
@@ -74,23 +131,61 @@ const SECTIONS: GuideSection[] = [
   },
   {
     id: 'download-promptly',
-    title: 'Download your clips promptly',
+    title: 'Review, download and keep what you want',
     lead: "Don't leave your clips sitting in the dashboard. Download the moments you want to keep while they are still available.",
-    body: ['Once a clip or a raw recording is purged, it may not be recoverable.'],
+    steps: [
+      'Open Review to watch a clip and check the moment before you use it.',
+      'Edit the headline or caption if the automatic wording is not right.',
+      'Download the clip you want to keep. Once a clip or raw recording is deleted after 24 hours, it cannot be recovered.',
+      'Post the clip yourself, in your own style and on your own schedule.',
+    ],
   },
   {
     id: 'streamer-availability',
-    title: 'Streamer availability',
+    title: 'Streamer availability and changes',
     lead: 'The platform monitors the streamers you choose, but it cannot guarantee they go live every day.',
     body: [
-      'If a streamer stays offline for an extended period, you can use one of your streamer changes to switch to another streamer. Ask your administrator if you need more.',
+      'You can only select streamers the admin has added to the catalogue. If the streamer you want is missing, send a request from the Streamers page and the admin can add them.',
+      'If a streamer stays offline for an extended period, you can use one of your streamer changes to switch to another streamer. Paid plans include 2 streamer changes per month, and the same creator on TikTok and Twitch counts as one streamer.',
+    ],
+  },
+  {
+    id: 'trials-plans-payment',
+    title: 'Trial, plans and payment approval',
+    lead: 'New accounts start with a free 24-hour trial and one streamer from the catalogue. Paid plans are prepaid and do not renew automatically.',
+    steps: [
+      'Create an account to start the 24-hour trial. When it ends, your workspace is locked until you choose a paid plan, but you can still sign in to pay.',
+      'Pick a plan in Billing. Each paid plan runs for 30 days from activation and includes its streamer limit and features for that period.',
+      'Pay through the payment link shown for the plan, then submit your transaction reference and optional screenshot as payment proof.',
+      'An admin checks the proof. Access is added only after the proof is approved, so keep the reference you submitted.',
+      'When your paid period ends, access simply stops. Nothing charges you automatically.',
+    ],
+    notes: [
+      {
+        label: 'Tip',
+        text: 'If you paid but access has not appeared yet, check whether your proof is still pending in Billing before messaging support.',
+        tone: 'tip',
+      },
     ],
   },
   {
     id: 'review-before-publishing',
     title: 'Review before publishing',
     lead: 'AI-generated headlines and descriptions are there to help you understand and organise clips. Always watch a clip before publishing, check the context, and make any edits you need.',
-    body: ['You have the final say over what you download and publish.'],
+    body: [
+      'You have the final say over what you download and publish.',
+      'Only post content you have the right to use, and respect streamer permissions and the rules of the platform you post on.',
+    ],
+  },
+  {
+    id: 'support-and-status',
+    title: 'Support, status and refunds',
+    lead: 'When something looks wrong, you can check the current status or message a real person on WhatsApp.',
+    body: [
+      'Support runs on WhatsApp at +234 901 992 8557. We reply within 1 business day, Monday to Friday. Messages sent on weekends or public holidays are answered on the next business day.',
+      'The Status page shows live platform counts and any known-issue note the team has posted.',
+      'Refunds: if you never downloaded any clip within 24 hours of payment, you can ask for a full refund. The Refund policy page explains the full terms and what to send with your request.',
+    ],
   },
 ];
 
@@ -127,9 +222,9 @@ export const GuideView: React.FC = () => (
   <div className="mx-auto w-full max-w-4xl space-y-7">
     <PageHeader
       icon={BookOpen}
-      eyebrow="Platform Guide"
+      eyebrow="Clipper guide"
       title="How Klypa works"
-      subtitle="Clips, layouts, segments and retention, in plain language."
+      subtitle="Capture, clips, status, retention, payments and support, in plain language."
     />
 
     {/* The two retention numbers worth remembering up front. */}
@@ -250,6 +345,12 @@ export const GuideView: React.FC = () => (
             Check your dashboard regularly, especially after your selected streamers have been
             live. The best moments are easy to miss if you wait too long.
           </p>
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs font-semibold">
+            <a href="#/status" className="text-tally hover:underline">Platform status</a>
+            <a href="#/support" className="text-tally hover:underline">Support</a>
+            <a href="#/refunds" className="text-tally hover:underline">Refund policy</a>
+            <a href="#/retention" className="text-tally hover:underline">24-hour retention</a>
+          </div>
         </div>
       </div>
     </div>

@@ -13,7 +13,7 @@ from apps.api.auth import seed_initial_admin
 from apps.api.routes import (
     auth, streamers, permissions, sessions, segments,
     candidates, clips, publishing, storage,
-    metrics, audit, health, settings_router, billing
+    metrics, audit, health, settings_router, billing, operations
 )
 
 
@@ -84,6 +84,7 @@ app.include_router(audit.router)
 app.include_router(health.router)
 app.include_router(settings_router.router)
 app.include_router(billing.router)
+app.include_router(operations.router)
 
 # Serve web dashboard build if it exists
 web_dist = Path(__file__).parent.parent / "web" / "dist"
