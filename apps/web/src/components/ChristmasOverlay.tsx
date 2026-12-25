@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Gift, Lock, RotateCw } from 'lucide-react';
+import { X, Gift, Lock, RotateCw, MessageCircle } from 'lucide-react';
+import { SUPPORT_WHATSAPP_URL } from '../support';
 
 interface Flake {
   x: number;
@@ -409,7 +410,7 @@ export const ChristmasOverlay: React.FC = () => {
 
             <div className="mt-5 rounded-xl border border-zinc-800 bg-zinc-900/80 p-5 text-center">
               {result ? (
-                <div className="space-y-2">
+                <div className="space-y-3">
                   <div className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-950 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                     <Lock className="h-3 w-3" /> Locked
                   </div>
@@ -417,6 +418,19 @@ export const ChristmasOverlay: React.FC = () => {
                     {result.label}
                   </p>
                   <p className="text-xs leading-relaxed text-zinc-400">{result.detail}</p>
+                  {result.won && (
+                    <a
+                      href={`${SUPPORT_WHATSAPP_URL}?text=${encodeURIComponent(
+                        `Hi! I unwrapped the Boxing Day Mystery Box on Klypa and won: ${result.label}. Here is my screenshot to claim it!`
+                      )}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-emerald-500"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      Claim on WhatsApp
+                    </a>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-3">
