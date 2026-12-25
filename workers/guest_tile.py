@@ -372,3 +372,97 @@ def load_avatar_from_bytes(raw: bytes) -> Optional[Image.Image]:
         return img.convert("RGBA")
     except Exception:
         return None
+
+
+def _truncate_handle(name: str, max_chars: int = 12) -> str:
+    clean = (name or "").strip().lstrip("@")
+    if len(clean) <= max_chars:
+        return clean
+    return clean[: max(1, max_chars - 2)].rstrip() + "..."
+
+
+def draw_corner_name_label(
+    canvas: Image.Image,
+    handle: str,
+    box: Tuple[int, int, int, int],
+    max_chars: int = 12,
+    font_size: int = 24,
+    pad_x: int = 14,
+    pad_y: int = 12,
+) -> None:
+    """
+    Draw a small, clean white TikTok-style handle in the bottom-right corner of
+    a guest box `(x, y, w, h)` with a subtle dark shadow/stroke (no pill box).
+    """
+    label = _truncate_handle(handle, max_chars=max_chars)
+    if not label:
+        return
+    x, y, w, h = box
+    draw = ImageDraw.Draw(canvas)
+    font = _font(font_size)
+    bbox = draw.textbbox((0, 0), label, font=font, stroke_width=2)
+    tw = bbox[2] - bbox[0]
+    th = bbox[3] - bbox[1]
+    tx = int(x + w - tw - pad_x)
+    ty = int(y + h - th - pad_y)
+    # Soft dark drop shadow for readability on bright clothes/backgrounds
+    draw.text(
+        (tx, ty + 2),
+        label,
+        font=font,
+        fill=(0, 0, 0, 150),
+        stroke_width=2,
+        stroke_fill=(0, 0, 0, 150),
+    )
+    draw.text(
+        (tx, ty),
+        label,
+        font=font,
+        fill=(255, 255, 255, 255),
+        stroke_width=1,
+        stroke_fill=(0, 0, 0, 210),
+    )
+
+
+def build_corner_labels_png(
+    handles: List[str],
+    output_png_path: str,
+    frame_w: int = 1080,
+    frame_h: int = 1080,
+    font_size: int = 24,
+) -> bool:
+    """
+    Render a transparent PNG with TikTok-style bottom-right name tags for
+    multi-guest split/grid layouts (2, 3, or 4 participants). Does nothing for
+    solo streams.
+    """
+    names = [h for h in (handles or []) if (h or "").strip()]
+    if len(names) < 2:
+        return False
+
+    canvas = Image.new("RGBA", (frame_w, frame_h), (0, 0, 0, 0))
+    if len(names) == 2:
+        boxes = [
+            (0, 0, frame_w // 2, frame_h),
+            (frame_w // 2, 0, frame_w // 2, frame_h),
+        ]
+    elif len(names) == 3:
+        boxes = [
+            (0, 0, frame_w // 2, frame_h // 2),
+            (frame_w // 2, 0, frame_w // 2, frame_h // 2),
+            (0, frame_h // 2, frame_w, frame_h // 2),
+        ]
+    else:
+        boxes = [
+            (0, 0, frame_w // 2, frame_h // 2),
+            (frame_w // 2, 0, frame_w // 2, frame_h // 2),
+            (0, frame_h // 2, frame_w // 2, frame_h // 2),
+            (frame_w // 2, frame_h // 2, frame_w // 2, frame_h // 2),
+        ]
+
+    for handle, box in zip(names[:4], boxes):
+        draw_corner_name_label(canvas, handle, box, font_size=font_size)
+
+    os.makedirs(os.path.dirname(output_png_path) or ".", exist_ok=True)
+    canvas.save(output_png_path, "PNG")
+    return True
