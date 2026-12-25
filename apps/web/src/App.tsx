@@ -757,7 +757,16 @@ export const App: React.FC = () => {
 
             {isAdmin && currentTab === 'operations' && <OperationsView />}
 
-            {isAdmin && currentTab === 'team' && <TeamView streamers={streamers} />}
+            {isAdmin && currentTab === 'team' && (
+              <TeamView
+                streamers={streamers}
+                clips={clips}
+                onOpenInReview={(clipId) => {
+                  setReviewClipId(clipId);
+                  setCurrentTab('review');
+                }}
+              />
+            )}
 
             {isAdmin && currentTab === 'system' && (
               <SystemView health={health} aiSettings={aiSettings} onRefresh={fetchData} />

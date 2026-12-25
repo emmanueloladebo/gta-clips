@@ -4,7 +4,7 @@ import {
   Loader2, MonitorSmartphone, Key, BarChart3, Mail, Send,
 } from 'lucide-react';
 import {
-  ActivityEvent, AccessType, ClipperUsageResponse, Streamer, StreamerRequest, UserProfile,
+  ActivityEvent, AccessType, Clip, ClipperUsageResponse, Streamer, StreamerRequest, UserProfile,
 } from '../types';
 import { api } from '../api';
 import { useFeedback } from '../feedback';
@@ -24,6 +24,8 @@ import { relativeTime, timeLeft, actionLabel } from '../format';
 
 interface TeamViewProps {
   streamers: Streamer[];
+  clips?: Clip[];
+  onOpenInReview?: (clipId: number) => void;
 }
 
 const accessBadge = (u: UserProfile) => {
@@ -36,7 +38,7 @@ const accessBadge = (u: UserProfile) => {
   return { label: 'Standard', tone: 'neutral' as const };
 };
 
-export const TeamView: React.FC<TeamViewProps> = ({ streamers }) => {
+export const TeamView: React.FC<TeamViewProps> = ({ streamers, clips = [], onOpenInReview }) => {
   const feedback = useFeedback();
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -55,6 +57,13 @@ export const TeamView: React.FC<TeamViewProps> = ({ streamers }) => {
   const [activityFor, setActivityFor] = useState<UserProfile | null>(null);
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
+  const [activityFilter, setActivityFilter] = useState<'all' | 'download' | 'view' | 'review' | 'login'>('all');
+
+  const clipsById = useMemo(() => {
+    const map = new Map<number, Clip>();
+    for (const c of clips) map.set(c.id, c);
+    return map;
+  }, [clips]);
 
   const [usage, setUsage] = useState<ClipperUsageResponse | null>(null);
 
@@ -292,9 +301,10 @@ export const TeamView: React.FC<TeamViewProps> = ({ streamers }) => {
   const openActivity = async (u: UserProfile) => {
     setActivityFor(u);
     setActivityEvents([]);
+    setActivityFilter('all');
     setActivityLoading(true);
     try {
-      setActivityEvents(await api.getUserActivity(u.id, 50));
+      setActivityEvents(await api.getUserActivity(u.id, 100));
     } catch (err: any) {
       feedback.error(err.message || 'Failed to load activity');
     } finally {
@@ -746,8 +756,8 @@ export const TeamView: React.FC<TeamViewProps> = ({ streamers }) => {
         open={!!activityFor}
         onClose={() => setActivityFor(null)}
         title={activityFor ? `${activityFor.username} · activity` : 'Activity'}
-        description="The last 50 recorded actions, newest first."
-        width="max-w-2xl"
+        description="The last 100 recorded actions. Click any clip event to open it in Review Station."
+        width="max-w-3xl"
       >
         {activityLoading ? (
           <div className="flex items-center justify-center gap-2 py-10 text-xs text-dim">
@@ -757,24 +767,159 @@ export const TeamView: React.FC<TeamViewProps> = ({ streamers }) => {
           <p className="py-8 text-center text-xs text-faint">
             Nothing recorded yet. Logins and clip downloads will appear here.
           </p>
-        ) : (
-          <ol className="space-y-2">
-            {activityEvents.map((ev) => (
-              <li key={ev.id} className="flex items-start justify-between gap-4 rounded-xl border border-line bg-ink px-3 py-2.5">
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-white">{actionLabel(ev.action)}</p>
-                  <p className="mt-0.5 truncate font-mono text-[10px] text-faint">
-                    {ev.target_type ? `${ev.target_type} #${ev.target_id}` : ev.action}
-                    {ev.ip_address ? ` · ${ev.ip_address}` : ''}
-                  </p>
-                </div>
-                <span className="shrink-0 text-[11px] text-dim" title={new Date(ev.created_at).toLocaleString()}>
-                  {relativeTime(ev.created_at)}
-                </span>
-              </li>
-            ))}
-          </ol>
-        )}
+        ) : (() => {
+          const isDownload = (a: string) => a.includes('download');
+          const isView = (a: string) => a.includes('view');
+          const isReview = (a: string) => a.includes('approve') || a.includes('reject');
+          const isLogin = (a: string) => a.includes('login') || a.includes('logout');
+
+          const counts = {
+            all: activityEvents.length,
+            download: activityEvents.filter((e) => isDownload(e.action)).length,
+            view: activityEvents.filter((e) => isView(e.action)).length,
+            review: activityEvents.filter((e) => isReview(e.action)).length,
+            login: activityEvents.filter((e) => isLogin(e.action)).length,
+          };
+
+          const filtered = activityEvents.filter((e) => {
+            if (activityFilter === 'download') return isDownload(e.action);
+            if (activityFilter === 'view') return isView(e.action);
+            if (activityFilter === 'review') return isReview(e.action);
+            if (activityFilter === 'login') return isLogin(e.action);
+            return true;
+          });
+
+          const tabs: { key: typeof activityFilter; label: string }[] = [
+            { key: 'all', label: 'All' },
+            { key: 'download', label: 'Downloads' },
+            { key: 'view', label: 'Views' },
+            { key: 'review', label: 'Reviews' },
+            { key: 'login', label: 'Logins' },
+          ];
+
+          return (
+            <div className="space-y-4">
+              {/* Quick summary metrics */}
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {[
+                  { label: 'Downloads', val: counts.download, icon: Download, tone: 'text-tally' },
+                  { label: 'Views', val: counts.view, icon: Eye, tone: 'text-sky-400' },
+                  { label: 'Reviews', val: counts.review, icon: BarChart3, tone: 'text-emerald-400' },
+                  { label: 'Logins', val: counts.login, icon: LogIn, tone: 'text-amber-400' },
+                ].map((m) => {
+                  const Icon = m.icon;
+                  return (
+                    <div key={m.label} className="rounded-xl border border-line bg-ink px-3 py-2.5">
+                      <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-faint">
+                        <span>{m.label}</span>
+                        <Icon className={`h-3.5 w-3.5 ${m.tone}`} />
+                      </div>
+                      <p className="mt-1 font-display text-lg font-bold text-white tabular-nums">{m.val}</p>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Filter chips */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {tabs.map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setActivityFilter(t.key)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                      activityFilter === t.key
+                        ? 'border-tally/50 bg-tally/15 text-white'
+                        : 'border-line bg-panel2 text-dim hover:text-white'
+                    }`}
+                  >
+                    {t.label} <span className="ml-1 text-[10px] tabular-nums text-faint">{counts[t.key]}</span>
+                  </button>
+                ))}
+              </div>
+
+              {filtered.length === 0 ? (
+                <p className="py-6 text-center text-xs text-faint">No matching events in this filter.</p>
+              ) : (
+                <ol className="max-h-[55vh] space-y-2 overflow-y-auto pr-1">
+                  {filtered.map((ev) => {
+                    const clipIdNum =
+                      ev.target_type === 'clip' && ev.target_id ? Number(ev.target_id) : null;
+                    const clip = clipIdNum && Number.isFinite(clipIdNum) ? clipsById.get(clipIdNum) : undefined;
+                    const canOpen = !!(clipIdNum && onOpenInReview);
+
+                    const body = (
+                      <div className="flex w-full items-center justify-between gap-3">
+                        <div className="flex min-w-0 items-center gap-3">
+                          {clip ? (
+                            <div className="h-14 w-9 shrink-0 overflow-hidden rounded-lg border border-line bg-panel2">
+                              <img
+                                src={api.clipThumbnailUrl(clip.id, 120)}
+                                alt=""
+                                loading="lazy"
+                                className="h-full w-full object-cover"
+                              />
+                            </div>
+                          ) : null}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="text-xs font-bold text-white">{actionLabel(ev.action)}</p>
+                              {clipIdNum && (
+                                <span className="rounded bg-panel2 px-1.5 py-0.5 font-mono text-[9px] text-tally border border-line">
+                                  Clip #{clipIdNum}
+                                </span>
+                              )}
+                            </div>
+                            {clip?.title && (
+                              <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-300" title={clip.title}>
+                                {clip.title}
+                              </p>
+                            )}
+                            <p className="mt-0.5 truncate font-mono text-[10px] text-faint">
+                              {ev.target_type ? `${ev.target_type} #${ev.target_id}` : ev.action}
+                              {ev.ip_address ? ` · ${ev.ip_address}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <span className="block text-[11px] text-dim" title={new Date(ev.created_at).toLocaleString()}>
+                            {relativeTime(ev.created_at)}
+                          </span>
+                          {canOpen && (
+                            <span className="mt-1 inline-block text-[10px] font-bold text-tally">
+                              Open in Review →
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+
+                    return (
+                      <li key={ev.id}>
+                        {canOpen ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActivityFor(null);
+                              onOpenInReview!(clipIdNum!);
+                            }}
+                            className="w-full rounded-xl border border-line bg-ink px-3 py-2.5 text-left transition-colors hover:border-tally/50 hover:bg-panel2/80"
+                          >
+                            {body}
+                          </button>
+                        ) : (
+                          <div className="rounded-xl border border-line bg-ink px-3 py-2.5">
+                            {body}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+            </div>
+          );
+        })()}
       </Modal>
 
       {/* Send custom email modal */}
