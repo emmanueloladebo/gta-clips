@@ -34,7 +34,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <div className="sticky top-0 z-30 border-b border-line bg-panel/95 backdrop-blur lg:hidden">
-      <div className="grid h-14 grid-cols-[40px_1fr_40px] items-center gap-3 px-3">
+      <div className="grid h-16 grid-cols-[40px_1fr_40px] items-center gap-3 px-3">
         <div className="flex justify-start">
           {onToggleMobileMenu && (
             <button
@@ -49,7 +49,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         <div className="flex min-w-0 items-center justify-center">
-          <Logo className="h-12 w-auto" />
+          <Logo className="h-14 w-auto" />
         </div>
 
         <div className="flex justify-end">
