@@ -336,11 +336,11 @@ export const ChristmasOverlay: React.FC = () => {
         </div>
       )}
 
-      {/* Bottom-left clickable Boxing Day gift stack (visible on mobile + desktop) */}
+      {/* Bottom-left clickable Boxing Day gift stack (sits above mobile bottom nav) */}
       <button
         type="button"
         onClick={() => setBoxOpen(true)}
-        className="pointer-events-auto fixed bottom-3 left-3 flex items-end gap-2 transition-transform hover:scale-105 focus:outline-none"
+        className="pointer-events-auto fixed bottom-20 left-3 flex items-end gap-2 transition-transform hover:scale-105 focus:outline-none sm:bottom-3"
         title={result ? 'View your Boxing Day result (locked)' : 'Open the hidden Boxing Day gift box'}
       >
         <div className="relative flex items-end gap-1.5">
