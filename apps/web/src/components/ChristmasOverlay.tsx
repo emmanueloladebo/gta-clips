@@ -115,6 +115,38 @@ export const ChristmasOverlay: React.FC = () => {
           );
         })}
       </div>
+
+      {/* Boxing Day gift boxes (real SVG artwork, no emojis) */}
+      <div className="fixed bottom-3 left-3 hidden items-end gap-2 opacity-80 sm:flex">
+        <svg width="46" height="46" viewBox="0 0 48 48" fill="none" className="drop-shadow-lg">
+          <rect x="6" y="18" width="36" height="24" rx="4" fill="#b91c1c" />
+          <rect x="4" y="13" width="40" height="8" rx="2.5" fill="#dc2626" />
+          <rect x="21" y="13" width="6" height="29" fill="#fbbf24" />
+          <rect x="6" y="27" width="36" height="4" fill="#fbbf24" opacity="0.85" />
+          <path d="M24 13C20 6 12 6 14 11C15 13 20 13 24 13Z" fill="#fde68a" />
+          <path d="M24 13C28 6 36 6 34 11C33 13 28 13 24 13Z" fill="#f59e0b" />
+        </svg>
+        <svg width="32" height="32" viewBox="0 0 48 48" fill="none" className="drop-shadow-lg">
+          <rect x="6" y="18" width="36" height="24" rx="4" fill="#15803d" />
+          <rect x="4" y="13" width="40" height="8" rx="2.5" fill="#16a34a" />
+          <rect x="21" y="13" width="6" height="29" fill="#f8fafc" opacity="0.9" />
+          <path d="M24 13C20 7 13 7 15 11.5C16 13 20 13 24 13Z" fill="#e2e8f0" />
+          <path d="M24 13C28 7 35 7 33 11.5C32 13 28 13 24 13Z" fill="#cbd5e1" />
+        </svg>
+        <span className="mb-1 rounded-full border border-amber-400/35 bg-zinc-950/75 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-amber-200 backdrop-blur-sm">
+          Boxing Day
+        </span>
+      </div>
+
+      <div className="fixed bottom-3 right-3 hidden opacity-75 md:block">
+        <svg width="40" height="40" viewBox="0 0 48 48" fill="none" className="drop-shadow-lg">
+          <rect x="6" y="18" width="36" height="24" rx="4" fill="#1d4ed8" />
+          <rect x="4" y="13" width="40" height="8" rx="2.5" fill="#2563eb" />
+          <rect x="21" y="13" width="6" height="29" fill="#fde68a" />
+          <path d="M24 13C20 6 12 6 14 11C15 13 20 13 24 13Z" fill="#fef08a" />
+          <path d="M24 13C28 6 36 6 34 11C33 13 28 13 24 13Z" fill="#f59e0b" />
+        </svg>
+      </div>
     </div>
   );
 };
