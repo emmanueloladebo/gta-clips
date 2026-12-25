@@ -11,9 +11,12 @@ import {
   Palette,
   Mail,
   Zap,
+  LayoutGrid,
+  Tag,
+  Swords,
 } from 'lucide-react';
 
-export const CHANGELOG_VERSION = '2026-12-24a';
+export const CHANGELOG_VERSION = '2026-12-25';
 export const CHANGELOG_STORAGE_KEY = 'klypa_changelog_seen';
 export const CHANGELOG_STORAGE_KEY_LEGACY = 'liveclips_changelog_seen';
 
@@ -23,6 +26,38 @@ interface ChangelogModalProps {
 }
 
 const UPDATES = [
+  {
+    icon: LayoutGrid,
+    tag: 'New',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: 'Cleaner dashboard streamer grid',
+    description:
+      'The platform status section now uses a clean responsive card grid that keeps recording and live streamers right at the top, with clear status badges and last capture times.',
+  },
+  {
+    icon: Tag,
+    tag: 'New',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: 'Bottom-right guest name tags on multi-person clips',
+    description:
+      'Multi-guest clips now display small, crisp white handles in the bottom-right corner of each guest box with a soft shadow for readability — while keeping solo streams completely clean.',
+  },
+  {
+    icon: Swords,
+    tag: 'Improved',
+    tagTone: 'bg-tally/15 text-tally border-tally/30',
+    title: 'Sleeker battle points progress bar',
+    description:
+      'Trimmed down the height and font sizing of the battle bar and handle pills so the points bar sits cleanly above the video without taking up extra space.',
+  },
+  {
+    icon: Users,
+    tag: 'Improved',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: 'Stronger speaker tracking for overlapping voices',
+    description:
+      'Speaker attribution now passes exact talk seconds and turn counts alongside each voice share so multi-person conversations are separated more reliably.',
+  },
   {
     icon: Zap,
     tag: 'Improved',
