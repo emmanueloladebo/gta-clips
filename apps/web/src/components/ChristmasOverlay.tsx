@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { X, Gift, Lock, RotateCw } from 'lucide-react';
 
 interface Flake {
   x: number;
@@ -25,12 +25,65 @@ interface RibbonPiece {
   opacity: number;
 }
 
+interface MysteryReward {
+  id: string;
+  label: string;
+  detail: string;
+  won: boolean;
+  accent: string;
+}
+
+const STORAGE_KEY = 'klypa_boxing_day_2026_result';
+
+const REWARDS: MysteryReward[] = [
+  {
+    id: 'bonus_day',
+    label: 'Bonus 24h Access Pass',
+    detail: 'Screenshot this and send it to your admin to claim your Boxing Day perk.',
+    won: true,
+    accent: '#fbbf24',
+  },
+  {
+    id: 'priority_clip',
+    label: 'Priority Clip Shoutout',
+    detail: 'Screenshot this to unlock a featured spot for your next viral clip.',
+    won: true,
+    accent: '#34d399',
+  },
+  {
+    id: 'try_again',
+    label: 'Empty Ribbon Box',
+    detail: 'No prize inside this time — better luck next holiday!',
+    won: false,
+    accent: '#94a3b8',
+  },
+  {
+    id: 'double_luck',
+    label: 'Holiday Streak Badge',
+    detail: 'You found the hidden Boxing Day gem! Save a screenshot for bragging rights.',
+    won: true,
+    accent: '#38bdf8',
+  },
+];
+
 const LIGHT_COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#f8fafc', '#fb7185', '#fde68a'];
 const RIBBON_COLORS = ['#f59e0b', '#fbbf24', '#ef4444', '#22c55e', '#38bdf8', '#fde68a'];
 
 export const ChristmasOverlay: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [bannerOpen, setBannerOpen] = useState(true);
+  const [boxOpen, setBoxOpen] = useState(false);
+  const [spinning, setSpinning] = useState(false);
+  const [spinText, setSpinText] = useState('Ready to unwrap');
+  const [result, setResult] = useState<MysteryReward | null>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (!saved) return null;
+      return JSON.parse(saved) as MysteryReward;
+    } catch {
+      return null;
+    }
+  });
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -82,7 +135,6 @@ export const ChristmasOverlay: React.FC = () => {
     const draw = () => {
       ctx.clearRect(0, 0, width, height);
 
-      // Soft snowfall
       for (const f of flakes) {
         f.sway += f.swaySpeed;
         f.x += f.vx + Math.sin(f.sway) * 0.28;
@@ -106,7 +158,6 @@ export const ChristmasOverlay: React.FC = () => {
         ctx.fill();
       }
 
-      // Boxing Day ribbon confetti
       for (const r of ribbons) {
         r.x += r.vx;
         r.y += r.vy;
@@ -138,12 +189,36 @@ export const ChristmasOverlay: React.FC = () => {
     };
   }, []);
 
+  const handleSpin = () => {
+    if (result || spinning) return;
+    setSpinning(true);
+    let ticks = 0;
+    const totalTicks = 18;
+    const timer = window.setInterval(() => {
+      const preview = REWARDS[ticks % REWARDS.length];
+      setSpinText(preview.label);
+      ticks += 1;
+      if (ticks >= totalTicks) {
+        window.clearInterval(timer);
+        const picked = REWARDS[Math.floor(Math.random() * REWARDS.length)];
+        setResult(picked);
+        setSpinText(picked.label);
+        setSpinning(false);
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(picked));
+        } catch {
+          // ignore storage restrictions
+        }
+      }
+    }, 110);
+  };
+
   const bulbs = Array.from({ length: 24 }, (_, i) => i);
 
   return (
     <div
       className="pointer-events-none fixed inset-0 z-40 overflow-hidden"
-      aria-hidden="true"
+      aria-hidden="false"
     >
       {/* Subtle canvas snowfall + Boxing Day ribbon confetti */}
       <canvas ref={canvasRef} className="h-full w-full opacity-90" />
@@ -186,7 +261,7 @@ export const ChristmasOverlay: React.FC = () => {
               Happy Boxing Day
             </span>
             <span className="hidden text-[11px] text-zinc-400 sm:inline">
-              · Unwrap your top clips
+              · Tap a gift box below
             </span>
             <button
               type="button"
@@ -200,10 +275,15 @@ export const ChristmasOverlay: React.FC = () => {
         </div>
       )}
 
-      {/* Bottom-left stacked Boxing Day gifts with warm glow */}
-      <div className="fixed bottom-3 left-3 hidden items-end gap-2 sm:flex">
+      {/* Bottom-left clickable Boxing Day gift stack */}
+      <button
+        type="button"
+        onClick={() => setBoxOpen(true)}
+        className="pointer-events-auto fixed bottom-3 left-3 hidden items-end gap-2 transition-transform hover:scale-105 sm:flex focus:outline-none"
+        title={result ? 'View your Boxing Day result (locked)' : 'Open the hidden Boxing Day gift box'}
+      >
         <div className="relative flex items-end gap-1.5">
-          <div className="absolute -inset-2 rounded-full bg-amber-500/15 blur-xl" />
+          <div className="absolute -inset-2 rounded-full bg-amber-500/20 blur-xl" />
           <svg width="64" height="64" viewBox="0 0 48 48" fill="none" className="relative drop-shadow-2xl">
             <rect x="6" y="18" width="36" height="24" rx="4" fill="#b91c1c" />
             <rect x="4" y="13" width="40" height="8" rx="2.5" fill="#dc2626" />
@@ -221,12 +301,17 @@ export const ChristmasOverlay: React.FC = () => {
             <path d="M24 13C28 7 35 7 33 11.5C32 13 28 13 24 13Z" fill="#cbd5e1" />
           </svg>
         </div>
-      </div>
+      </button>
 
-      {/* Bottom-right stacked Boxing Day gift with gold glow */}
-      <div className="fixed bottom-3 right-3 hidden items-end gap-1.5 md:flex">
+      {/* Bottom-right clickable Boxing Day gift */}
+      <button
+        type="button"
+        onClick={() => setBoxOpen(true)}
+        className="pointer-events-auto fixed bottom-3 right-3 hidden items-end transition-transform hover:scale-105 md:flex focus:outline-none"
+        title={result ? 'View your Boxing Day result (locked)' : 'Open the hidden Boxing Day gift box'}
+      >
         <div className="relative flex items-end">
-          <div className="absolute -inset-2 rounded-full bg-blue-500/15 blur-xl" />
+          <div className="absolute -inset-2 rounded-full bg-blue-500/20 blur-xl" />
           <svg width="58" height="58" viewBox="0 0 48 48" fill="none" className="relative drop-shadow-2xl">
             <rect x="6" y="18" width="36" height="24" rx="4" fill="#1d4ed8" />
             <rect x="4" y="13" width="40" height="8" rx="2.5" fill="#2563eb" />
@@ -236,7 +321,65 @@ export const ChristmasOverlay: React.FC = () => {
             <path d="M24 13C28 6 36 6 34 11C33 13 28 13 24 13Z" fill="#f59e0b" />
           </svg>
         </div>
-      </div>
+      </button>
+
+      {/* Mystery Box Spinner Modal (locked after one attempt) */}
+      {boxOpen && (
+        <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-2xl border border-amber-400/30 bg-zinc-950 p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300 border border-amber-400/30">
+                  <Gift className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-white">Boxing Day Mystery Box</h3>
+                  <p className="text-[11px] text-zinc-400">One unwrap per browser · locked after spin</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBoxOpen(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-900 hover:text-white"
+                aria-label="Close mystery box"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-5 rounded-xl border border-zinc-800 bg-zinc-900/80 p-5 text-center">
+              {result ? (
+                <div className="space-y-2">
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-950 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    <Lock className="h-3 w-3" /> Locked
+                  </div>
+                  <p className="text-base font-extrabold" style={{ color: result.accent }}>
+                    {result.label}
+                  </p>
+                  <p className="text-xs leading-relaxed text-zinc-400">{result.detail}</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex h-12 items-center justify-center rounded-lg border border-dashed border-amber-400/35 bg-zinc-950/70 px-3">
+                    <span className={`text-sm font-bold ${spinning ? 'text-amber-300 animate-pulse' : 'text-zinc-200'}`}>
+                      {spinText}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSpin}
+                    disabled={spinning}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-extrabold text-zinc-950 transition-colors hover:bg-amber-400 disabled:opacity-60"
+                  >
+                    <RotateCw className={`h-3.5 w-3.5 ${spinning ? 'animate-spin' : ''}`} />
+                    {spinning ? 'Unwrapping…' : 'Spin & Unwrap Box'}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
