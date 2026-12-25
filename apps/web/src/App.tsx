@@ -24,6 +24,7 @@ import { StorageView } from './components/StorageView';
 import { SettingsView } from './components/SettingsView';
 import { LoginModal } from './components/LoginModal';
 import { ChangelogModal, CHANGELOG_STORAGE_KEY, CHANGELOG_STORAGE_KEY_LEGACY, CHANGELOG_VERSION } from './components/ChangelogModal';
+import { ChristmasOverlay } from './components/ChristmasOverlay';
 import { ThemeToggle, Theme } from './components/ThemeToggle';
 import { Badge } from './ui';
 
@@ -602,6 +603,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-canvas relative flex min-h-screen text-slate-100">
+      <ChristmasOverlay />
       <Sidebar
         currentTab={currentTab}
         onTabChange={setCurrentTab}
