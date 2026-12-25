@@ -238,6 +238,51 @@ export const ChristmasOverlay: React.FC = () => {
       {/* Subtle canvas snowfall + Boxing Day ribbon confetti */}
       <canvas ref={canvasRef} className="h-full w-full opacity-90" />
 
+      {/* Thick snow frame around the dashboard edges */}
+      <div
+        className="pointer-events-none fixed inset-0 z-30"
+        style={{
+          boxShadow:
+            'inset 0 18px 28px -8px rgba(241, 245, 249, 0.28), inset 0 -22px 32px -8px rgba(241, 245, 249, 0.32), inset 16px 0 26px -10px rgba(226, 232, 240, 0.22), inset -16px 0 26px -10px rgba(226, 232, 240, 0.22)',
+        }}
+      />
+      {/* Top snowdrift ledge */}
+      <svg
+        viewBox="0 0 1440 44"
+        preserveAspectRatio="none"
+        className="pointer-events-none fixed inset-x-0 top-0 z-30 h-6 w-full opacity-80 sm:h-7"
+      >
+        <path
+          d="M0,0 L1440,0 L1440,18 C1390,30 1330,10 1270,22 C1210,34 1150,12 1080,24 C1010,36 940,14 870,26 C800,38 730,12 660,24 C590,36 520,10 450,22 C380,34 310,14 240,26 C170,38 90,12 0,24 Z"
+          fill="url(#snowTopGrad)"
+        />
+        <defs>
+          <linearGradient id="snowTopGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.95" />
+            <stop offset="70%" stopColor="#e2e8f0" stopOpacity="0.65" />
+            <stop offset="100%" stopColor="#cbd5e1" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+      </svg>
+      {/* Bottom snowbank ledge */}
+      <svg
+        viewBox="0 0 1440 52"
+        preserveAspectRatio="none"
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-30 h-7 w-full opacity-85 sm:h-9"
+      >
+        <path
+          d="M0,52 L1440,52 L1440,22 C1360,8 1280,32 1190,18 C1100,6 1020,30 930,16 C840,4 760,28 670,18 C580,8 490,32 400,20 C310,8 220,30 130,18 C70,10 30,22 0,28 Z"
+          fill="url(#snowBottomGrad)"
+        />
+        <defs>
+          <linearGradient id="snowBottomGrad" x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stopColor="#f8fafc" stopOpacity="0.95" />
+            <stop offset="65%" stopColor="#e2e8f0" stopOpacity="0.6" />
+            <stop offset="100%" stopColor="#cbd5e1" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+      </svg>
+
       {/* Delicate top fairy-light strand */}
       <div className="fixed inset-x-0 top-0 h-5 flex items-start justify-around overflow-hidden opacity-80">
         {bulbs.map((i) => {
