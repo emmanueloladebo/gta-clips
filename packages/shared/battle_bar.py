@@ -27,15 +27,15 @@ logger = logging.getLogger("battle_bar")
 
 # Canvas geometry (1080x1920 reference). Every dimension is scaled by the bar
 # width so the bar keeps the same visual weight inside inset layouts.
-BAR_HEIGHT = 68
-BAR_RADIUS = 30
-SCORE_FONT = 40
-PILL_FONT = 21
-EDGE_PAD = 44
-PILL_GAP = 8
-PILL_HEIGHT = 44
-HANDLE_PILL_PAD = 18
-SPLIT_LINE = 3
+BAR_HEIGHT = 48
+BAR_RADIUS = 24
+SCORE_FONT = 30
+PILL_FONT = 18
+EDGE_PAD = 36
+PILL_GAP = 6
+PILL_HEIGHT = 34
+HANDLE_PILL_PAD = 14
+SPLIT_LINE = 2
 
 # A two-sided bar keeps the trailing side from collapsing into a sliver.
 SHARE_MIN = 0.32
