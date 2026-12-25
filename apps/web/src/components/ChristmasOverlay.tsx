@@ -34,7 +34,7 @@ interface MysteryReward {
   weight: number;
 }
 
-const STORAGE_KEY = 'klypa_boxing_day_2026_result';
+const STORAGE_KEY = 'klypa_boxing_day_2026_v2';
 
 const REWARDS: MysteryReward[] = [
   {
