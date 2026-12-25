@@ -95,6 +95,8 @@ def build_speaker_directive(
 
     for idx, s in enumerate(stats):
         pct = int(round(s["share"] * 100))
+        turns = int(s.get("turns") or 0)
+        turn_note = f", {turns} turn{'s' if turns != 1 else ''}" if turns else ""
         if idx == 0 and not clean_cohosts:
             guess = f'most likely "{host}" (largest talk share — verify from context, never force if a guest is speaking)'
         elif clean_cohosts:
@@ -104,7 +106,7 @@ def build_speaker_directive(
             )
         else:
             guess = "a co-host / guest (name unknown — infer it only if they are addressed by name)"
-        lines.append(f"- Speaker {s['speaker_id']}: ~{pct}% of talking time -> {guess}")
+        lines.append(f"- Speaker {s['speaker_id']}: ~{pct}% of talking time ({s['talk_seconds']}s{turn_note}) -> {guess}")
 
     if len(stats) == 1:
         if clean_cohosts:
