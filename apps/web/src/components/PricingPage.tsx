@@ -118,20 +118,28 @@ export const PricingPage: React.FC<PricingPageProps> = ({
     <div className="app-canvas min-h-screen">
       {/* Top nav */}
       <header className="sticky top-0 z-30 border-b border-line bg-panel/90 backdrop-blur supports-[backdrop-filter]:bg-panel/80">
-        <div className="mx-auto flex h-[64px] max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
-          <Logo className="h-14 w-auto" />
-          <nav className="hidden items-center gap-6 text-xs font-semibold text-dim sm:flex">
-            <button type="button" onClick={() => scrollTo('how-it-works')} className="hover:text-white">
+        <div className="mx-auto flex h-[68px] max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+          <a href="#/" className="flex items-center shrink-0" aria-label="Klypa home">
+            <Logo className="h-12 w-auto sm:h-14" />
+          </a>
+          <nav className="hidden items-center gap-5 text-xs font-semibold text-dim md:flex">
+            <button type="button" onClick={() => scrollTo('how-it-works')} className="transition-colors hover:text-white">
               How it works
             </button>
-            <button type="button" onClick={() => scrollTo('pricing')} className="hover:text-white">
+            <button type="button" onClick={() => scrollTo('features')} className="transition-colors hover:text-white">
+              Features
+            </button>
+            <button type="button" onClick={() => scrollTo('pricing')} className="transition-colors hover:text-white">
               Pricing
             </button>
-            <button type="button" onClick={() => scrollTo('faq')} className="hover:text-white">
+            <button type="button" onClick={() => scrollTo('faq')} className="transition-colors hover:text-white">
               FAQ
             </button>
-            <a href="#/status" className="hover:text-white">
+            <a href="#/status" className="transition-colors hover:text-white">
               Status
+            </a>
+            <a href="#/support" className="transition-colors hover:text-white">
+              Support
             </a>
           </nav>
           <div className="flex items-center gap-2">
@@ -139,24 +147,41 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             <button
               type="button"
               onClick={onSignIn}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel2 px-3.5 py-2 text-xs font-semibold text-dim transition-colors hover:border-lineS hover:text-white sm:px-4 sm:text-sm"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel2 px-3 py-2 text-xs font-semibold text-dim transition-colors hover:border-lineS hover:text-white sm:px-3.5"
             >
               Sign in
-              <ArrowRight className="hidden h-3.5 w-3.5 sm:block" />
             </button>
+            {!isAuthenticated && (
+              <button
+                type="button"
+                onClick={onSignIn}
+                className="hidden items-center gap-1.5 rounded-xl bg-tally px-3.5 py-2 text-xs font-bold text-[#150a12] shadow-glow transition-colors hover:bg-tally-dim sm:inline-flex"
+              >
+                Start free trial
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       {/* Hero */}
-      <section className="mx-auto max-w-6xl px-4 pb-10 pt-10 sm:px-6 sm:pt-14">
-        <div className="grid gap-8 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
+      <section className="relative overflow-hidden">
+        <div
+          className="pointer-events-none absolute -top-28 left-1/2 h-[420px] w-[780px] -translate-x-1/2 rounded-full opacity-25 blur-[110px]"
+          style={{
+            background: 'radial-gradient(circle, rgba(255,74,45,0.55) 0%, rgba(168,85,247,0.35) 55%, rgba(0,0,0,0) 80%)',
+          }}
+          aria-hidden="true"
+        />
+        <div className="relative mx-auto max-w-6xl px-4 pb-12 pt-10 sm:px-6 sm:pt-16">
+          <div className="grid gap-10 lg:grid-cols-[1.08fr_0.92fr] lg:items-center">
           <div>
             <span className="inline-flex items-center gap-2 rounded-full border border-accent/25 bg-accent/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
               <span className="h-1.5 w-1.5 rounded-full bg-tally animate-pulse-soft" />
               Live &amp; VOD clipping platform
             </span>
-            <h1 className="mt-5 font-display text-[32px] font-bold leading-[1.05] tracking-[-0.035em] text-white sm:text-[44px] lg:text-[48px]">
+            <h1 className="mt-5 font-display text-[34px] font-bold leading-[1.03] tracking-[-0.035em] text-white sm:text-[46px] lg:text-[54px]">
               Live streams in.
               <br />
               <span className="text-tally">Clips worth posting</span> out.
@@ -166,11 +191,11 @@ export const PricingPage: React.FC<PricingPageProps> = ({
               them into ready-to-download clips. Create an account and get a free 24-hour trial with one
               streamer, then pay for {periodDays} days at a time — nothing renews automatically.
             </p>
-            <div className="mt-6 flex flex-wrap items-center gap-3">
+            <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
               <button
                 type="button"
                 onClick={onSignIn}
-                className="inline-flex items-center gap-2 rounded-xl bg-tally px-5 py-3 text-sm font-bold text-[#150a12] shadow-glow transition-colors hover:bg-tally-dim"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-tally px-6 py-3.5 text-sm font-bold text-[#150a12] shadow-glow transition-colors hover:bg-tally-dim sm:w-auto"
               >
                 Start 24-hour trial
                 <ArrowRight className="h-4 w-4" />
@@ -178,7 +203,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
               <button
                 type="button"
                 onClick={() => scrollTo('pricing')}
-                className="inline-flex items-center gap-2 rounded-xl border border-line bg-panel px-5 py-3 text-sm font-semibold text-white transition-colors hover:border-lineS"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-line bg-panel px-6 py-3.5 text-sm font-semibold text-white transition-colors hover:border-lineS sm:w-auto"
               >
                 View plans
               </button>
@@ -236,6 +261,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             </div>
           </div>
         </div>
+        </div>
       </section>
 
       {/* How it works */}
@@ -281,7 +307,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
               );
             })}
           </div>
-          <div className="mt-6 grid gap-3 sm:grid-cols-3">
+          <div id="features" className="mt-6 grid scroll-mt-24 gap-3 sm:grid-cols-3">
             {[
               { icon: Zap, title: 'Live battle bar', desc: 'TikTok battles show a live score overlay.' },
               { icon: Search, title: 'Search segments', desc: 'Find a line and cut your own clip.' },
