@@ -120,7 +120,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
       <header className="sticky top-0 z-30 border-b border-line bg-panel/90 backdrop-blur supports-[backdrop-filter]:bg-panel/80">
         <div className="mx-auto flex h-[68px] max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
           <a href="#/" className="flex items-center shrink-0" aria-label="Klypa home">
-            <Logo className="h-12 w-auto sm:h-14" />
+            <Logo className="h-16 w-auto" />
           </a>
           <nav className="hidden items-center gap-5 text-xs font-semibold text-dim md:flex">
             <button type="button" onClick={() => scrollTo('how-it-works')} className="transition-colors hover:text-white">
