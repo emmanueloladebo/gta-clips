@@ -250,6 +250,8 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                   setSearchQuery('');
                   setStatusFilter('all');
                   setScoreFilter('all');
+                  setPostingScoreFilter('all');
+                  setSortBy('newest');
                 }}
                 className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-line bg-panel2 text-dim transition-colors hover:text-white"
                 title="Back to all streamers"
@@ -263,14 +265,14 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
               <Badge tone={platformTone(activeCollection.platform).tone}>
                 {platformTone(activeCollection.platform).label}
               </Badge>
-              <div className="relative">
+              <div className="relative w-full sm:w-auto">
                 <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search clip headlines…"
-                  className={`${inputCls} w-52 pl-8`}
+                  className={`${inputCls} w-full pl-8 sm:w-52`}
                 />
               </div>
               <select
@@ -346,10 +348,27 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
         )}
 
         {filteredClips.length === 0 ? (
-          <div className={`${cardCls} px-6 py-16 text-center text-sm text-dim`}>
-            {activeCollection.clips.length === 0
-              ? `No clips in ${activeCollection.displayName}'s collection right now.`
-              : `No clips match your filter for ${activeCollection.displayName}.`}
+          <div className={`${cardCls} flex flex-col items-center justify-center gap-3 px-6 py-16 text-center text-sm text-dim`}>
+            <p>
+              {activeCollection.clips.length === 0
+                ? `No clips in ${activeCollection.displayName}'s collection right now.`
+                : `No clips match your filter for ${activeCollection.displayName}.`}
+            </p>
+            {activeCollection.clips.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setStatusFilter('all');
+                  setScoreFilter('all');
+                  setPostingScoreFilter('all');
+                  setSortBy('newest');
+                }}
+                className="rounded-xl border border-line bg-panel2 px-4 py-2 text-xs font-bold text-white transition-colors hover:border-tally/50 hover:text-tally"
+              >
+                Reset filters
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
