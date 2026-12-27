@@ -14,9 +14,12 @@ import {
   LayoutGrid,
   Tag,
   Swords,
+  Smartphone,
+  ShieldCheck,
+  Maximize2,
 } from 'lucide-react';
 
-export const CHANGELOG_VERSION = '2026-12-25';
+export const CHANGELOG_VERSION = '2026-12-27';
 export const CHANGELOG_STORAGE_KEY = 'klypa_changelog_seen';
 export const CHANGELOG_STORAGE_KEY_LEGACY = 'liveclips_changelog_seen';
 
@@ -26,6 +29,38 @@ interface ChangelogModalProps {
 }
 
 const UPDATES = [
+  {
+    icon: Maximize2,
+    tag: 'New',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: 'Faster skimming & quick preview in Collections',
+    description:
+      'Collection cards now show clear Headline, Prompt, and Caption copy buttons alongside the layout tag and Ready-to-Post score. Tap Preview on any thumbnail to watch the clip and copy its text in a popup without losing your place.',
+  },
+  {
+    icon: ShieldCheck,
+    tag: 'Fixed',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: 'Fixed damaged downloads & out-of-sync audio',
+    description:
+      'Clip downloads now write safely to a temporary file before serving and use frame-accurate trimming so audio and video stay in sync with no freezes. Admin downloads always serve the untouched original file.',
+  },
+  {
+    icon: Smartphone,
+    tag: 'New',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: 'Install Klypa as an app (PWA)',
+    description:
+      'You can now install Klypa right to your phone or desktop home screen for full-screen access and faster loading. Includes an install popup on Android/Chrome/Edge and a quick Add to Home Screen tip on iOS Safari.',
+  },
+  {
+    icon: Tag,
+    tag: 'New',
+    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+    title: 'One-click Content Focus presets',
+    description:
+      'Adding or editing a streamer now includes quick preset chips like Relationships & Dating, Comedy & Cruise, Gist & Drama, and Battles & Co-Host so you can fill the Content Focus field in one click.',
+  },
   {
     icon: LayoutGrid,
     tag: 'New',
