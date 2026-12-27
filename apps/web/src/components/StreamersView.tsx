@@ -32,6 +32,17 @@ type StreamerPlatform = 'twitch' | 'tiktok' | 'youtube';
 const defaultLayoutFor = (platform: StreamerPlatform): ClipLayout =>
   platform === 'twitch' || platform === 'youtube' ? 'switch_default' : 'square';
 
+const CONTENT_FOCUS_PRESETS = [
+  { label: 'Relationships & Dating', value: 'love, relationships and dating advice' },
+  { label: 'Comedy & Cruise', value: 'comedy, cruise, banter and funny reactions' },
+  { label: 'Gist & Drama', value: 'gist, drama, hot takes and arguments' },
+  { label: 'Battles & Co-Host', value: 'battles, co-host banter, trash talk and wild reactions' },
+  { label: 'Lifestyle & IRL', value: 'lifestyle, IRL hangouts, everyday stories and vlogs' },
+  { label: 'Gaming & RP', value: 'gaming, GTA RP, funny moments and hype reactions' },
+  { label: 'News & Debates', value: 'news, pop culture, politics and heated debates' },
+  { label: 'Music & Vibes', value: 'music, freestyles, studio sessions and vibes' },
+];
+
 const channelInputLabel = (platform: StreamerPlatform): string =>
   platform === 'tiktok'
     ? 'TikTok Username or Link'
@@ -993,7 +1004,26 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
               onChange={(e) => setContentFocus(e.target.value)}
               className={inputCls}
             />
-            <p className="text-[11px] text-faint mt-1">Guides the AI on what this streamer talks about so it picks better moments.</p>
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {CONTENT_FOCUS_PRESETS.map((preset) => {
+                const active = contentFocus.trim().toLowerCase() === preset.value.toLowerCase();
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setContentFocus(active ? '' : preset.value)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
+                      active
+                        ? 'bg-accent/20 text-accent border-accent/40'
+                        : 'bg-surface2 text-muted border-line hover:text-ink hover:border-line-strong'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-faint mt-1.5">Pick a preset or type your own to guide the AI on what this streamer talks about.</p>
           </div>
 
           <div>
@@ -1188,6 +1218,25 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
               onChange={(e) => setEditContentFocus(e.target.value)}
               className={inputCls}
             />
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {CONTENT_FOCUS_PRESETS.map((preset) => {
+                const active = editContentFocus.trim().toLowerCase() === preset.value.toLowerCase();
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setEditContentFocus(active ? '' : preset.value)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
+                      active
+                        ? 'bg-accent/20 text-accent border-accent/40'
+                        : 'bg-surface2 text-muted border-line hover:text-ink hover:border-line-strong'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div>
