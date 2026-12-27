@@ -30,6 +30,7 @@ interface ChangelogModalProps {
 
 const UPDATES = [
   {
+    date: 'Dec 27, 2026',
     icon: Maximize2,
     tag: 'New',
     tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
@@ -38,22 +39,25 @@ const UPDATES = [
       'Collection cards now show clear Headline, Prompt, and Caption copy buttons alongside the layout tag and Ready-to-Post score. Tap Preview on any thumbnail to watch the clip and copy its text in a popup without losing your place.',
   },
   {
+    date: 'Dec 27, 2026',
     icon: ShieldCheck,
     tag: 'Fixed',
-    tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-    title: 'Fixed damaged downloads & out-of-sync audio',
+    tagTone: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+    title: 'Smoother downloads & locked audio sync',
     description:
-      'Clip downloads now write safely to a temporary file before serving and use frame-accurate trimming so audio and video stay in sync with no freezes. Admin downloads always serve the untouched original file.',
+      'Fixed an issue where some downloaded clips could freeze or lose audio sync in the middle. Downloads now play cleanly from start to finish.',
   },
   {
+    date: 'Dec 27, 2026',
     icon: Smartphone,
     tag: 'New',
     tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
     title: 'Install Klypa as an app (PWA)',
     description:
-      'You can now install Klypa right to your phone or desktop home screen for full-screen access and faster loading. Includes an install popup on Android/Chrome/Edge and a quick Add to Home Screen tip on iOS Safari.',
+      'You can now install Klypa right to your phone or desktop home screen for full-screen access and faster loading. Includes an install popup on Android, Chrome, and Edge plus a quick Add to Home Screen tip on iOS Safari.',
   },
   {
+    date: 'Dec 27, 2026',
     icon: Tag,
     tag: 'New',
     tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
@@ -62,6 +66,7 @@ const UPDATES = [
       'Adding or editing a streamer now includes quick preset chips like Relationships & Dating, Comedy & Cruise, Gist & Drama, and Battles & Co-Host so you can fill the Content Focus field in one click.',
   },
   {
+    date: 'Dec 25, 2026',
     icon: LayoutGrid,
     tag: 'New',
     tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
@@ -70,6 +75,7 @@ const UPDATES = [
       'The platform status section now uses a clean responsive card grid that keeps recording and live streamers right at the top, with clear status badges and last capture times.',
   },
   {
+    date: 'Dec 25, 2026',
     icon: Tag,
     tag: 'New',
     tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
@@ -78,6 +84,7 @@ const UPDATES = [
       'Multi-guest clips now display small, crisp white handles in the bottom-right corner of each guest box with a soft shadow for readability — while keeping solo streams completely clean.',
   },
   {
+    date: 'Dec 25, 2026',
     icon: Swords,
     tag: 'Improved',
     tagTone: 'bg-tally/15 text-tally border-tally/30',
@@ -86,30 +93,34 @@ const UPDATES = [
       'Trimmed down the height and font sizing of the battle bar and handle pills so the points bar sits cleanly above the video without taking up extra space.',
   },
   {
+    date: 'Dec 25, 2026',
     icon: Users,
     tag: 'Improved',
     tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
     title: 'Stronger speaker tracking for overlapping voices',
     description:
-      'Speaker attribution now passes exact talk seconds and turn counts alongside each voice share so multi-person conversations are separated more reliably.',
+      'Speaker attribution now separates multi-person conversations more reliably so headlines credit the right person.',
   },
   {
+    date: 'Dec 22, 2026',
     icon: Zap,
     tag: 'Improved',
     tagTone: 'bg-tally/15 text-tally border-tally/30',
     title: 'Clip rendering is now ultra fast',
     description:
-      'Clips now render with the ultrafast encoder preset, cutting render time by about 4.5x while keeping the same visual quality. Playback previews are also built on demand instead of for every clip, so fresh clips reach your review queue much faster.',
+      'Clips now render much faster while keeping the same visual quality, so fresh clips reach your collection sooner.',
   },
   {
+    date: 'Dec 22, 2026',
     icon: Palette,
     tag: 'New',
     tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
     title: '6 headline style templates & sharper text',
     description:
-      'Pick from Classic White, Dark Glass, Creator Stroke, Highlight Yellow, Hot Red, or TikTok Hug inside Review Station. Headlines now render at 2x resolution with a locked text baseline and pixel-width wrapping so letters look clean and balanced.',
+      'Pick from Classic White, Dark Glass, Creator Stroke, Highlight Yellow, Hot Red, or TikTok Hug inside Review Station. Headlines now render sharper with cleaner spacing and wrapping.',
   },
   {
+    date: 'Dec 20, 2026',
     icon: FileText,
     tag: 'New',
     tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
@@ -118,22 +129,25 @@ const UPDATES = [
       'The old Hashtags button has been replaced with Transcript Prompt in Collections and Review. One tap copies the clip’s word-for-word transcript (with pause markers), the lines right before and after it, and a Nigerian clipper prompt that gives you 3 headline angles and a hashtag-free caption.',
   },
   {
+    date: 'Dec 18, 2026',
     icon: Mail,
     tag: 'New',
     tagTone: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
-    title: 'Cleaner emails, trial reminders & custom messages',
+    title: 'Cleaner emails & trial reminders',
     description:
-      'Emails now use a cleaner, modern layout across desktop and mobile. Trial accounts receive one-time heads-up reminders at 12 hours, 6 hours, and 30 minutes left, and admins can send custom announcements directly from Team & access.',
+      'Emails now use a cleaner, modern layout across desktop and mobile. Trial accounts receive one-time heads-up reminders at 12 hours, 6 hours, and 30 minutes left.',
   },
   {
+    date: 'Dec 16, 2026',
     icon: Users,
     tag: 'Fixed',
     tagTone: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
     title: 'Cleaner speaker names & disconnected guest handling',
     description:
-      'Removed leaked example names so unrelated streamer names can no longer appear on clips. Guest names are now checked against the actual transcript before saving, and guest swaps inside a segment are handled cleanly.',
+      'Guest names are now checked against the actual transcript before saving, and guest swaps inside a segment are handled cleanly so unrelated names do not appear on clips.',
   },
   {
+    date: 'Dec 16, 2026',
     icon: UserCheck,
     tag: 'Fixed',
     tagTone: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
@@ -142,14 +156,16 @@ const UPDATES = [
       'Updating a streamer’s pronoun/gender setting now persists on refresh instead of resetting back to auto.',
   },
   {
+    date: 'Dec 15, 2026',
     icon: Mic,
     tag: 'Fixed',
     tagTone: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
     title: 'Fewer dropped segments on timeouts or Yoruba speech',
     description:
-      'Transcription now retries timeouts automatically, compresses audio for backup transcription, and falls back smoothly when the main engine times out so fewer live moments are lost.',
+      'Transcription now retries timeouts automatically and falls back smoothly when needed so fewer live moments are lost.',
   },
   {
+    date: 'Dec 15, 2026',
     icon: Scissors,
     tag: 'Improved',
     tagTone: 'bg-tally/15 text-tally border-tally/30',
@@ -158,6 +174,7 @@ const UPDATES = [
       'Clips now keep a bit more breathing room at the end before snapping to a finished sentence, so jokes, reactions, and stories finish naturally.',
   },
   {
+    date: 'Dec 14, 2026',
     icon: PenLine,
     tag: 'Improved',
     tagTone: 'bg-tally/15 text-tally border-tally/30',
@@ -211,14 +228,17 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({ open, onClose })
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-panel text-white">
                   <Icon className="h-4 w-4" />
                 </div>
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-bold text-white">{item.title}</h3>
-                    <span
-                      className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${item.tagTone}`}
-                    >
-                      {item.tag}
-                    </span>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-bold text-white">{item.title}</h3>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${item.tagTone}`}
+                      >
+                        {item.tag}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-faint whitespace-nowrap">{item.date}</span>
                   </div>
                   <p className="text-xs leading-relaxed text-dim">{item.description}</p>
                 </div>
