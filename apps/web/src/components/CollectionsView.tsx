@@ -8,11 +8,13 @@ import {
   Clock,
   Film,
   ChevronRight,
-  Sparkles,
+  Flame,
   Trash2,
   Copy,
   FileText,
   Type,
+  X,
+  Maximize2,
 } from 'lucide-react';
 import { Clip, Streamer, clipLayoutLabel, clipLayoutAspect } from '../types';
 import { api } from '../api';
@@ -61,6 +63,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
   const [postingScoreFilter, setPostingScoreFilter] = useState<PostingScoreFilterKey>('all');
   const [sortBy, setSortBy] = useState<'newest' | 'score' | 'posting'>('newest');
   const [playingClipId, setPlayingClipId] = useState<number | null>(null);
+  const [previewClip, setPreviewClip] = useState<Clip | null>(null);
   const [selectedClipIds, setSelectedClipIds] = useState<number[]>([]);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -428,76 +431,101 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                         className={`absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold tabular-nums ${scoreTone(clip.score)}`}
                         title={`AI virality score ${Math.round(clip.score)}/100`}
                       >
-                        <Sparkles className="h-3 w-3" />
+                        <Flame className="h-3 w-3" />
                         {Math.round(clip.score)}
                       </div>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => { setPreviewClip(clip); api.markClipViewed(clip.id); }}
+                      title="Quick preview popup"
+                      className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-white transition-colors hover:bg-black/95"
+                    >
+                      <Maximize2 className="h-3 w-3" />
+                      Preview
+                    </button>
                     <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1 rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-bold text-white">
                       <Clock className="h-3 w-3" />
                       {Math.round(clip.duration_seconds)}s
                     </div>
                   </div>
 
-                  <div className="flex flex-1 flex-col justify-between gap-3 p-4">
+                  <div className="flex flex-1 flex-col justify-between gap-2.5 p-3.5">
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] text-faint">
-                        <span className="font-semibold text-tally">{activeCollection.displayName}</span>
-                        <span>{clipLayoutLabel(clip.clip_layout)}</span>
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-faint">
+                        <span className="truncate font-semibold text-tally">{activeCollection.displayName}</span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {typeof clip.ready_to_post_score === 'number' && (
+                            <span
+                              className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 tabular-nums"
+                              title="Ready-to-Post score"
+                            >
+                              Post {Math.round(clip.ready_to_post_score)}
+                            </span>
+                          )}
+                          <span className="rounded-md border border-line bg-panel2 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                            {clipLayoutLabel(clip.clip_layout)}
+                          </span>
+                        </div>
                       </div>
-                      <h3 className="line-clamp-3 text-xs font-semibold leading-snug text-white" title={clip.title}>
+                      <h3 className="line-clamp-2 text-[13px] font-semibold leading-snug text-white" title={clip.title}>
                         {clip.title}
                       </h3>
                       {clip.context_summary && (
-                        <p className="line-clamp-2 text-[11px] leading-relaxed text-dim" title={clip.context_summary}>
+                        <p className="line-clamp-2 text-[11px] leading-relaxed text-slate-300/85" title={clip.context_summary}>
                           {clip.context_summary}
                         </p>
                       )}
-                      <p className="text-[11px] text-faint">{new Date(clip.created_at).toLocaleString()}</p>
+                      <p className="text-[10px] text-faint">{new Date(clip.created_at).toLocaleString()}</p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-                      <a
-                        href={api.clipDownloadUrl(clip.id)}
-                        download
-                        className="button-contrast inline-flex min-w-[7rem] flex-1 items-center justify-center gap-1.5 rounded-xl bg-tally px-3 py-2 text-xs font-bold transition-colors hover:bg-tally-dim"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        Download
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => copyText('Caption', [clip.description, clip.tags].filter(Boolean).join('\n\n'))}
-                        title="Copy caption and hashtags"
-                        className="inline-flex min-w-[2.75rem] flex-1 items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-2 py-2 text-[11px] font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white sm:flex-none sm:px-2.5 sm:text-xs"
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                        <span className="sm:hidden">Caption</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => copyText('Headline', clip.title)}
-                        title="Copy headline"
-                        className="inline-flex min-w-[2.75rem] flex-1 items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-2 py-2 text-[11px] font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white sm:flex-none sm:px-2.5 sm:text-xs"
-                      >
-                        <Type className="h-3.5 w-3.5" />
-                        <span className="sm:hidden">Title</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => copyPostingPrompt(clip.id)}
-                        title="Copy AI posting prompt & transcript (paste into ChatGPT or Claude)"
-                        className="inline-flex min-w-[2.75rem] flex-1 items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-2 py-2 text-[11px] font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white sm:flex-none sm:px-2.5 sm:text-xs"
-                      >
-                        <FileText className="h-3.5 w-3.5" />
-                        <span className="sm:hidden">Prompt</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenInReview(clip.id)}
-                        className="inline-flex min-w-[4rem] items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-3 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
-                      >
-                        Review
-                      </button>
+                    <div className="flex flex-col gap-2 border-t border-line pt-2.5">
+                      <div className="flex items-center gap-1.5">
+                        <a
+                          href={api.clipDownloadUrl(clip.id)}
+                          download
+                          className="button-contrast inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-tally px-3 py-2 text-xs font-bold transition-colors hover:bg-tally-dim"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Download
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => onOpenInReview(clip.id)}
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-3 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
+                        >
+                          Review
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => copyText('Headline', clip.title)}
+                          title="Copy headline"
+                          className="inline-flex items-center justify-center gap-1 rounded-lg border border-line bg-panel2 px-2 py-1.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
+                        >
+                          <Type className="h-3 w-3" />
+                          <span>Headline</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => copyPostingPrompt(clip.id)}
+                          title="Copy AI posting prompt & transcript (paste into ChatGPT or Claude)"
+                          className="inline-flex items-center justify-center gap-1 rounded-lg border border-line bg-panel2 px-2 py-1.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
+                        >
+                          <FileText className="h-3 w-3" />
+                          <span>Prompt</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => copyText('Caption', [clip.description, clip.tags].filter(Boolean).join('\n\n'))}
+                          title="Copy caption and hashtags"
+                          className="inline-flex items-center justify-center gap-1 rounded-lg border border-line bg-panel2 px-2 py-1.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
+                        >
+                          <Copy className="h-3 w-3" />
+                          <span>Caption</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -566,7 +594,7 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
                           className={`inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${scoreTone(col.avgScore)}`}
                           title="Average clip score"
                         >
-                          <Sparkles className="h-2.5 w-2.5" />
+                          <Flame className="h-2.5 w-2.5" />
                           {col.avgScore}
                         </span>
                       )}
@@ -612,6 +640,95 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
               </div>
             </button>
           ))}
+        </div>
+      )}
+
+      {previewClip && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setPreviewClip(null)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-white">{previewClip.title}</p>
+                <div className="mt-0.5 flex items-center gap-2 text-[11px] text-faint">
+                  <span>{Math.round(previewClip.duration_seconds)}s</span>
+                  <span>•</span>
+                  <span>{clipLayoutLabel(previewClip.clip_layout)}</span>
+                  {typeof previewClip.score === 'number' && (
+                    <>
+                      <span>•</span>
+                      <span className="text-slate-300">Score {Math.round(previewClip.score)}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewClip(null)}
+                className="rounded-lg border border-line bg-panel2 p-1.5 text-slate-300 transition-colors hover:text-white"
+                aria-label="Close preview"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto bg-black">
+              <video
+                src={api.clipPreviewUrl(previewClip.id, previewClip.file_size_bytes)}
+                poster={api.clipThumbUrl(previewClip.id, 720, previewClip.file_size_bytes)}
+                controls
+                autoPlay
+                playsInline
+                className="max-h-[58vh] w-full bg-black object-contain"
+              />
+            </div>
+            {previewClip.context_summary && (
+              <div className="border-t border-line bg-panel2/50 px-4 py-2.5 text-xs leading-relaxed text-slate-300">
+                {previewClip.context_summary}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
+              <a
+                href={api.clipDownloadUrl(previewClip.id)}
+                download
+                className="button-contrast inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-tally px-4 py-2 text-xs font-bold transition-colors hover:bg-tally-dim sm:flex-none"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download
+              </a>
+              <button
+                type="button"
+                onClick={() => copyText('Headline', previewClip.title)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-line bg-panel2 px-3 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
+              >
+                <Type className="h-3.5 w-3.5" />
+                Headline
+              </button>
+              <button
+                type="button"
+                onClick={() => copyPostingPrompt(previewClip.id)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-line bg-panel2 px-3 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                Prompt
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = previewClip.id;
+                  setPreviewClip(null);
+                  onOpenInReview(id);
+                }}
+                className="ml-auto inline-flex items-center justify-center gap-1 rounded-xl border border-line bg-panel2 px-3 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-tally/50 hover:text-white"
+              >
+                Open Review
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
