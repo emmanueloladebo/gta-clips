@@ -44,5 +44,7 @@
 	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
 }
 
-# The server has moved to its current PUBLIC_DOMAIN; no legacy host redirect
-# is kept here because the old raw IP no longer points at this deployment.
+# Redirect old sslip.io domain and raw IP to the primary subdomain.
+20.164.44.13.sslip.io, http://20.164.44.13 {
+	redir https://{$PUBLIC_DOMAIN}{uri} permanent
+}
