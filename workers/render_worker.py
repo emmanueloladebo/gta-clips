@@ -2143,30 +2143,42 @@ class FFmpegRenderWorker:
         self, source_path: str, out_path: Path, start_trim: float, end_trim: float, full_duration: float
     ) -> Optional[Path]:
         """
-        Cut a per-clipper variant from the shared master without re-encoding.
-
-        The renderer writes a keyframe every second, so a stream copy starts
-        within a second of the requested point — enough to make each group's
-        clip visibly different at almost no CPU cost.
+        Cut a per-clipper variant from the shared master with clean audio/video
+        sync and an atomic write so a half-written file can never be served.
         """
         new_duration = max(1.0, float(full_duration) - start_trim - end_trim)
+        tmp_path = out_path.with_name(f"{out_path.stem}.{os.getpid()}.{int(datetime.now(timezone.utc).timestamp() * 1000)}.tmp.mp4")
         cmd = [
             "ffmpeg", "-y", "-v", "error",
             "-ss", f"{start_trim:.3f}",
             "-i", source_path,
             "-t", f"{new_duration:.3f}",
-            "-c", "copy",
-            "-avoid_negative_ts", "make_zero",
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-crf", "20",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac",
+            "-b:a", "128k",
+            "-af", "aresample=async=1:first_pts=0",
             "-movflags", "+faststart",
-            str(out_path),
+            str(tmp_path),
         ]
         try:
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180)
+            if res.returncode != 0 or not tmp_path.exists() or tmp_path.stat().st_size < 20000:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                return None
+            os.replace(tmp_path, out_path)
+            return out_path
         except Exception:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except Exception:
+                pass
             return None
-        if res.returncode != 0 or not out_path.exists() or out_path.stat().st_size < 20000:
-            return None
-        return out_path
 
     async def ensure_download_variant(self, clip_id: int, user_id: int) -> Optional[Path]:
         """
