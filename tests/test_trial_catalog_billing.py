@@ -114,7 +114,7 @@ async def test_catalog_lists_admin_streamers_grouped_by_creator(client, db_sessi
 
 
 @pytest.mark.asyncio
-async def test_trial_selects_one_creator_and_replaces_with_monthly_quota(client, db_session):
+async def test_trial_selects_one_creator_and_cannot_replace_until_paid(client, db_session):
     rows = [
         Streamer(platform="tiktok", channel_id=f"sel_{i}", channel_url=f"u{i}", display_name=f"Pick{i}")
         for i in range(4)
@@ -131,12 +131,37 @@ async def test_trial_selects_one_creator_and_replaces_with_monthly_quota(client,
     )
     assert first.status_code == 200, first.text
     assert first.json()["allowance"]["used"] == 1
+    assert first.json()["trial_locked"] is True
 
-    # A trial has one slot, so a second creator must be a replacement.
+    # A trial has one slot and stays locked to its first creator.
     second = await client.post(
         "/api/streamers/catalog/select", headers=headers, json={"streamer_id": ids[1]}
     )
     assert second.status_code == 409
+    assert "locked to your first streamer" in second.json()["detail"]
+
+    blocked = await client.post(
+        "/api/streamers/catalog/replace",
+        headers=headers,
+        json={"old_streamer_id": ids[0], "new_streamer_id": ids[1]},
+    )
+    assert blocked.status_code == 409
+    assert "not available during the free trial" in blocked.json()["detail"]
+
+    # Once the account is on a paid grant, replacements use the monthly quota.
+    grant = (
+        await db_session.execute(
+            select(AccessGrant).where(
+                AccessGrant.user_id == user_id, AccessGrant.revoked_at.is_(None)
+            )
+        )
+    ).scalars().first()
+    grant.access_type = "standard"
+    await db_session.commit()
+
+    paid_catalog = await client.get("/api/streamers/catalog", headers=headers)
+    assert paid_catalog.status_code == 200
+    assert paid_catalog.json()["trial_locked"] is False
 
     for old, new in ((ids[0], ids[1]), (ids[1], ids[2])):
         resp = await client.post(

@@ -195,7 +195,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-dim">
                 {mode === 'signup'
-                  ? 'Create your login and get a 24-hour trial. Pick one streamer from the catalogue, then choose a plan when you are ready to keep clipping.'
+                  ? 'Create your login and get a 24-hour trial with one locked streamer and clips scored 75 to 87.9. Choose a paid plan when you are ready to unlock all clips and Segments.'
                   : 'Sign in to your clipping workspace.'}
               </p>
 
@@ -343,7 +343,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
               <p className="mt-6 text-center text-[11px] leading-relaxed text-faint">
                 {mode === 'signup'
-                  ? 'Your 24-hour trial starts right away. No card needed — you only pay when you choose a plan.'
+                  ? 'Your 24-hour trial starts right away with one locked streamer. No card needed — you only pay when you choose a plan.'
                   : 'Having trouble signing in? Ask your workspace administrator.'}
               </p>
 

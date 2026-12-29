@@ -33,6 +33,7 @@ interface OverviewViewProps {
   onSelectTab: (tab: string) => void;
   isAdmin?: boolean;
   currentUser?: UserProfile | null;
+  trialHiddenClips?: number;
 }
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
@@ -46,7 +47,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onSelectTab,
   isAdmin = true,
   currentUser = null,
+  trialHiddenClips = 0,
 }) => {
+  const isTrial = Boolean(!isAdmin && currentUser?.access_type === 'trial');
   const liveStreamers = streamers.filter((s) => s.live_status === 'live');
   const pendingClips = clips.filter((c) => c.approval_status === 'pending_review');
   const publishedClips = clips.filter((c) => c.approval_status === 'approved' || c.approval_status === 'published');
@@ -90,6 +93,31 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           )
         }
       />
+
+      {isTrial && (
+        <div className={`${cardCls} flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between`}>
+          <p className="text-xs leading-relaxed text-dim">
+            <span className="font-semibold text-white">Free trial:</span> clips scored 75 to 87.9
+            from your streamer are available. Clips scored 88 and above, raw Segments and streamer
+            changes are on paid plans.
+            {trialHiddenClips > 0 && (
+              <>
+                {' '}
+                <span className="font-semibold text-white">
+                  {trialHiddenClips} more clip{trialHiddenClips === 1 ? '' : 's'} unlock on a paid plan.
+                </span>
+              </>
+            )}
+          </p>
+          <button
+            type="button"
+            onClick={() => onSelectTab('billing')}
+            className="shrink-0 self-start rounded-xl border border-line bg-panel2 px-3 py-2 text-[11px] font-bold text-white transition-colors hover:border-lineS sm:self-auto"
+          >
+            See paid plans
+          </button>
+        </div>
+      )}
 
       {/* ── Stat row ─────────────────────────────────────────── */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -141,7 +169,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <StatCard
               label="Clips available"
               value={clips.length}
-              hint="From the streamers you can access"
+              hint={isTrial ? 'Trial clips scored 75–87.9' : 'From the streamers you can access'}
               icon={Film}
               tone="info"
               onClick={() => onSelectTab('review')}
@@ -436,6 +464,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   <span className="text-dim">Clips available</span>
                   <span className="font-display text-lg font-bold tabular-nums text-white">{clips.length}</span>
                 </div>
+                {isTrial && trialHiddenClips > 0 && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-dim">Locked trial clips</span>
+                    <span className="font-display text-lg font-bold tabular-nums text-white">
+                      {trialHiddenClips}
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between">
                   <span className="text-dim">Clips downloaded</span>
                   <span className="font-display text-lg font-bold tabular-nums text-white">

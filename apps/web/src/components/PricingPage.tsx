@@ -189,7 +189,8 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             <p className="mt-4 max-w-xl text-sm leading-relaxed text-dim sm:text-[15px]">
               Klypa watches your streamers, records every live, finds the moments worth posting and cuts
               them into ready-to-download clips. Create an account and get a free 24-hour trial with one
-              streamer, then pay for {periodDays} days at a time — nothing renews automatically.
+              locked streamer and clips scored 75 to 87.9, then pay for {periodDays} days at a time —
+              nothing renews automatically.
             </p>
             <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
               <button
@@ -209,8 +210,10 @@ export const PricingPage: React.FC<PricingPageProps> = ({
               </button>
             </div>
             <p className="mt-3 text-[11px] text-faint">
-              Free 24-hour trial · pick one admin-added streamer · no card needed. Clips are delivered for
-              review and download — you post them yourself, in your own style.
+              Free 24-hour trial · one admin-added streamer, locked for the trial · clips scored 75 to
+              87.9 · no card needed. Clips scored 88+, raw Segments and streamer changes are on paid
+              plans. Clips are delivered for review and download — you post them yourself, in your own
+              style.
             </p>
           </div>
 
@@ -310,7 +313,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
           <div id="features" className="mt-6 grid scroll-mt-24 gap-3 sm:grid-cols-3">
             {[
               { icon: Zap, title: 'Live battle bar', desc: 'TikTok battles show a live score overlay.' },
-              { icon: Search, title: 'Search segments', desc: 'Find a line and cut your own clip.' },
+              { icon: Search, title: 'Search segments', desc: 'Find a line and cut your own clip on paid plans.' },
               { icon: Download, title: 'Bulk tools', desc: 'Download as ZIP, approve and re-render in bulk.' },
             ].map((item) => {
               const Icon = item.icon;
@@ -461,7 +464,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
               {
                 id: 'trial',
                 q: 'How does the 24-hour trial work?',
-                a: 'Create an account and the trial starts immediately. You can pick one streamer added by the admin and try the workspace for 24 hours. When it ends your streamers, clips and downloads are locked, but you can still sign in and choose a plan.',
+                a: 'Create an account and the trial starts immediately. You pick one streamer added by the admin and that choice is locked for the trial. During the trial you can see and download clips scored 75 to 87.9 from that streamer. Clips scored 88 and above, raw Segments and streamer changes are available on paid plans. When the trial ends your workspace is locked, but you can still sign in and choose a plan.',
               },
               {
                 id: 'catalogue',

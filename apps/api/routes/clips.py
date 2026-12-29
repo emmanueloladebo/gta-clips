@@ -10,11 +10,11 @@ import zipfile
 from typing import Any, Dict, List, Optional, Sequence
 import asyncio
 import logging
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, RedirectResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -31,7 +31,9 @@ from packages.shared.activity import (
 from apps.api.auth import (
     require_current_user, require_admin_user, get_current_user,
     get_allowed_streamer_ids, ensure_streamer_access, resolve_user_from_token_str,
-    user_has_current_access, require_media_auth,
+    user_has_current_access, require_media_auth, is_trial_user,
+    ensure_trial_clip_access, TRIAL_LOCKED_CLIPS_HEADER,
+    TRIAL_CLIP_MIN_SCORE, TRIAL_CLIP_MAX_SCORE,
 )
 
 logger = logging.getLogger(__name__)
@@ -92,6 +94,13 @@ def _ensure_clip_available(clip: Clip, now: Optional[datetime] = None) -> None:
                 "Download clips before their timer runs out."
             ),
         )
+
+
+async def _assert_clip_access(db: AsyncSession, user: User, clip: Clip) -> None:
+    """Check streamer assignment, trial score band, and 24-hour expiry."""
+    await ensure_streamer_access(user, clip.streamer_id, db)
+    await ensure_trial_clip_access(db, user, clip)
+    _ensure_clip_available(clip)
 
 
 def _clip_local_media(clip: Clip) -> Optional[Path]:
@@ -232,24 +241,52 @@ def enrich_clip_urls(clip: Clip) -> Clip:
 
 @router.get("", response_model=List[ClipResponse])
 async def list_clips(
+    response: Response,
     approval_status: Optional[str] = None,
     streamer_id: Optional[int] = None,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_current_user)
 ):
-    stmt = select(Clip).where(Clip.expires_at > datetime.now(timezone.utc)).order_by(Clip.id.desc())
+    now = datetime.now(timezone.utc)
+    conditions = [Clip.expires_at > now]
     allowed = await get_allowed_streamer_ids(user, db)
     if allowed is not None:
         if not allowed:
+            response.headers[TRIAL_LOCKED_CLIPS_HEADER] = "0"
             return []
-        stmt = stmt.where(Clip.streamer_id.in_(allowed))
+        conditions.append(Clip.streamer_id.in_(allowed))
     if approval_status:
-        stmt = stmt.where(Clip.approval_status == approval_status)
+        conditions.append(Clip.approval_status == approval_status)
     if streamer_id:
         if allowed is not None and streamer_id not in allowed:
             raise HTTPException(status_code=403, detail="You do not have access to this streamer")
-        stmt = stmt.where(Clip.streamer_id == streamer_id)
+        conditions.append(Clip.streamer_id == streamer_id)
 
+    trial = await is_trial_user(db, user)
+    hidden_count = 0
+    if trial:
+        visible_cond = and_(
+            Clip.score.is_not(None),
+            Clip.score >= TRIAL_CLIP_MIN_SCORE,
+            Clip.score < TRIAL_CLIP_MAX_SCORE,
+        )
+        hidden_cond = or_(
+            Clip.score.is_(None),
+            Clip.score < TRIAL_CLIP_MIN_SCORE,
+            Clip.score >= TRIAL_CLIP_MAX_SCORE,
+        )
+        hidden_count = int(
+            (
+                await db.execute(
+                    select(func.count(Clip.id)).where(*conditions, hidden_cond)
+                )
+            ).scalar_one()
+            or 0
+        )
+        conditions.append(visible_cond)
+    response.headers[TRIAL_LOCKED_CLIPS_HEADER] = str(hidden_count)
+
+    stmt = select(Clip).where(*conditions).order_by(Clip.id.desc())
     result = await db.execute(stmt)
     clips = result.scalars().all()
     cand_ids = [c.candidate_id for c in clips if c.candidate_id]
@@ -355,7 +392,7 @@ async def bulk_approve_clips(
     blocked_ids: List[int] = []
 
     for clip in clips:
-        await ensure_streamer_access(user, clip.streamer_id, db)
+        await _assert_clip_access(db, user, clip)
 
         if clip.streamer_id not in permitted_streamers:
             perm = (
@@ -420,8 +457,7 @@ async def bulk_re_render_clips(
         raise HTTPException(status_code=404, detail="No matching clips found")
 
     for clip in clips:
-        await ensure_streamer_access(user, clip.streamer_id, db)
-        _ensure_clip_available(clip)
+        await _assert_clip_access(db, user, clip)
 
     queued_ids = [clip.id for clip in clips]
     asyncio.create_task(_run_bulk_rerender_job(queued_ids, payload.layout.value))
@@ -504,6 +540,9 @@ async def bulk_download_clips(
         if blocked:
             raise HTTPException(status_code=403, detail="You do not have access to one or more of those clips")
 
+    for clip in clips:
+        await ensure_trial_clip_access(db, user, clip)
+
     streamer_ids = {clip.streamer_id for clip in clips}
     streamers = (
         await db.execute(select(Streamer).where(Streamer.id.in_(streamer_ids)))
@@ -584,8 +623,7 @@ async def get_clip_posting_prompt(
     clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
-    await ensure_streamer_access(user, clip.streamer_id, db)
-    _ensure_clip_available(clip)
+    await _assert_clip_access(db, user, clip)
 
     streamer = (await db.execute(select(Streamer).where(Streamer.id == clip.streamer_id))).scalar_one_or_none()
     host_name = (streamer.display_name or streamer.channel_id or "Host").strip() if streamer else "Host"
@@ -812,8 +850,7 @@ async def get_clip(
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
-    await ensure_streamer_access(user, clip.streamer_id, db)
-    _ensure_clip_available(clip)
+    await _assert_clip_access(db, user, clip)
     await record_event(
         CLIP_VIEWED,
         user=user,
@@ -841,6 +878,8 @@ async def mark_clip_viewed(
     clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
     if not clip or _clip_is_expired(clip):
         return
+    await ensure_streamer_access(user, clip.streamer_id, db)
+    await ensure_trial_clip_access(db, user, clip)
     await record_event(
         CLIP_VIEWED,
         user=user,
@@ -862,8 +901,7 @@ async def update_clip(
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
-    await ensure_streamer_access(user, clip.streamer_id, db)
-    _ensure_clip_available(clip)
+    await _assert_clip_access(db, user, clip)
 
     if payload.title is not None:
         clip.title = payload.title
@@ -895,8 +933,7 @@ async def review_clip(
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
-    await ensure_streamer_access(user, clip.streamer_id, db)
-    _ensure_clip_available(clip)
+    await _assert_clip_access(db, user, clip)
 
     if payload.action == "approve":
         # Check creator permission
@@ -973,8 +1010,7 @@ async def re_render_clip_endpoint(
     existing_clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
     if not existing_clip:
         raise HTTPException(status_code=404, detail="Clip not found")
-    await ensure_streamer_access(user, existing_clip.streamer_id, db)
-    _ensure_clip_available(existing_clip)
+    await _assert_clip_access(db, user, existing_clip)
 
     # Snapshot the AI-authored headline/caption before re-render so a headline
     # change can be captured as a learning example.
@@ -1010,7 +1046,7 @@ async def re_render_clip_endpoint(
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
-    await ensure_streamer_access(user, clip.streamer_id, db)
+    await _assert_clip_access(db, user, clip)
 
     if payload.caption is not None:
         clip.description = payload.caption
@@ -1064,8 +1100,7 @@ async def download_clip_video(
     clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
-    await ensure_streamer_access(user, clip.streamer_id, db)
-    _ensure_clip_available(clip)
+    await _assert_clip_access(db, user, clip)
 
     await record_event(
         CLIP_DOWNLOADED,
@@ -1136,12 +1171,12 @@ async def stream_clip_video(
     Stream clip video directly from local scratch disk (with HTTP 206 Partial Content range support)
     or redirect to Cloudflare R2 if local copy was purged.
     """
-    await require_media_auth(request, db)
+    user = await require_media_auth(request, db)
     stmt = select(Clip).where(Clip.id == clip_id)
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
-    _ensure_clip_available(clip)
+    await _assert_clip_access(db, user, clip)
 
     # 1. Check if local scratch video file exists at recorded path
     if clip.portrait_video_path:
@@ -1189,12 +1224,12 @@ async def stream_clip_preview(
     view by roughly 6-8x versus the full master. Falls back to the full file when
     no local master is available.
     """
-    await require_media_auth(request, db)
+    user = await require_media_auth(request, db)
     stmt = select(Clip).where(Clip.id == clip_id)
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
-    _ensure_clip_available(clip)
+    await _assert_clip_access(db, user, clip)
 
     from workers.render_worker import render_worker
     proxy_path = None
@@ -1226,12 +1261,12 @@ async def stream_clip_thumbnail(
     Serve thumbnail image directly from local scratch disk or redirect to R2.
     Pass ?w= to get a small grid-sized JPEG instead of the full-size still.
     """
-    await require_media_auth(request, db)
+    user = await require_media_auth(request, db)
     stmt = select(Clip).where(Clip.id == clip_id)
     clip = (await db.execute(stmt)).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
-    _ensure_clip_available(clip)
+    await _assert_clip_access(db, user, clip)
 
     if clip.thumbnail_path:
         local_path = Path(clip.thumbnail_path)
@@ -1296,11 +1331,11 @@ async def clip_layout_preview_frame(
     Powers the Review screen layout cards so the operator can see each framing
     before committing to a full-quality re-render.
     """
-    await require_media_auth(request, db)
+    user = await require_media_auth(request, db)
     clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
-    _ensure_clip_available(clip)
+    await _assert_clip_access(db, user, clip)
     from workers.render_worker import render_worker
     path = await render_worker.preview_layout_still(clip_id, layout)
     if not path or not Path(path).exists():
@@ -1321,11 +1356,11 @@ async def clip_layout_preview_clip(
     db: AsyncSession = Depends(get_db),
 ):
     """Short, low-resolution preview video of a clip in a specific layout."""
-    await require_media_auth(request, db)
+    user = await require_media_auth(request, db)
     clip = (await db.execute(select(Clip).where(Clip.id == clip_id))).scalar_one_or_none()
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
-    _ensure_clip_available(clip)
+    await _assert_clip_access(db, user, clip)
     from workers.render_worker import render_worker
     path = await render_worker.preview_layout_clip(clip_id, layout)
     if not path or not Path(path).exists():

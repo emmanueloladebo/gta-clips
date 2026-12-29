@@ -137,7 +137,7 @@ const AboutPage: React.FC = () => (
           'Monitors Twitch, TikTok and YouTube streamers added to the catalogue.',
           'Records live streams in segments, then transcribes and scores the moments inside them.',
           'Renders clips with layouts, headlines and captions for you to review and download.',
-          'Lets you search recordings and cut your own clips when you want a different moment.',
+          'On paid plans, lets you search recordings and cut your own clips when you want a different moment.',
           'Keeps clips and raw recordings for 24 hours, then deletes them automatically.',
         ]}
       />
@@ -154,10 +154,11 @@ const AboutPage: React.FC = () => (
     </Block>
     <Block title="How paying works">
       <p>
-        New accounts start with a 24-hour trial and one streamer from the catalogue. Paid plans are
-        prepaid for 30 days at a time and do not renew automatically. After you pay through the
-        payment link, you submit your payment reference or screenshot, and an admin checks it before
-        access is added.
+        New accounts start with a 24-hour trial, one streamer from the catalogue that stays locked
+        for the trial, and clips scored 75 to 87.9. Clips scored 88 and above, raw Segments and
+        streamer changes are included on paid plans. Paid plans are prepaid for 30 days at a time and
+        do not renew automatically. After you pay through the payment link, you submit your payment
+        reference or screenshot, and an admin checks it before access is added.
       </p>
     </Block>
     <Block title="How to reach us">
@@ -206,8 +207,8 @@ const RetentionPage: React.FC = () => (
         </div>
         <p className="mt-2 text-sm font-semibold text-white">24 hours from capture</p>
         <p className="mt-1.5 text-xs leading-relaxed text-dim">
-          Raw capture segments are kept for 24 hours so you can search recordings and cut extra
-          clips. After that the raw files are deleted automatically.
+          Raw capture segments are kept for 24 hours. On paid plans you can search recordings and
+          cut extra clips from them. After that the raw files are deleted automatically.
         </p>
       </div>
     </div>
@@ -261,8 +262,9 @@ const TermsPage: React.FC = () => (
       <Bullets
         items={[
           'You must give accurate account details and keep your login private.',
-          'New accounts get a one-time 24-hour trial with one streamer chosen from the admin catalogue.',
+          'New accounts get a one-time 24-hour trial with one streamer chosen from the admin catalogue. The streamer is locked for the trial and trial accounts only see clips scored 75 to 87.9. Clips scored 88 and above, raw Segments and streamer changes require a paid plan.',
           'Each person should use one account. Do not share, sell or transfer access to someone else.',
+          'Trial accounts are limited so the service stays fair for paying users. Creating extra accounts to get more trial access is not allowed.',
           'We may suspend an account for abuse, fraud, chargeback misuse or breaking these terms.',
         ]}
       />

@@ -202,7 +202,7 @@ export const BillingView: React.FC = () => {
                 : active && remaining !== null
                   ? `${remaining} day${remaining === 1 ? '' : 's'} left · renews never automatically`
                   : trialActive
-                    ? `Trial access · ${durationLeft(subscription?.access_seconds_remaining)} left · pick 1 streamer from the catalogue`
+                    ? `Trial access · ${durationLeft(subscription?.access_seconds_remaining)} left · 1 streamer locked for the trial · clips scored 75 to 87.9`
                     : 'Buy a plan below to start capturing clips.'}
             </p>
             {!accessExpired && (active || trialActive) && (

@@ -54,6 +54,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   user,
   onLogout,
 }) => {
+  const isTrial = Boolean(!isAdmin && user?.access_type === 'trial');
+
   const workspaceItems: NavItem[] = [
     {
       id: 'overview',
@@ -77,7 +79,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badge: pendingClipsCount > 0 ? `${pendingClipsCount}` : null,
       badgeTone: 'tally',
     },
-    { id: 'segments', label: 'Segments', icon: Search },
+    {
+      id: 'segments',
+      label: 'Segments',
+      icon: Search,
+      badge: isTrial ? 'Paid' : null,
+      badgeTone: 'neutral',
+    },
     { id: 'guide', label: 'Guide', icon: BookOpen },
   ];
 
@@ -189,7 +197,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="min-w-0 flex-1">
         <div className="truncate text-xs font-semibold text-white">{user?.username || 'Operator'}</div>
         <div className="truncate text-[10px] text-faint">
-          {user?.is_admin ? 'Administrator' : 'Clipper'}
+          {user?.is_admin ? 'Administrator' : isTrial ? 'Clipper · Trial' : 'Clipper'}
         </div>
       </div>
       {onSignOut && (

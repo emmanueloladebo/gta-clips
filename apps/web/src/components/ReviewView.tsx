@@ -51,6 +51,9 @@ interface ReviewViewProps {
   clips: Clip[];
   initialClipId?: number | null;
   isAdmin?: boolean;
+  isTrial?: boolean;
+  hiddenTrialClips?: number;
+  onOpenBilling?: () => void;
   onReviewClip: (id: number, action: 'approve' | 'reject', meta?: any) => Promise<void>;
   onReRenderClip?: (
     id: number,
@@ -150,6 +153,9 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   clips,
   initialClipId,
   isAdmin = true,
+  isTrial = false,
+  hiddenTrialClips = 0,
+  onOpenBilling,
   onReviewClip,
   onReRenderClip,
   onBulkReRenderClips,
@@ -668,6 +674,38 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
           </div>
         </div>
       </header>
+
+      {isTrial && (
+        <div className={`${cardCls} flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between`}>
+          <div className="flex items-start gap-2.5">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-tally" />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-white">Free trial clips</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-dim">
+                You can see clips scored 75 to 87.9 from your streamer. Clips scored 88 and above,
+                raw Segments and streamer changes are on paid plans.
+                {hiddenTrialClips > 0 && (
+                  <>
+                    {' '}
+                    <span className="font-semibold text-white">
+                      {hiddenTrialClips} more clip{hiddenTrialClips === 1 ? '' : 's'} unlock on a paid plan.
+                    </span>
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+          {onOpenBilling && (
+            <button
+              type="button"
+              onClick={onOpenBilling}
+              className="shrink-0 self-start rounded-xl border border-line bg-panel2 px-3 py-2 text-[11px] font-bold text-white transition-colors hover:border-lineS sm:self-auto"
+            >
+              See paid plans
+            </button>
+          )}
+        </div>
+      )}
 
       {/* ── Bulk selection bar ────────────────────────────────── */}
       {selectedClipIds.length > 0 && (

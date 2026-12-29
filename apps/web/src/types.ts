@@ -729,6 +729,7 @@ export interface StreamerCatalogResponse {
   creators: CatalogCreator[];
   allowance: { total: number; used: number; remaining: number };
   replacement: ReplacementWindow;
+  trial_locked?: boolean;
   selected?: boolean;
   replaced?: boolean;
   creator_key?: string;

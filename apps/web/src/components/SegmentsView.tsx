@@ -9,6 +9,7 @@ import {
   Layers,
   RefreshCw,
   Scissors,
+  Lock,
 } from 'lucide-react';
 import { api } from '../api';
 import { SegmentSearchItem, Streamer } from '../types';
@@ -29,6 +30,8 @@ import {
 interface SegmentsViewProps {
   streamers: Streamer[];
   onClipCreated?: () => void;
+  isTrial?: boolean;
+  onOpenBilling?: () => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -54,7 +57,12 @@ function formatOffset(sec?: number | null): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers, onClipCreated }) => {
+export const SegmentsView: React.FC<SegmentsViewProps> = ({
+  streamers,
+  onClipCreated,
+  isTrial = false,
+  onOpenBilling,
+}) => {
   const feedback = useFeedback();
   const [query, setQuery] = useState('');
   const [streamerId, setStreamerId] = useState<number | undefined>(undefined);
@@ -68,6 +76,7 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers, onClipCre
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const runSearch = async (qVal = query, sVal = streamerId) => {
+    if (isTrial) return;
     setLoading(true);
     setError(null);
     try {
@@ -84,9 +93,9 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers, onClipCre
   };
 
   useEffect(() => {
-    runSearch('', undefined);
+    if (!isTrial) runSearch('', undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isTrial]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -133,6 +142,34 @@ export const SegmentsView: React.FC<SegmentsViewProps> = ({ streamers, onClipCre
       setMerging(false);
     }
   };
+
+  if (isTrial) {
+    return (
+      <div className="space-y-5">
+        <PageHeader
+          icon={Search}
+          eyebrow="Paid plans"
+          title="Live Segments"
+          subtitle="Search what was said on stream, watch segments, or join back-to-back parts into one MP4."
+        />
+        <div className={`${cardCls} mx-auto max-w-xl p-6 text-center`}>
+          <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl border border-line bg-panel2 text-dim">
+            <Lock className="h-5 w-5" />
+          </span>
+          <h2 className="mt-4 font-display text-lg font-bold text-white">Segments are on paid plans</h2>
+          <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-dim">
+            The free trial includes clips scored 75 to 87.9 from your one streamer. Upgrade to search
+            raw recordings, watch segments, download them, and cut your own clips.
+          </p>
+          {onOpenBilling && (
+            <button type="button" onClick={onOpenBilling} className={`${btnPrimary} mt-5`}>
+              See paid plans
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

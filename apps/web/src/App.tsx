@@ -128,6 +128,7 @@ export const App: React.FC = () => {
   // Core Data States
   const [streamers, setStreamers] = useState<Streamer[]>([]);
   const [clips, setClips] = useState<Clip[]>([]);
+  const [trialHiddenClips, setTrialHiddenClips] = useState<number>(0);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [destinations, setDestinations] = useState<DestinationAccount[]>([]);
   const [jobs, setJobs] = useState<PublishJob[]>([]);
@@ -193,6 +194,7 @@ export const App: React.FC = () => {
       if (!me.is_admin && me.access_expired) {
         setStreamers([]);
         setClips([]);
+        setTrialHiddenClips(0);
         setCandidates([]);
         setPlatformStatus(null);
         return;
@@ -207,7 +209,10 @@ export const App: React.FC = () => {
       ]);
       const [streamersData, clipsData, candidatesData, statusData] = core;
       if (streamersData.status === 'fulfilled') setStreamers(streamersData.value);
-      if (clipsData.status === 'fulfilled') setClips(clipsData.value);
+      if (clipsData.status === 'fulfilled') {
+        setClips(clipsData.value.clips);
+        setTrialHiddenClips(clipsData.value.hiddenCount);
+      }
       if (candidatesData.status === 'fulfilled') setCandidates(candidatesData.value);
       if (statusData.status === 'fulfilled') setPlatformStatus(statusData.value);
 
@@ -548,6 +553,7 @@ export const App: React.FC = () => {
   }
 
   const isAdmin = currentUser?.is_admin ?? false;
+  const isTrial = Boolean(currentUser && !isAdmin && currentUser.access_type === 'trial');
   const billingOnly = Boolean(currentUser && !isAdmin && currentUser.access_expired);
 
   if (billingOnly) {
@@ -676,6 +682,7 @@ export const App: React.FC = () => {
                 onSelectTab={setCurrentTab}
                 isAdmin={isAdmin}
                 currentUser={currentUser}
+                trialHiddenClips={trialHiddenClips}
               />
             )}
 
@@ -691,6 +698,7 @@ export const App: React.FC = () => {
                 onUpdateStreamer={handleUpdateStreamer}
                 onRefresh={() => fetchData()}
                 isAdmin={isAdmin}
+                isTrial={isTrial}
               />
             )}
 
@@ -700,6 +708,9 @@ export const App: React.FC = () => {
                 clips={clips}
                 onDeleteClips={handleDeleteClips}
                 isAdmin={isAdmin}
+                isTrial={isTrial}
+                hiddenTrialClips={trialHiddenClips}
+                onOpenBilling={() => setCurrentTab('billing')}
                 onOpenInReview={(clipId) => {
                   setReviewClipId(clipId);
                   setCurrentTab('review');
@@ -712,6 +723,9 @@ export const App: React.FC = () => {
                 clips={clips}
                 initialClipId={reviewClipId}
                 isAdmin={isAdmin}
+                isTrial={isTrial}
+                hiddenTrialClips={trialHiddenClips}
+                onOpenBilling={() => setCurrentTab('billing')}
                 onReviewClip={handleReviewClip}
                 onReRenderClip={handleReRenderClip}
                 onBulkReRenderClips={handleBulkReRenderClips}
@@ -721,7 +735,12 @@ export const App: React.FC = () => {
             )}
 
             {currentTab === 'segments' && (
-              <SegmentsView streamers={streamers} onClipCreated={fetchData} />
+              <SegmentsView
+                streamers={streamers}
+                onClipCreated={fetchData}
+                isTrial={isTrial}
+                onOpenBilling={() => setCurrentTab('billing')}
+              />
             )}
 
             {currentTab === 'guide' && <GuideView />}

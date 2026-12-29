@@ -174,6 +174,59 @@ async def ensure_streamer_access(user: User, streamer_id: int, db: AsyncSession)
         )
 
 
+# Trial accounts see only mid-band clips. Below 75 is too weak to show off the
+# product; 88 and above is the paid tier's best work.
+TRIAL_CLIP_MIN_SCORE = 75.0
+TRIAL_CLIP_MAX_SCORE = 88.0
+TRIAL_LOCKED_CLIPS_HEADER = "X-Trial-Locked-Clips"
+
+
+async def is_trial_user(db: AsyncSession, user: User) -> bool:
+    """True when a non-admin account is on an unrevoked trial grant."""
+    if getattr(user, "is_admin", False):
+        return False
+    from packages.shared.activity import get_active_grant
+
+    grant = await get_active_grant(db, user.id)
+    return bool(grant is not None and grant.access_type == "trial")
+
+
+def trial_clip_unlocked(clip) -> bool:
+    """Trial-visible clips score from 75 up to (not including) 88."""
+    score = getattr(clip, "score", None)
+    if score is None:
+        return False
+    try:
+        value = float(score)
+    except (TypeError, ValueError):
+        return False
+    return TRIAL_CLIP_MIN_SCORE <= value < TRIAL_CLIP_MAX_SCORE
+
+
+async def ensure_trial_clip_access(db: AsyncSession, user: User, clip) -> None:
+    """Block a trial account from a clip outside its visible score band."""
+    if await is_trial_user(db, user) and not trial_clip_unlocked(clip):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "This clip is not included in the free trial. Trial accounts can open "
+                "clips scored 75 to 87.9. Choose a paid plan to unlock all clips."
+            ),
+        )
+
+
+async def ensure_paid_segments_access(db: AsyncSession, user: User) -> None:
+    """Raw Segments are reserved for paid and admin accounts."""
+    if await is_trial_user(db, user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Segments are available on paid plans. Choose a paid plan to search, "
+                "watch, download or cut clips from raw segments."
+            ),
+        )
+
+
 async def resolve_user_from_token_str(token: Optional[str], db: AsyncSession) -> Optional[User]:
     """Decode a raw JWT string (e.g. from a download query param) into an active User."""
     if not token:

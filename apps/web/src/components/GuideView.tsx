@@ -114,9 +114,9 @@ const SECTIONS: GuideSection[] = [
   {
     id: 'segments',
     title: 'Segments find the moments that were missed',
-    lead: 'If a moment never became a clip, the raw livestream recording is still available in Segments for a short while.',
+    lead: 'On paid plans, if a moment never became a clip, the raw livestream recording is still available in Segments for a short while.',
     steps: [
-      'Open the Segments section.',
+      'Open the Segments section. Segments are available on paid plans only; free trials use clips.',
       'Search for a word or phrase that was said during the stream.',
       'The system searches the recording and finds the moment.',
       'Download the segment and re-clip it to your preference.',
@@ -146,15 +146,16 @@ const SECTIONS: GuideSection[] = [
     lead: 'The platform monitors the streamers you choose, but it cannot guarantee they go live every day.',
     body: [
       'You can only select streamers the admin has added to the catalogue. If the streamer you want is missing, send a request from the Streamers page and the admin can add them.',
-      'If a streamer stays offline for an extended period, you can use one of your streamer changes to switch to another streamer. Paid plans include 2 streamer changes per month, and the same creator on TikTok and Twitch counts as one streamer.',
+      'Free trials stay locked to the first streamer you pick. Paid plans include 2 streamer changes per month, and the same creator on TikTok and Twitch counts as one streamer.',
     ],
   },
   {
     id: 'trials-plans-payment',
     title: 'Trial, plans and payment approval',
-    lead: 'New accounts start with a free 24-hour trial and one streamer from the catalogue. Paid plans are prepaid and do not renew automatically.',
+    lead: 'New accounts start with a free 24-hour trial, one locked streamer and clips scored 75 to 87.9. Paid plans are prepaid and do not renew automatically.',
     steps: [
-      'Create an account to start the 24-hour trial. When it ends, your workspace is locked until you choose a paid plan, but you can still sign in to pay.',
+      'Create an account and pick one streamer from the catalogue. That streamer stays locked for the trial. During the trial you see and download clips scored 75 to 87.9. Clips scored 88 and above, raw Segments and streamer changes are on paid plans.',
+      'When the trial ends your workspace is locked until you choose a paid plan, but you can still sign in to pay.',
       'Pick a plan in Billing. Each paid plan runs for 30 days from activation and includes its streamer limit and features for that period.',
       'Pay through the payment link shown for the plan, then submit your transaction reference and optional screenshot as payment proof.',
       'An admin checks the proof. Access is added only after the proof is approved, so keep the reference you submitted.',

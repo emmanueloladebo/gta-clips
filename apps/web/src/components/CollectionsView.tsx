@@ -37,6 +37,9 @@ interface CollectionsViewProps {
   onOpenInReview: (clipId: number) => void;
   onDeleteClips: (ids: number[]) => Promise<{ deleted_count: number; deleted_ids: number[]; not_found_ids: number[] }>;
   isAdmin?: boolean;
+  isTrial?: boolean;
+  hiddenTrialClips?: number;
+  onOpenBilling?: () => void;
 }
 
 const STATUS_TONE: Record<string, Tone> = {
@@ -52,6 +55,9 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
   onOpenInReview,
   onDeleteClips,
   isAdmin = false,
+  isTrial = false,
+  hiddenTrialClips = 0,
+  onOpenBilling,
 }) => {
   const feedback = useFeedback();
   const [selectedStreamerId, setSelectedStreamerId] = useState<number | null>(
@@ -233,6 +239,33 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
     }
   };
 
+  const trialBanner = isTrial ? (
+    <div className={`${cardCls} flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between`}>
+      <p className="text-xs leading-relaxed text-dim">
+        <span className="font-semibold text-white">Free trial collections.</span> You can see clips
+        scored 75 to 87.9 from your streamer. Clips scored 88 and above and raw Segments are on paid
+        plans.
+        {hiddenTrialClips > 0 && (
+          <>
+            {' '}
+            <span className="font-semibold text-white">
+              {hiddenTrialClips} more clip{hiddenTrialClips === 1 ? '' : 's'} unlock on a paid plan.
+            </span>
+          </>
+        )}
+      </p>
+      {onOpenBilling && (
+        <button
+          type="button"
+          onClick={onOpenBilling}
+          className="shrink-0 self-start rounded-xl border border-line bg-panel2 px-3 py-2 text-[11px] font-bold text-white transition-colors hover:border-lineS sm:self-auto"
+        >
+          See paid plans
+        </button>
+      )}
+    </div>
+  ) : null;
+
   if (activeCollection) {
     return (
       <div className="space-y-6">
@@ -322,6 +355,8 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
             </>
           }
         />
+
+        {trialBanner}
 
         {isAdmin && (
           <div className={`${cardCls} flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3`}>
@@ -558,6 +593,8 @@ export const CollectionsView: React.FC<CollectionsViewProps> = ({
           </div>
         }
       />
+
+      {trialBanner}
 
       {filteredCollections.length === 0 ? (
         <div className={`${cardCls} px-6 py-16 text-center text-sm text-dim`}>

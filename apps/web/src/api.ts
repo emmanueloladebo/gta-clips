@@ -22,7 +22,10 @@ export function removeAuthToken(): void {
   localStorage.removeItem('liveclips_auth_token');
 }
 
-async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+async function requestWithResponse<T>(
+  endpoint: string,
+  options: RequestInit = {},
+): Promise<{ data: T; response: Response }> {
   const token = getAuthToken();
   const headers = new Headers(options.headers || {});
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
@@ -49,7 +52,12 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     throw new Error(detail || 'API request failed');
   }
 
-  return res.json();
+  return { data: await res.json(), response: res };
+}
+
+async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const { data } = await requestWithResponse<T>(endpoint, options);
+  return data;
 }
 
 export const api = {
@@ -179,8 +187,17 @@ export const api = {
 
   // Candidates & Clips
   getCandidates: () => request<Candidate[]>('/candidates'),
-  getClips: (status?: string) =>
-    request<Clip[]>(`/clips${status ? `?approval_status=${status}` : ''}`),
+  getClips: async (status?: string) => {
+    const { data, response } = await requestWithResponse<Clip[]>(
+      `/clips${status ? `?approval_status=${status}` : ''}`,
+    );
+    const rawHidden = response.headers.get('X-Trial-Locked-Clips');
+    const parsed = rawHidden ? Number.parseInt(rawHidden, 10) : 0;
+    return {
+      clips: data,
+      hiddenCount: Number.isFinite(parsed) ? Math.max(0, parsed) : 0,
+    };
+  },
   deleteClips: (clipIds: number[]) =>
     request<{ deleted_count: number; deleted_ids: number[]; not_found_ids: number[] }>('/clips/bulk', {
       method: 'DELETE',

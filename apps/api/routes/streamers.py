@@ -21,7 +21,7 @@ from packages.shared.schemas import StreamerCreate, StreamerUpdate, StreamerResp
 from packages.shared.platforms import check_streamer_live, normalize_youtube_channel
 from apps.api.auth import (
     require_current_user, require_admin_user,
-    get_allowed_streamer_ids, ensure_streamer_access,
+    get_allowed_streamer_ids, ensure_streamer_access, is_trial_user,
 )
 
 router = APIRouter(prefix="/api/streamers", tags=["streamers"])
@@ -270,6 +270,7 @@ async def _catalog_state(db: AsyncSession, user: User, query: str = "") -> dict:
             "remaining": max(0, allowance - len(assigned)),
         },
         "replacement": _serialize_replacement(replacement),
+        "trial_locked": await is_trial_user(db, user),
     }
 
 
@@ -324,6 +325,14 @@ async def select_catalog_streamer(
         # Selecting the creator grants all admin-added same-name channels.
         need_new_slot = key not in assigned
         if need_new_slot:
+            if assigned and await is_trial_user(db, user):
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Your free trial is locked to your first streamer. "
+                        "Choose a paid plan to switch streamers."
+                    ),
+                )
             allowance = await billing.allowance_for_user(db, user.id)
             latest_sub = (
                 await db.execute(
@@ -391,6 +400,15 @@ async def replace_catalog_streamer(
         assigned_creator_groups, record_streamer_change, replacement_window,
         streamer_creator_key,
     )
+
+    if await is_trial_user(db, user):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Streamer replacements are not available during the free trial. "
+                "Choose a paid plan to switch streamers."
+            ),
+        )
 
     old_streamer = await db.get(Streamer, payload.old_streamer_id)
     new_streamer = await db.get(Streamer, payload.new_streamer_id)

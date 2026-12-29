@@ -110,6 +110,7 @@ interface StreamersViewProps {
   onRefresh?: () => Promise<void>;
   /** Clippers get a read-only view: their streamers, live status, nothing they can break. */
   isAdmin?: boolean;
+  isTrial?: boolean;
 }
 
 const creatorKeyOf = (name: string): string =>
@@ -134,6 +135,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
   onUpdateStreamer,
   onRefresh,
   isAdmin = true,
+  isTrial = false,
 }) => {
   const feedback = useFeedback();
   const [showAddModal, setShowAddModal] = useState(false);
@@ -177,6 +179,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
   const [requestHint, setRequestHint] = useState('');
   const [requestNote, setRequestNote] = useState('');
   const [requestBusy, setRequestBusy] = useState(false);
+  const trialLocked = catalog?.trial_locked ?? isTrial;
 
   const loadCatalog = async (query: string) => {
     setCatalogLoading(true);
@@ -243,7 +246,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
   };
 
   const handleReplaceCreator = async (oldStreamerId: number) => {
-    if (!replacingTarget) return;
+    if (!replacingTarget || trialLocked) return;
     const targetId = replacingTarget.streamer_ids[0];
     if (!targetId) return;
     setCatalogBusy(replacingTarget.creator_key);
@@ -440,21 +443,30 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                     </div>
                   </div>
                   <div className={`${insetCls} px-3 py-1.5`}>
-                    <div className="text-[9px] uppercase tracking-wide text-faint">Replacements left</div>
+                    <div className="text-[9px] uppercase tracking-wide text-faint">
+                      {trialLocked ? 'Streamer lock' : 'Replacements left'}
+                    </div>
                     <div className="text-sm font-bold tabular-nums text-white">
-                      {catalog.replacement.remaining} / {catalog.replacement.limit}
+                      {trialLocked ? 'Trial' : `${catalog.replacement.remaining} / ${catalog.replacement.limit}`}
                     </div>
                   </div>
                 </div>
               )}
             </div>
 
-            {catalog?.replacement.period_end && (
-              <p className="text-[11px] text-faint">
-                Replacements reset{' '}
-                {catalog.replacement.period === 'subscription' ? 'when your billing period renews' : 'monthly'}{' '}
-                on {fmtResetDate(catalog.replacement.period_end)}.
+            {trialLocked ? (
+              <p className="text-[11px] leading-relaxed text-dim">
+                Your trial stays on the first streamer you pick. You cannot switch streamers until you
+                choose a paid plan.
               </p>
+            ) : (
+              catalog?.replacement.period_end && (
+                <p className="text-[11px] text-faint">
+                  Replacements reset{' '}
+                  {catalog.replacement.period === 'subscription' ? 'when your billing period renews' : 'monthly'}{' '}
+                  on {fmtResetDate(catalog.replacement.period_end)}.
+                </p>
+              )
             )}
 
             <div className="relative">
@@ -480,7 +492,7 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                     catalog.allowance.total > 0 && catalog.allowance.remaining <= 0;
                   const busy = catalogBusy === creator.creator_key;
                   const canReplace =
-                    !atLimit || catalog.replacement.remaining > 0;
+                    trialLocked ? !atLimit : !atLimit || catalog.replacement.remaining > 0;
                   return (
                     <div key={creator.creator_key} className={`${insetCls} space-y-3 p-3.5`}>
                       <div className="flex items-start justify-between gap-2">
@@ -524,7 +536,11 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            atLimit ? setReplacingTarget(creator) : handleSelectCreator(creator)
+                            atLimit
+                              ? trialLocked
+                                ? undefined
+                                : setReplacingTarget(creator)
+                              : handleSelectCreator(creator)
                           }
                           disabled={busy || !canReplace}
                           className={`${atLimit ? btnGhost : btnPrimary} w-full !py-2 !text-xs`}
@@ -537,9 +553,11 @@ export const StreamersView: React.FC<StreamersViewProps> = ({
                             <UserPlus className="h-3.5 w-3.5" />
                           )}
                           {atLimit
-                            ? canReplace
-                              ? 'Replace a streamer'
-                              : 'No replacements left'
+                            ? trialLocked
+                              ? 'Locked on free trial'
+                              : canReplace
+                                ? 'Replace a streamer'
+                                : 'No replacements left'
                             : 'Select streamer'}
                         </button>
                       )}

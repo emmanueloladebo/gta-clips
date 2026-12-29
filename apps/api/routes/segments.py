@@ -23,11 +23,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
 from apps.api.auth import (
+    ensure_paid_segments_access,
     ensure_streamer_access,
     get_allowed_streamer_ids,
     get_current_user,
     require_current_user,
     resolve_user_from_token_str,
+    user_has_current_access,
 )
 from packages.shared.config import settings
 from packages.shared.database import get_db
@@ -178,6 +180,13 @@ async def _resolve_media_user(
     db: AsyncSession,
 ) -> User:
     if header_user is not None:
+        if not header_user.is_active:
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        if not await user_has_current_access(db, header_user):
+            raise HTTPException(
+                status_code=403,
+                detail="This trial has ended. Ask your administrator for continued access.",
+            )
         return header_user
     if token:
         user = await resolve_user_from_token_str(token, db)
@@ -194,6 +203,7 @@ async def search_segments(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_current_user),
 ):
+    await ensure_paid_segments_access(db, user)
     allowed = await get_allowed_streamer_ids(user, db)
 
     stmt = (
@@ -274,6 +284,7 @@ async def create_manual_clip(
     that streamer's shared collection for every clipper with access — not only
     the person who cut it.
     """
+    await ensure_paid_segments_access(db, user)
     row = (
         await db.execute(
             select(Segment, StreamSession)
@@ -348,6 +359,7 @@ async def stream_segment(
     header_user: Optional[User] = Depends(get_current_user),
 ):
     user = await _resolve_media_user(token, header_user, db)
+    await ensure_paid_segments_access(db, user)
     row = (
         await db.execute(
             select(Segment, StreamSession)
@@ -372,6 +384,7 @@ async def download_segment(
     header_user: Optional[User] = Depends(get_current_user),
 ):
     user = await _resolve_media_user(token, header_user, db)
+    await ensure_paid_segments_access(db, user)
     row = (
         await db.execute(
             select(Segment, StreamSession, Streamer)
@@ -402,6 +415,7 @@ async def download_merged_segments(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_current_user),
 ):
+    await ensure_paid_segments_access(db, user)
     unique_ids = list(dict.fromkeys(body.segment_ids))
     rows = (
         await db.execute(
